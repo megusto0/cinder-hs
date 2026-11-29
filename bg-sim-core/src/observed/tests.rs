@@ -467,6 +467,7 @@ fn imports_titus_multiplier_only_when_the_aura_is_logged() {
 #[test]
 fn deflector_uses_avenge_and_shield_dependent_taunt_from_power_log() {
     let log = include_str!("../../../examples/combat-demo.log")
+        .replace("\r\n", "\n")
         .replace("DEMO_FRIENDLY_MINION", "BG34_405")
         .replace(
             "tag=TECH_LEVEL value=4\n",
@@ -607,6 +608,7 @@ fn blood_gem_rally_uses_recorded_stats_and_warns_when_they_are_missing() {
 #[test]
 fn recorded_rally_respects_the_active_tag_and_flags_unknown_effects() {
     let log = include_str!("../../../examples/combat-demo.log")
+        .replace("\r\n", "\n")
         .replace("DEMO_FRIENDLY_MINION", "BG34_604_G")
         .replace(
             "tag=TECH_LEVEL value=4\n",
