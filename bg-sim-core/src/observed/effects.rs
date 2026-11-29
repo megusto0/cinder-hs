@@ -39,7 +39,11 @@ pub(super) fn secret_deity_raw(
         // Already awakened this combat, before the first attack.
         return Ok(None);
     }
-    let (kind, golden) = match secret.tag_i64("TAG_SCRIPT_DATA_NUM_6") {
+    let dbf_id = secret
+        .tag_i64("TAG_SCRIPT_DATA_NUM_6")
+        .or_else(|| secret.tag_i64("BACON_EVOLUTION_CARD_ID"))
+        .or_else(|| secret.tag_i64("2519"));
+    let (kind, golden) = match dbf_id {
         Some(132532) => (DeityKind::YShaarj, false),
         Some(134634) => (DeityKind::YShaarj, true),
         Some(130610) => (DeityKind::CThun, false),
@@ -47,21 +51,29 @@ pub(super) fn secret_deity_raw(
         _ => return Err("Deity of this Secret Deity is not modelled"),
     };
     let player = side.player.as_ref();
-    let stat = |overwrite: &str, player_tag: &str, script: &str| {
+    let stat = |overwrite: &str, player_tags: &[&str], script: &str| {
         secret
             .tag_i64(overwrite)
-            .or_else(|| player.and_then(|player| player.tag_i64(player_tag)))
-            .or_else(|| secret.tag_i64(script))
+            .filter(|&v| v > 0)
+            .or_else(|| {
+                player.and_then(|player| {
+                    player_tags
+                        .iter()
+                        .find_map(|tag| player.tag_i64(tag))
+                        .filter(|&v| v > 0)
+                })
+            })
+            .or_else(|| secret.tag_i64(script).filter(|&v| v > 0))
             .unwrap_or(1)
     };
     let attack = stat(
         "BACON_EVOLUTION_CARD_OVERWRITE_ATK",
-        "BACON_OLD_GOD_ATTACK",
+        &["BACON_OLD_GOD_ATTACK", "4914"],
         "TAG_SCRIPT_DATA_NUM_2",
     );
     let health = stat(
         "BACON_EVOLUTION_CARD_OVERWRITE_HEALTH",
-        "BACON_OLD_GOD_HEALTH",
+        &["BACON_OLD_GOD_HEALTH", "4915"],
         "TAG_SCRIPT_DATA_NUM_3",
     );
     Ok(Some(Deity {
@@ -289,6 +301,7 @@ struct DecodedCardRules {
     rally: Option<crate::RallyEffect>,
     start_of_combat: Option<crate::StartOfCombat>,
     start_of_combat_rule: Option<crate::StartOfCombatRule>,
+    extra_start_of_combat_rule: Option<crate::StartOfCombatRule>,
     taunt_while_shielded: bool,
     eternal_knight: Option<crate::EternalKnight>,
     on_reborn: Option<crate::OnRebornEffect>,
@@ -413,6 +426,7 @@ fn decode_card_rules(
     let mut ench_combat_stat_doubler = None;
     let mut ench_tavern_spell_scaling: Option<(u16, u16)> = None;
     let mut extra_rally = None;
+    let mut extra_start_of_combat_rule = None;
     for effect in ctx.enchantments {
         match effect.card_id.as_deref() {
             Some("BG22_HERO_001_Buddy_e1") => {
@@ -438,6 +452,9 @@ fn decode_card_rules(
                 }
                 if let Some(rally) = crate::rules::enchantment_rally(eid) {
                     extra_rally = Some(rally);
+                }
+                if let Some(soc_rule) = crate::rules::enchantment_start_of_combat_rule(eid) {
+                    extra_start_of_combat_rule = Some(soc_rule);
                 }
             }
             _ => {}
@@ -469,6 +486,7 @@ fn decode_card_rules(
         start_of_combat_rule: id.and_then(|id| {
             crate::rules::start_of_combat_rule_with_tags(id, script_num_1, script_num_2)
         }),
+        extra_start_of_combat_rule,
         taunt_while_shielded,
         eternal_knight,
         on_reborn: id.and_then(crate::rules::on_reborn),
@@ -603,6 +621,7 @@ fn build_golden_upgrade(golden_card: &Card, fighter: Fighter) -> Minion {
         rally: rules.rally,
         start_of_combat: rules.start_of_combat,
         start_of_combat_rule: rules.start_of_combat_rule,
+        extra_start_of_combat_rule: rules.extra_start_of_combat_rule,
         taunt_while_shielded: rules.taunt_while_shielded,
         eternal_knight: rules.eternal_knight,
         on_reborn: rules.on_reborn,
@@ -776,6 +795,7 @@ pub(super) fn entity_to_minion(
         rally: rules.rally,
         start_of_combat: rules.start_of_combat,
         start_of_combat_rule: rules.start_of_combat_rule,
+        extra_start_of_combat_rule: rules.extra_start_of_combat_rule,
         taunt_while_shielded: rules.taunt_while_shielded,
         eternal_knight: rules.eternal_knight,
         on_reborn: rules.on_reborn,
@@ -982,6 +1002,7 @@ pub(super) fn board_minions_with_mode<'a>(
                                 || rules.start_of_combat.is_some()
                                 || rules.start_of_combat_rule.is_some()
                                 || rules.in_hand_soc.is_some()
+                                || matches!(card.id.as_str(), "BG34_Giant_680" | "BG34_Giant_680_G")
                                 || (start_mode == crate::StartMode::FirstAttackSnapshot
                                     && (matches!(card.id.as_str(), "BG36_849" | "BG36_849_G")
                                         || crate::relevance::lookup(&card.id).is_some_and(
@@ -1226,6 +1247,7 @@ pub(super) fn board_minions_with_mode<'a>(
                     rally: rules.rally,
                     start_of_combat: rules.start_of_combat,
                     start_of_combat_rule: rules.start_of_combat_rule,
+        extra_start_of_combat_rule: rules.extra_start_of_combat_rule,
                     taunt_while_shielded: rules.taunt_while_shielded,
                     eternal_knight: rules.eternal_knight,
                     on_reborn: rules.on_reborn,

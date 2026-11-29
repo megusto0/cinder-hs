@@ -175,6 +175,28 @@ fn secret_deity_reads_kind_progress_and_stats_from_the_log() {
     );
     let unknown = deity_side(&[("TAG_SCRIPT_DATA_NUM_6", "1")], &[]);
     assert!(secret_deity(&unknown).is_err());
+
+    // Numeric Blizzard tags (4914/4915/2519) and non-positive overwrite tags must fall through cleanly.
+    let numeric_cthun = deity_side(
+        &[
+            ("TAG_SCRIPT_DATA_NUM_1", "4"),
+            ("2519", "130610"),
+            ("BACON_EVOLUTION_CARD_OVERWRITE_ATK", "0"),
+            ("BACON_EVOLUTION_CARD_OVERWRITE_HEALTH", "0"),
+        ],
+        &[("4914", "37"), ("4915", "41")],
+    );
+    let deity = secret_deity(&numeric_cthun).unwrap().unwrap();
+    assert_eq!(
+        (
+            deity.kind,
+            deity.golden,
+            deity.remaining,
+            deity.attack,
+            deity.health
+        ),
+        (DeityKind::CThun, false, 4, 37, 41)
+    );
 }
 
 fn demo_fight() -> Combat {
@@ -2221,5 +2243,196 @@ BLOCK_END";
         assert_eq!(mode, StartMode::FirstAttackSnapshot);
         assert!(est.simulation.first_attacker.total() > 0);
         assert!(est.simulation.second_attacker.total() > 0);
+    }
+
+    #[test]
+    fn midgame_soc_enchantments_secrets_and_timewarped_cards_clear_partial_warnings() {
+        let cards = bg_card_db::import(
+            br#"[
+                {"id":"BG34_Giant_680","dbfId":2001,"name":"Timewarped Collector","type":"MINION","set":"BATTLEGROUNDS","techLevel":5,"attack":12,"health":12,"races":["PIRATE"],"mechanics":["BACON_RALLY","START_OF_COMBAT"]},
+                {"id":"BG34_PreMadeChamp_020","dbfId":2002,"name":"Timewarped Duskmaw","type":"MINION","set":"BATTLEGROUNDS","techLevel":5,"attack":6,"health":14,"races":["DRAGON"],"mechanics":["AVENGE"]},
+                {"id":"BG34_Giant_064","dbfId":2003,"name":"Timewarped Whelp Smuggler","type":"MINION","set":"BATTLEGROUNDS","techLevel":3,"attack":3,"health":8,"races":["DRAGON"],"mechanics":["TRIGGER_VISUAL"]}
+            ]"#
+            .as_slice(),
+        )
+        .unwrap();
+        for id in ["BG34_Giant_680", "BG34_PreMadeChamp_020", "BG34_Giant_064"] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            let (st, reason) = crate::support::status(&card.id, &card.kind, &card.mechanics);
+            assert_eq!(st, crate::support::Support::Implemented, "{id}: {reason}");
+        }
+
+        let mut fight = demo_fight();
+        fight.start = None;
+        fight.setup.friendly.blood_gem = Some(crate::BloodGem {
+            attack: 1,
+            health: 1,
+        });
+        fight.setup.opposing.blood_gem = Some(crate::BloodGem {
+            attack: 1,
+            health: 1,
+        });
+        fight.friendly = vec![
+            bg_state_engine::Minion {
+                entity_id: 1,
+                card_id: Some("BG34_Giant_680".into()),
+                position: 1,
+                attack: Some(12),
+                health: Some(12),
+                keywords: vec!["BACON_RALLY".into()],
+                golden: Some(false),
+                tavern_tier: Some(5),
+                enchantments: vec![
+                    entity_with_tags(101, "BG36_MidGameEffect_000t89e", &[]),
+                    entity_with_tags(102, "BG36_MidGameEffect_000t71e", &[]),
+                ],
+            },
+            bg_state_engine::Minion {
+                entity_id: 2,
+                card_id: Some("BG34_PreMadeChamp_020".into()),
+                position: 2,
+                attack: Some(6),
+                health: Some(14),
+                keywords: vec!["AVENGE".into()],
+                golden: Some(false),
+                tavern_tier: Some(5),
+                enchantments: vec![
+                    entity_with_tags(103, "BG36_MidGameEffect_000t16e", &[]),
+                    entity_with_tags(104, "BG36_MidGameEffect_000t9e2", &[]),
+                ],
+            },
+            bg_state_engine::Minion {
+                entity_id: 3,
+                card_id: Some("BG34_Giant_064".into()),
+                position: 3,
+                attack: Some(3),
+                health: Some(8),
+                keywords: Vec::new(),
+                golden: Some(false),
+                tavern_tier: Some(3),
+                enchantments: vec![
+                    entity_with_tags(105, "BG36_MidGameEffect_000t90e", &[]),
+                    entity_with_tags(106, "BG36_MidGameEffect_000t7e2", &[]),
+                    entity_with_tags(107, "BG36_MidGameEffect_000t81e", &[]),
+                ],
+            },
+        ];
+        fight.opposing = vec![bg_state_engine::Minion {
+            entity_id: 4,
+            card_id: Some("BG34_Giant_680".into()),
+            position: 1,
+            attack: Some(12),
+            health: Some(12),
+            keywords: vec!["BACON_RALLY".into()],
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: Vec::new(),
+        }];
+        let mut snap = bg_state_engine::CombatSnapshot::default();
+        snap.friendly.minions = fight
+            .friendly
+            .iter()
+            .map(|m| {
+                let mut ent = entity_with_tags(m.entity_id, m.card_id.as_deref().unwrap(), &[]);
+                ent.enchantments = m.enchantments.clone();
+                ent
+            })
+            .collect();
+        snap.opposing.minions = fight
+            .opposing
+            .iter()
+            .map(|m| entity_with_tags(m.entity_id, m.card_id.as_deref().unwrap(), &[]))
+            .collect();
+        let mut sec11 = entity_with_tags(201, "TB_Bacon_Secrets_11", &[]);
+        sec11.zone = Some("SECRET".into());
+        let mut sec14 = entity_with_tags(202, "TB_Bacon_Secrets_14", &[]);
+        sec14.zone = Some("SECRET".into());
+        snap.friendly.other.push(sec11);
+        snap.friendly.other.push(sec14);
+        fight.snapshot = Some(Arc::new(snap));
+
+        let (_, est) = super::estimate_for_overlay_with_teammate(
+            &fight,
+            None,
+            &cards,
+            Settings {
+                iterations: 32,
+                precision: None,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            est.unsupported_effects.is_empty(),
+            "Expected zero unsupported warnings (FirstAttackSnapshot), got: {:?}",
+            est.unsupported_effects
+        );
+
+        fight.start = Some(Arc::new(CombatStart {
+            clock: String::new(),
+            friendly: fight.friendly.clone(),
+            opposing: fight.opposing.clone(),
+            setup: fight.setup,
+            snapshot: fight.snapshot.clone(),
+        }));
+        let pre_est = super::estimate_from_start(
+            &fight,
+            &cards,
+            Settings {
+                iterations: 32,
+                precision: None,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            pre_est.unsupported_effects.is_empty(),
+            "Expected zero unsupported warnings (PreCombat), got: {:?}",
+            pre_est.unsupported_effects
+        );
+    }
+
+    #[test]
+    fn exhausted_soc_deity_in_first_attack_snapshot_is_not_reused_from_precombat() {
+        let cards = demo_cards();
+        let mut fight = known_demo_fight();
+        let mut before = CombatSnapshot::default();
+        let mut active = entity_with_tags(
+            88,
+            "BG_OldGod",
+            &[
+                ("TAG_SCRIPT_DATA_NUM_1", "4"),
+                ("TAG_SCRIPT_DATA_NUM_6", "130610"),
+                ("BACON_EVOLUTION_CARD_OVERWRITE_ATK", "20"),
+                ("BACON_EVOLUTION_CARD_OVERWRITE_HEALTH", "20"),
+            ],
+        );
+        active.zone = Some("SECRET".into());
+        before.friendly.other.push(active);
+
+        let mut after = fight.snapshot.as_ref().unwrap().as_ref().clone();
+        let mut exhausted = entity_with_tags(
+            88,
+            "BG_OldGod",
+            &[
+                ("TAG_SCRIPT_DATA_NUM_1", "0"),
+                ("TAG_SCRIPT_DATA_NUM_6", "130610"),
+                ("EXHAUSTED", "1"),
+            ],
+        );
+        exhausted.zone = Some("SECRET".into());
+        after.friendly.other.push(exhausted);
+        fight.snapshot = Some(Arc::new(after));
+        fight.start = Some(Arc::new(CombatStart {
+            clock: String::new(),
+            friendly: fight.friendly.clone(),
+            opposing: fight.opposing.clone(),
+            setup: fight.setup,
+            snapshot: Some(Arc::new(before)),
+        }));
+
+        let scenario =
+            scenario_from_combat(&fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(scenario.friendly.deity.is_none());
     }
 }

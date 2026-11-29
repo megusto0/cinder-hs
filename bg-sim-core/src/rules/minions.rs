@@ -107,6 +107,9 @@ pub(crate) fn rally(card_id: &str) -> Option<RallyEffect> {
             health: u16::from(copies.get()),
         },
         "BG36_849" => RallyEffect::GainDivineShield,
+        "BG34_Giant_680" => RallyEffect::GainDivineShieldIfGoldenCount {
+            min_golden: NonZeroU8::new(4).unwrap(),
+        },
         "BG33_318" => RallyEffect::GrantMurlocsVenomous { count: copies },
         "BG20_104" | "BG33_883" | "BG33_886" => RallyEffect::PlayBloodGems {
             count: if card_id.starts_with("BG33_883") {
@@ -702,6 +705,22 @@ pub(crate) fn avenge(card_id: &str) -> Option<Avenge> {
                 count: NonZeroU8::new(if card_id.ends_with("_G") { 2 } else { 1 }).unwrap(),
             },
         ),
+        "BG34_PreMadeChamp_020" => (
+            1,
+            AvengeEffect::BuffTribe {
+                tribe: Tribe::Dragon,
+                attack: 6,
+                health: 4,
+            },
+        ),
+        "BG34_PreMadeChamp_020_G" => (
+            1,
+            AvengeEffect::BuffTribe {
+                tribe: Tribe::Dragon,
+                attack: 12,
+                health: 8,
+            },
+        ),
         _ => return None,
     };
     Some(Avenge {
@@ -811,7 +830,10 @@ pub(crate) fn deathrattle_scaling(card_id: &str) -> Option<(u16, u16)> {
 }
 
 pub(crate) fn untagged_cleave(card_id: &str) -> bool {
-    matches!(card_id, "BG26_817" | "BG26_817_G")
+    matches!(
+        card_id,
+        "BG26_817" | "BG26_817_G" | "BG34_Giant_680" | "BG34_Giant_680_G"
+    )
 }
 
 pub(crate) fn immune_while_attacking(card_id: &str) -> bool {
@@ -940,8 +962,13 @@ pub(crate) fn tavern_spell_scaling(card_id: &str) -> Option<(u16, u16)> {
     }
 }
 
-pub(crate) fn on_ally_stat_gain(_card_id: &str) -> Option<OnAllyStatGainEffect> {
-    None
+pub(crate) fn on_ally_stat_gain(card_id: &str) -> Option<OnAllyStatGainEffect> {
+    let health = match card_id {
+        "BG34_Giant_064" => 3,
+        "BG34_Giant_064_G" => 6,
+        _ => return None,
+    };
+    Some(OnAllyStatGainEffect::BuffAttackerHealthOnAttackGain { health })
 }
 
 pub(crate) fn on_friendly_taunt_attacked(_card_id: &str) -> Option<OnFriendlyTauntAttackedEffect> {

@@ -102,6 +102,7 @@ struct DeathWave {
     knight_deaths_before: u32,
     sanlayn_deaths_before: u32,
     undead_bonus_before: u32,
+    deity_ready_before_wave: bool,
 }
 
 impl Board {
@@ -195,7 +196,9 @@ impl Board {
         }
         let tpl = &templates[usize::from(unit.template)];
         if !unit.bit(ubits::SOC_CONSUMED)
-            && (tpl.start_of_combat.is_some() || tpl.start_of_combat_rule.is_some())
+            && (tpl.start_of_combat.is_some()
+                || tpl.start_of_combat_rule.is_some()
+                || tpl.extra_start_of_combat_rule.is_some())
         {
             self.set_bbit(bbits::HAS_SOC, true);
         }
@@ -2555,6 +2558,9 @@ impl Board {
             knight_deaths_before: self.knight_deaths,
             sanlayn_deaths_before: self.sanlayn_scribe_deaths,
             undead_bonus_before: self.undead_attack_bonus,
+            deity_ready_before_wave: self.deity_packed != 0
+                && self.deity_remaining == 0
+                && !self.bbit(bbits::DEITY_AWAKENED),
             ..DeathWave::default()
         };
         let mut alive = 0;
@@ -2592,6 +2598,7 @@ impl Board {
         let static_effects = pools.static_effects[usize::from(self.side_index)];
         let opp_static = pools.static_effects[usize::from(opposing.side_index)];
         for &(_, unit) in &wave.units[..wave.len] {
+            self.friendly_deaths_this_combat = self.friendly_deaths_this_combat.saturating_add(1);
             let ritual_dagger_bonus = if static_effects.ritual_dagger && unit.has_any_deathrattle()
             {
                 5
@@ -2783,7 +2790,7 @@ impl Board {
         let has_avenge = (self.active_hooks & hooks::AVENGE) != 0
             || static_effects.tumbling_disaster_avenge_stacks > 0
             || static_effects.side_avenge_len > 0;
-        if wave.len > 0 {
+        if wave.len > 0 && wave.deity_ready_before_wave {
             // A Deity that found no space in an earlier wave awakens before these Deathrattles.
             self.awaken_deity(pools, random);
         }
@@ -2912,7 +2919,25 @@ impl Board {
             }
         }
         self.trigger_death_secrets(wave, pools, random);
-        self.awaken_deity(pools, random);
+    }
+
+    fn trigger_reckoning(&mut self, enemy: &mut Self, target: usize) {
+        if self.secrets_len == 0 || target >= enemy.len() || enemy.slots[target].is_dead() {
+            return;
+        }
+        let len = usize::from(self.secrets_len);
+        if let Some(idx) = self.secrets[..len]
+            .iter()
+            .position(|&s| s == Some(CombatSecret::Reckoning))
+        {
+            let unit = &mut enemy.slots[target];
+            unit.damage = unit.damage.saturating_add(unit.health);
+            unit.health = 0;
+            unit.set_bit(ubits::LETHAL_HIT, true);
+            self.secrets.copy_within(idx + 1..len, idx);
+            self.secrets[len - 1] = None;
+            self.secrets_len -= 1;
+        }
     }
 
     fn trigger_death_secrets(
@@ -3022,6 +3047,24 @@ impl Board {
                         pools,
                     )
                     .is_some()
+                }
+                CombatSecret::HandOfSalvation if self.len() < MAX_BOARD_SIZE => {
+                    let deaths_before = self
+                        .friendly_deaths_this_combat
+                        .saturating_sub(wave.len as u16);
+                    if deaths_before < 2 && self.friendly_deaths_this_combat >= 2 {
+                        let target_wave_idx = usize::from(2 - deaths_before - 1);
+                        let (target_pos, target_unit) = wave.units[target_wave_idx];
+                        let revived = Self::clean_revivable_copy(target_unit);
+                        self.insert(
+                            (target_pos + wave.tokens_through[target_wave_idx]).min(self.len()),
+                            revived,
+                            pools,
+                        )
+                        .is_some()
+                    } else {
+                        false
+                    }
                 }
                 _ => false,
             };
@@ -3145,6 +3188,7 @@ impl Board {
             issued,
         );
         self.resolve_reborn(&wave, pools);
+        self.awaken_deity(pools, random);
     }
 
     fn aberration_died(&mut self, unit: Unit) {
@@ -3186,26 +3230,32 @@ impl Board {
         let mut deity_unit = Unit {
             tribes: Tribe::Aberration.bit(),
             attack,
-            reborn_attack: attack,
+            reborn_attack: if deity.golden { 2 } else { 1 },
             health: deity.health.max(1),
             tier: 1,
             ..Unit::default()
         };
         deity_unit.set_flags(deity_flags);
         deity_unit.set_initial_flags(deity_flags);
+        deity_unit.set_bit(ubits::GOLDEN, deity.golden);
         deity_unit.set_deity(Some((deity.kind, deity.golden)));
-        self.insert(self.len(), deity_unit, pools);
+        let Some(inserted_idx) = self.insert(self.len(), deity_unit, pools) else {
+            return;
+        };
         if deity.kind != DeityKind::CThun || others == 0 {
             return;
         }
         // C'Thun: its stats, doubled when golden, split evenly; the remainder goes one point
-        // each to distinct random minions.
+        // each to distinct random minions. Apply combined attack+health per minion in one grant
+        // so stat-gain listeners fire once per recipient.
         let factor = if deity.golden { 2 } else { 1 };
-        let deity_unit = self.slots[self.len() - 1];
+        let deity_unit = self.slots[inserted_idx];
         let count = others as i32;
-        for (total, is_attack) in [
-            (deity_unit.attack.saturating_mul(factor), true),
-            (deity_unit.health.saturating_mul(factor), false),
+        let mut atk_gains = [0_i32; MAX_BOARD_SIZE];
+        let mut hp_gains = [0_i32; MAX_BOARD_SIZE];
+        for (total, gains) in [
+            (deity_unit.attack.saturating_mul(factor), &mut atk_gains),
+            (deity_unit.health.saturating_mul(factor), &mut hp_gains),
         ] {
             let base = total / count;
             let mut order = recipients;
@@ -3215,12 +3265,14 @@ impl Board {
                 order.swap(pick, chosen);
             }
             for (rank, &index) in order.iter().take(others).enumerate() {
-                let gain = base + i32::from(rank < extra);
-                if is_attack {
-                    self.grant_stats(index, gain, 0, pools.templates);
-                } else {
-                    self.grant_stats(index, 0, gain, pools.templates);
-                }
+                gains[index] = base + i32::from(rank < extra);
+            }
+        }
+        for &index in &recipients[..others] {
+            let a = atk_gains[index];
+            let h = hp_gains[index];
+            if a > 0 || h > 0 {
+                self.grant_stats(index, a, h, pools.templates);
             }
         }
     }
@@ -3716,11 +3768,12 @@ impl Board {
                 base_attack,
                 base_health,
             } => {
-                let scale = 1_u32.saturating_add(self.tavern_spells_cast_this_game);
-                let atk =
-                    u16::try_from(u32::from(base_attack).saturating_mul(scale)).unwrap_or(u16::MAX);
-                let hp =
-                    u16::try_from(u32::from(base_health).saturating_mul(scale)).unwrap_or(u16::MAX);
+                let step = u32::from(base_health);
+                let spell_bonus = step.saturating_mul(self.tavern_spells_cast_this_game);
+                let atk = u16::try_from(u32::from(base_attack).saturating_add(spell_bonus))
+                    .unwrap_or(u16::MAX);
+                let hp = u16::try_from(u32::from(base_health).saturating_add(spell_bonus))
+                    .unwrap_or(u16::MAX);
                 self.buff_deity_stats(atk, hp, templates);
             }
             FriendlyDeathrattle::SummonAutomaton { count, golden } => {
@@ -4287,6 +4340,17 @@ impl Board {
                 }
                 AvengeEffect::BuffSelf { attack, health } => {
                     self.grant_stats(index, i32::from(attack), i32::from(health), templates);
+                }
+                AvengeEffect::BuffTribe {
+                    tribe,
+                    attack,
+                    health,
+                } => {
+                    for pos in 0..self.len() {
+                        if !self.slots[pos].is_dead() && self.slots[pos].is_tribe(tribe) {
+                            self.grant_stats(pos, i32::from(attack), i32::from(health), templates);
+                        }
+                    }
                 }
                 AvengeEffect::BuffAdjacent { attack, health } => {
                     if index > 0 {
@@ -6247,18 +6311,15 @@ fn execute_side_start_effect(
             for pos in 0..board_len {
                 let unit = friendly.slots[pos];
                 if !unit.is_dead() {
-                    let is_buff_deity = (0..usize::from(unit.dr_len))
+                    let is_converter = (0..usize::from(unit.dr_len))
                         .filter_map(|i| friendly.unit_dr_at(&unit, i))
                         .any(|slot| {
                             matches!(
                                 pools.spawns[slot.get() - 1].friendly_effect,
-                                Some(
-                                    FriendlyDeathrattle::BuffDeity { .. }
-                                        | FriendlyDeathrattle::FacelessConverter { .. }
-                                )
+                                Some(FriendlyDeathrattle::FacelessConverter { .. })
                             )
                         });
-                    if is_buff_deity {
+                    if is_converter {
                         friendly.slots[pos].add_flag_bits(Keyword::Reborn.bit());
                         friendly.slots[pos].add_initial_flag_bits(Keyword::Reborn.bit());
                     }
@@ -6558,6 +6619,76 @@ fn execute_unit_soc_rule(
                 }
             }
         }
+        StartOfCombatRule::GainDeityStats => {
+            let stats = if !friendly.bbit(bbits::DEITY_AWAKENED) {
+                friendly
+                    .deity()
+                    .map(|deity| (deity.attack.max(0), deity.health.max(0)))
+            } else {
+                friendly.slots[..friendly.len()]
+                    .iter()
+                    .find(|unit| !unit.is_dead() && unit.deity().is_some())
+                    .map(|unit| (unit.attack.max(0), unit.health.max(0)))
+            };
+            if let Some((atk, hp)) = stats {
+                friendly.grant_stats(index, atk, hp, templates);
+            }
+        }
+        StartOfCombatRule::TriggerOwnDeathrattles => {
+            if friendly.slots[index].has_any_deathrattle() {
+                let dr_repeats = friendly.deathrattle_repeats(
+                    pools.static_effects[usize::from(friendly.side_index)],
+                    templates,
+                );
+                let unit = friendly.slots[index];
+                let empty_wave = DeathWave::default();
+                friendly.trigger_unit_deathrattles(
+                    unit,
+                    (index + 1).min(friendly.len()),
+                    opposing,
+                    &empty_wave,
+                    pools,
+                    dr_repeats,
+                    random,
+                    issued,
+                );
+                settle_deaths(friendly, opposing, pools, random, issued);
+            }
+        }
+        StartOfCombatRule::GainLeftNeighborAttack => {
+            if index > 0 && !friendly.slots[index - 1].is_dead() {
+                let atk = friendly.slots[index - 1].attack.max(0);
+                friendly.grant_stats(index, atk, 0, templates);
+            }
+        }
+        StartOfCombatRule::SummonExactCopy => {
+            if friendly.len() < MAX_BOARD_SIZE {
+                let mut copy = friendly.slots[index];
+                copy.serial = 0;
+                copy.damage = 0;
+                copy.killed_by = 0;
+                copy.pending_attacks = 0;
+                copy.reaction_order = 0;
+                copy.set_bit(ubits::KILLED_BY_ATTACK, false);
+                copy.set_bit(ubits::SOC_CONSUMED, true);
+                friendly.insert((index + 1).min(friendly.len()), copy, pools);
+            }
+        }
+        StartOfCombatRule::MultiplyOwnStats {
+            attack_mult,
+            health_mult,
+        } => {
+            let unit = friendly.slots[index];
+            let atk_gain = unit
+                .attack
+                .max(0)
+                .saturating_mul(i32::from(attack_mult.get() - 1));
+            let hp_gain = unit
+                .health
+                .max(0)
+                .saturating_mul(i32::from(health_mult.get() - 1));
+            friendly.grant_stats(index, atk_gain, hp_gain, templates);
+        }
     }
 }
 
@@ -6619,14 +6750,15 @@ fn start_of_combat(
                 let tpl = unit.tpl(templates);
                 let soc = tpl.start_of_combat;
                 let rule = tpl.start_of_combat_rule;
-                if soc.is_some() || rule.is_some() {
+                let extra_rule = tpl.extra_start_of_combat_rule;
+                if soc.is_some() || rule.is_some() || extra_rule.is_some() {
                     unit.set_bit(ubits::SOC_CONSUMED, true);
-                    Some((index, unit.serial, soc, rule))
+                    Some((index, unit.serial, soc, rule, extra_rule))
                 } else {
                     None
                 }
             });
-        if let Some((_index, unit_serial, soc, rule)) = found {
+        if let Some((_index, unit_serial, soc, rule, extra_rule)) = found {
             passes = 0;
             let repeats = friendly.soc_repeat_count(static_effects);
             for _ in 0..repeats {
@@ -6665,6 +6797,7 @@ fn start_of_combat(
                         }
                         StartOfCombat::DamageOtherMinions { damage, hits } => {
                             let source = friendly.slots[cur_pos].serial;
+                            let mut any_enemy_hit_3plus = false;
                             for _ in 0..hits.get() {
                                 let flen = friendly.len();
                                 for (position, ally) in
@@ -6676,25 +6809,33 @@ fn start_of_combat(
                                 }
                                 let olen = opposing.len();
                                 for enemy in &mut opposing.slots[..olen] {
-                                    deal_damage(enemy, damage.into(), source, templates);
+                                    if deal_damage(enemy, damage.into(), source, templates)
+                                        && damage >= 3
+                                    {
+                                        any_enemy_hit_3plus = true;
+                                    }
                                 }
                             }
                             friendly.resolve_damage_taken(pools, random);
                             opposing.resolve_damage_taken(pools, random);
                             friendly.resolve_shield_loss(pools);
                             opposing.resolve_shield_loss(pools);
+                            if any_enemy_hit_3plus {
+                                opposing.trigger_reckoning(friendly, cur_pos);
+                            }
                             settle_deaths(friendly, opposing, pools, random, issued);
                         }
                     }
                 }
-                if let Some(soc_rule) = rule
-                    && let Some(cur_pos) = friendly.slots[..friendly.len()]
+                for next_rule in [rule, extra_rule].into_iter().flatten() {
+                    if let Some(cur_pos) = friendly.slots[..friendly.len()]
                         .iter()
                         .position(|u| u.serial == unit_serial)
-                {
-                    execute_unit_soc_rule(
-                        friendly, opposing, cur_pos, soc_rule, pools, random, issued,
-                    );
+                    {
+                        execute_unit_soc_rule(
+                            friendly, opposing, cur_pos, next_rule, pools, random, issued,
+                        );
+                    }
                 }
             }
         } else if let Some((hand_idx, in_hand)) = friendly.hand[..usize::from(friendly.hand_len)]
@@ -7269,6 +7410,9 @@ fn attack_impl<const TRACE: bool>(
         let defending_is_demon = defending.is_tribe(Tribe::Demon);
         let mut attacker_demon_hits = 0_u8;
         let attacking = &mut attackers.slots[attacker];
+        let attacking_atk = attacking.attack;
+        let mut attacker_triggered_reckoning = false;
+        let mut defender_triggered_reckoning = false;
         attacking.clear(Keyword::Stealth);
         let (dealt, excess) = hit(&mut defenders.slots[defender], *attacking, templates);
         if dealt {
@@ -7279,10 +7423,16 @@ fn attack_impl<const TRACE: bool>(
             if attacker_is_demon {
                 attacker_demon_hits += 1;
             }
+            if attacking_atk >= 3 {
+                attacker_triggered_reckoning = true;
+            }
         }
         let retaliated = !immune_while_attacking && hit(attacking, defending, templates).0;
         if retaliated {
             defenders.slots[defender].clear(Keyword::Venomous);
+            if defending.attack >= 3 {
+                defender_triggered_reckoning = true;
+            }
         }
         if attacking.has(Keyword::Cleave, templates) {
             if defender > 0 && hit(&mut defenders.slots[defender - 1], *attacking, templates).0 {
@@ -7292,6 +7442,9 @@ fn attack_impl<const TRACE: bool>(
                 }
                 if attacker_is_demon {
                     attacker_demon_hits += 1;
+                }
+                if attacking_atk >= 3 {
+                    attacker_triggered_reckoning = true;
                 }
             }
             if defender + 1 < defenders.len()
@@ -7303,6 +7456,9 @@ fn attack_impl<const TRACE: bool>(
                 }
                 if attacker_is_demon {
                     attacker_demon_hits += 1;
+                }
+                if attacking_atk >= 3 {
+                    attacker_triggered_reckoning = true;
                 }
             }
         }
@@ -7318,12 +7474,15 @@ fn attack_impl<const TRACE: bool>(
             };
             let source_serial = attacking.serial;
             for target_index in targets.into_iter().flatten() {
-                deal_damage(
+                if deal_damage(
                     &mut defenders.slots[target_index],
                     excess,
                     source_serial,
                     templates,
-                );
+                ) && excess >= 3
+                {
+                    attacker_triggered_reckoning = true;
+                }
                 if defenders.slots[target_index].is_dead() {
                     defenders.slots[target_index].set_bit(ubits::KILLED_BY_ATTACK, true);
                 }
@@ -7334,6 +7493,12 @@ fn attack_impl<const TRACE: bool>(
         }
         if retaliated && defending_is_demon {
             defenders.on_demon_dealt_damage(defending.serial, templates);
+        }
+        if attacker_triggered_reckoning {
+            defenders.trigger_reckoning(attackers, attacker);
+        }
+        if defender_triggered_reckoning {
+            attackers.trigger_reckoning(defenders, defender);
         }
     }
     // "After a friendly minion attacks" triggers (Jar o' Gems, Ravaging Scorpid, Deathstrider).
@@ -7396,12 +7561,15 @@ fn attack_impl<const TRACE: bool>(
                 }
             }
             let target_idx = ties[random.choose(tie_count as u8) as usize];
-            deal_damage(
+            if deal_damage(
                 &mut defenders.slots[target_idx],
                 devolitionist_damage,
                 attacker_serial,
                 templates,
-            );
+            ) && devolitionist_damage >= 3
+            {
+                defenders.trigger_reckoning(attackers, attacker);
+            }
         }
     }
     if beetle_buff != (0, 0) {
@@ -7677,6 +7845,15 @@ fn trigger_rally(
             attackers.grant_stats(attacker, i32::from(attack), 0, templates);
         }
         RallyEffect::GainDivineShield => attackers.slots[attacker].grant_divine_shield(),
+        RallyEffect::GainDivineShieldIfGoldenCount { min_golden } => {
+            let golden_count = attackers.slots[..attackers.len()]
+                .iter()
+                .filter(|unit| !unit.is_dead() && unit.bit(ubits::GOLDEN))
+                .count();
+            if golden_count >= usize::from(min_golden.get()) {
+                attackers.slots[attacker].grant_divine_shield();
+            }
+        }
         RallyEffect::GrantMurlocsVenomous { count } => {
             let mut candidates = [0_usize; MAX_BOARD_SIZE];
             let mut candidate_count = 0;

@@ -83,6 +83,8 @@ pub struct Minion {
     #[serde(default)]
     pub start_of_combat_rule: Option<StartOfCombatRule>,
     #[serde(default)]
+    pub extra_start_of_combat_rule: Option<StartOfCombatRule>,
+    #[serde(default)]
     pub taunt_while_shielded: bool,
     pub eternal_knight: Option<EternalKnight>,
     #[serde(default)]
@@ -265,6 +267,8 @@ pub enum CombatSecret {
     AutodefenseMatrix { hits: u8 },
     Avenge,
     Redemption { full_health: bool },
+    HandOfSalvation,
+    Reckoning,
     IceBlock,
 }
 
@@ -515,6 +519,19 @@ pub enum StartOfCombatRule {
         other_only: bool,
         kind: GrantedDeathrattleKind,
     },
+    /// Worship: gain the stats of your Deity.
+    GainDeityStats,
+    /// Jaws of Death: trigger this minion's Deathrattles.
+    TriggerOwnDeathrattles,
+    /// Admiration: gain the Attack of the minion to the left.
+    GainLeftNeighborAttack,
+    /// Doppelganger: summon a copy of this minion.
+    SummonExactCopy,
+    /// Hostility / Resistance / Transcendence: multiply this minion's Attack and/or Health.
+    MultiplyOwnStats {
+        attack_mult: NonZeroU8,
+        health_mult: NonZeroU8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -723,7 +740,11 @@ pub enum RallyEffect {
         attack: u16,
         health: u16,
     },
+    /// Yrel / Timewarped Collector: gain Divine Shield (conditionally on golden count).
     GainDivineShield,
+    GainDivineShieldIfGoldenCount {
+        min_golden: NonZeroU8,
+    },
     GrantMurlocsVenomous {
         count: NonZeroU8,
     },
@@ -823,6 +844,11 @@ pub enum AvengeEffect {
     Reborn,
     TauntAndReborn,
     BuffSelf {
+        attack: u16,
+        health: u16,
+    },
+    BuffTribe {
+        tribe: Tribe,
         attack: u16,
         health: u16,
     },

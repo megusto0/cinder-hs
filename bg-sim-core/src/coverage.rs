@@ -32,7 +32,12 @@ pub fn mechanic_status_by_id(card_id: &str, mechanic: &str) -> Status {
             Some(_) => Supported,
             None => Unsupported,
         },
-        "START_OF_COMBAT" if rules::has_start_of_combat(card.id) => Supported,
+        "START_OF_COMBAT"
+            if rules::has_start_of_combat(card.id)
+                || matches!(card.id, "BG34_Giant_680" | "BG34_Giant_680_G") =>
+        {
+            Supported
+        }
         "TRIGGER_VISUAL"
             if rules::trigger_after_combat_only(card.id)
                 || rules::immune_while_attacking(card.id)

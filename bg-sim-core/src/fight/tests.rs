@@ -5279,3 +5279,477 @@ fn summon_taunt_fledgling_places_tokens_adjacent_to_each_damaged_unit() {
     let attacks: Vec<i32> = (0..board.len()).map(|i| board.slots[i].attack).collect();
     assert_eq!(attacks, vec![10, 2, 20, 2, 30]);
 }
+
+#[test]
+fn cthun_awakens_after_fourth_aberration_deathrattle_and_reborn() {
+    let mut ctx = TestCtx::new();
+    let dr_id = Spawn::register(
+        &Deathrattle {
+            count: 0,
+            friendly_effect: Some(FriendlyDeathrattle::BuffDeity {
+                attack: 2,
+                health: 1,
+            }),
+            ..Deathrattle::default()
+        },
+        &mut ctx.spawns,
+    )
+    .ok();
+    let mut board = Board::default();
+    board.set_deity(Some(Deity {
+        kind: DeityKind::CThun,
+        golden: false,
+        remaining: 1,
+        attack: 10,
+        health: 10,
+    }));
+    board.insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 2,
+            health: 0,
+            reborn_attack: 2,
+            tier: 3,
+            tribes: Tribe::Aberration.bit(),
+            flags: Keyword::Reborn.bit(),
+            initial_flags: Keyword::Reborn.bit(),
+            deathrattles: single_deathrattle(dr_id),
+            deathrattle_len: 1,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    let mut issued = 0;
+    board.resolve_deaths(
+        &mut Board::default(),
+        ctx.pools(),
+        &mut test_random(),
+        &mut issued,
+    );
+    // Drifting Sacrifice-style Deathrattle (+2/+1) and Reborn (2/1) both resolve BEFORE C'Thun awakens,
+    // so C'Thun awakens at 12/11 and splits +12/+11 onto the Reborn Aberration -> 14/12.
+    assert_eq!(board.len(), 2);
+    assert_eq!((board.slots[0].attack, board.slots[0].health), (14, 12));
+    assert_eq!((board.slots[1].attack, board.slots[1].health), (12, 11));
+    assert_eq!(board.slots[1].deity(), Some((DeityKind::CThun, false)));
+    assert_eq!(board.slots[1].reborn_attack, 1);
+}
+
+#[test]
+fn cthun_split_triggers_ally_stat_gain_once_per_minion_and_sets_golden_flag() {
+    let mut ctx = TestCtx::new();
+    let mut board = Board::default();
+    board.set_deity(Some(Deity {
+        kind: DeityKind::CThun,
+        golden: true,
+        remaining: 1,
+        attack: 2,
+        health: 2,
+    }));
+    board.insert(0, aberration(&mut ctx, 1, 0, 1), ctx.pools());
+    board.insert(
+        1,
+        ctx.unit(UnitSpec {
+            attack: 3,
+            health: 3,
+            tribes: Tribe::Aberration.bit(),
+            on_ally_stat_gain: Some(OnAllyStatGainEffect::BuffSelfOnOtherStatGain {
+                attack: 1,
+                health: 1,
+            }),
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    board.insert(
+        2,
+        ctx.unit(UnitSpec {
+            attack: 1,
+            health: 1,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    board.resolve_deaths(
+        &mut Board::default(),
+        ctx.pools(),
+        &mut test_random(),
+        &mut 0,
+    );
+    assert_eq!(board.len(), 3);
+    // Golden C'Thun splits 4/4 -> +2/+2 each; listener gets +2/+2 from split AND +1/+1 ONCE from the other ally.
+    assert_eq!((board.slots[0].attack, board.slots[0].health), (6, 6));
+    assert_eq!((board.slots[1].attack, board.slots[1].health), (3, 3));
+    assert_eq!((board.slots[2].attack, board.slots[2].health), (2, 2));
+    assert!(board.slots[2].bit(ubits::GOLDEN));
+    assert_eq!(board.slots[2].reborn_attack, 2);
+}
+
+#[test]
+fn yshaarj_awakens_after_fourth_aberration_deathrattle_buff() {
+    let mut ctx = TestCtx::new();
+    let dr_id = Spawn::register(
+        &Deathrattle {
+            count: 0,
+            friendly_effect: Some(FriendlyDeathrattle::BuffDeity {
+                attack: 3,
+                health: 2,
+            }),
+            ..Deathrattle::default()
+        },
+        &mut ctx.spawns,
+    )
+    .ok();
+    let mut board = Board::default();
+    board.set_deity(Some(Deity {
+        kind: DeityKind::YShaarj,
+        golden: false,
+        remaining: 1,
+        attack: 10,
+        health: 10,
+    }));
+    board.insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 2,
+            health: 0,
+            tribes: Tribe::Aberration.bit(),
+            deathrattles: single_deathrattle(dr_id),
+            deathrattle_len: 1,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    board.resolve_deaths(
+        &mut Board::default(),
+        ctx.pools(),
+        &mut test_random(),
+        &mut 0,
+    );
+    assert_eq!(board.len(), 1);
+    assert_eq!((board.slots[0].attack, board.slots[0].health), (13, 12));
+    assert_eq!(board.slots[0].deity(), Some((DeityKind::YShaarj, false)));
+}
+
+#[test]
+fn midgame_soc_enchantments_worship_admiration_doppelganger_and_multipliers_work() {
+    let mut ctx = TestCtx::new();
+    let mut boards = [Board::default(), Board::default()];
+    boards[0].set_deity(Some(Deity {
+        kind: DeityKind::CThun,
+        golden: false,
+        remaining: 4,
+        attack: 15,
+        health: 20,
+    }));
+    boards[0].insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 10,
+            health: 5,
+            start_of_combat_rule: Some(StartOfCombatRule::MultiplyOwnStats {
+                attack_mult: std::num::NonZeroU8::new(2).unwrap(),
+                health_mult: std::num::NonZeroU8::new(1).unwrap(),
+            }),
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    boards[0].insert(
+        1,
+        ctx.unit(UnitSpec {
+            attack: 1,
+            health: 1,
+            start_of_combat_rule: Some(StartOfCombatRule::GainLeftNeighborAttack),
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    boards[0].insert(
+        2,
+        ctx.unit(UnitSpec {
+            attack: 2,
+            health: 2,
+            start_of_combat_rule: Some(StartOfCombatRule::GainDeityStats),
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    boards[0].insert(
+        3,
+        ctx.unit(UnitSpec {
+            attack: 4,
+            health: 3,
+            start_of_combat_rule: Some(StartOfCombatRule::MultiplyOwnStats {
+                attack_mult: std::num::NonZeroU8::new(3).unwrap(),
+                health_mult: std::num::NonZeroU8::new(3).unwrap(),
+            }),
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    boards[0].insert(
+        4,
+        ctx.unit(UnitSpec {
+            attack: 7,
+            health: 9,
+            start_of_combat_rule: Some(StartOfCombatRule::SummonExactCopy),
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    boards[1].insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 1,
+            health: 50,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    let mut issued = 0;
+    start_of_combat(&mut boards, 0, ctx.pools(), &mut test_random(), &mut issued);
+    assert_eq!(boards[0].len(), 6);
+    assert_eq!(
+        (boards[0].slots[0].attack, boards[0].slots[0].health),
+        (20, 5)
+    );
+    assert_eq!(
+        (boards[0].slots[1].attack, boards[0].slots[1].health),
+        (21, 1)
+    );
+    assert_eq!(
+        (boards[0].slots[2].attack, boards[0].slots[2].health),
+        (17, 22)
+    );
+    assert_eq!(
+        (boards[0].slots[3].attack, boards[0].slots[3].health),
+        (12, 9)
+    );
+    assert_eq!(
+        (boards[0].slots[4].attack, boards[0].slots[4].health),
+        (7, 9)
+    );
+    assert_eq!(
+        (boards[0].slots[5].attack, boards[0].slots[5].health),
+        (7, 9)
+    );
+}
+
+#[test]
+fn hand_of_salvation_and_reckoning_secrets_resolve_accurately() {
+    let mut ctx = TestCtx::new();
+    let mut attackers = Board::default();
+    let mut defenders = Board::default();
+    defenders.secrets[0] = Some(CombatSecret::Reckoning);
+    defenders.secrets[1] = Some(CombatSecret::HandOfSalvation);
+    defenders.secrets_len = 2;
+
+    attackers.insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 5,
+            health: 10,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    defenders.insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 1,
+            health: 3,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    defenders.insert(
+        1,
+        ctx.unit(UnitSpec {
+            attack: 2,
+            health: 6,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+
+    let mut issued = 0;
+    let mut random = test_random();
+    attack(
+        &mut attackers,
+        &mut defenders,
+        0,
+        0,
+        ctx.pools(),
+        &mut random,
+        &mut issued,
+    );
+    // Attacker dealt 5 >= 3 damage -> destroyed by Reckoning.
+    // Defender 0 was 1st death -> Hand of Salvation stays armed (not triggered on 1st death).
+    assert_eq!(attackers.len(), 0);
+    assert_eq!(defenders.len(), 1);
+    assert_eq!(defenders.secrets_len, 1);
+
+    // 2nd friendly minion dies -> Hand of Salvation returns it to life at full health.
+    defenders.slots[0].damage = 6;
+    defenders.slots[0].health = 0;
+    defenders.resolve_deaths(&mut Board::default(), ctx.pools(), &mut random, &mut issued);
+    assert_eq!(defenders.len(), 1);
+    assert_eq!(
+        (defenders.slots[0].attack, defenders.slots[0].health),
+        (2, 6)
+    );
+    assert_eq!(defenders.secrets_len, 0);
+}
+
+#[test]
+fn timewarped_collector_checks_four_golden_minions() {
+    let mut ctx = TestCtx::new();
+    let mut attackers = Board::default();
+    let mut defenders = Board::default();
+    let collector_spec = UnitSpec {
+        attack: 12,
+        health: 12,
+        rally: crate::rules::rally("BG34_Giant_680"),
+        ..Default::default()
+    };
+    let mut collector = ctx.unit(collector_spec);
+    collector.set_bit(ubits::GOLDEN, true);
+    attackers.insert(0, collector, ctx.pools());
+    for _ in 0..2 {
+        let mut g = ctx.unit(UnitSpec {
+            attack: 2,
+            health: 2,
+            ..Default::default()
+        });
+        g.set_bit(ubits::GOLDEN, true);
+        attackers.insert(attackers.len(), g, ctx.pools());
+    }
+    defenders.insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 1,
+            health: 50,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    let mut random = test_random();
+    let mut issued = 0;
+    // Only 3 golden minions -> no Divine Shield gained on attack.
+    attack(
+        &mut attackers,
+        &mut defenders,
+        0,
+        0,
+        ctx.pools(),
+        &mut random,
+        &mut issued,
+    );
+    assert!(!attackers.slots[0].has(Keyword::DivineShield, &ctx.templates));
+
+    let mut g4 = ctx.unit(UnitSpec {
+        attack: 2,
+        health: 2,
+        ..Default::default()
+    });
+    g4.set_bit(ubits::GOLDEN, true);
+    attackers.insert(attackers.len(), g4, ctx.pools());
+    // 4 golden minions -> gains Divine Shield on Rally before taking retaliation damage.
+    attack(
+        &mut attackers,
+        &mut defenders,
+        0,
+        0,
+        ctx.pools(),
+        &mut random,
+        &mut issued,
+    );
+    // Shield was gained on Rally and absorbed the 1-damage retaliation (took 1 dmg on first strike -> 11 HP).
+    assert_eq!(attackers.slots[0].health, 11);
+}
+
+#[test]
+fn faceless_converter_scales_additively_and_converter_portrait_targets_only_converters() {
+    let mut ctx = TestCtx::new();
+    let converter_dr = Spawn::register(
+        &crate::rules::deathrattle("BG36_318").unwrap(),
+        &mut ctx.spawns,
+    )
+    .ok();
+    let golden_converter_dr = Spawn::register(
+        &crate::rules::deathrattle("BG36_318_G").unwrap(),
+        &mut ctx.spawns,
+    )
+    .ok();
+    let sacrifice_dr = Spawn::register(
+        &crate::rules::deathrattle("BG36_113").unwrap(),
+        &mut ctx.spawns,
+    )
+    .ok();
+
+    let mut board = Board::default();
+    let mut opp = Board::default();
+    board.tavern_spells_cast_this_game = 10;
+    board.set_deity(Some(Deity {
+        kind: DeityKind::CThun,
+        golden: false,
+        remaining: 4,
+        attack: 1,
+        health: 1,
+    }));
+    board.insert(
+        0,
+        ctx.unit(UnitSpec {
+            attack: 5,
+            health: 5,
+            deathrattles: single_deathrattle(converter_dr),
+            deathrattle_len: 1,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    board.insert(
+        1,
+        ctx.unit(UnitSpec {
+            attack: 10,
+            health: 10,
+            deathrattles: single_deathrattle(golden_converter_dr),
+            deathrattle_len: 1,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+    board.insert(
+        2,
+        ctx.unit(UnitSpec {
+            attack: 2,
+            health: 1,
+            deathrattles: single_deathrattle(sacrifice_dr),
+            deathrattle_len: 1,
+            ..Default::default()
+        }),
+        ctx.pools(),
+    );
+
+    // GiveFacelessConvertersReborn must only grant Reborn to Faceless Converters, not BuffDeity minions.
+    execute_side_start_effect(
+        &mut board,
+        &mut opp,
+        SideStartEffect::GiveFacelessConvertersReborn,
+        ctx.pools(),
+        &mut test_random(),
+        &mut 0,
+    );
+    assert!(board.slots[0].has(Keyword::Reborn, &ctx.templates));
+    assert!(board.slots[1].has(Keyword::Reborn, &ctx.templates));
+    assert!(!board.slots[2].has(Keyword::Reborn, &ctx.templates));
+
+    board.slots[0].health = 0;
+    board.slots[1].health = 0;
+    let mut issued = 0;
+    board.resolve_deaths(&mut opp, ctx.pools(), &mut test_random(), &mut issued);
+    // Normal (2/1 + 10 spells = +12/+11) + Golden (4/2 + 20 spells = +24/+22) on top of 1/1 = 37/34.
+    let deity = board.deity().unwrap();
+    assert_eq!((deity.attack, deity.health), (37, 34));
+}

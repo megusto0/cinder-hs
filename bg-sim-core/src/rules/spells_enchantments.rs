@@ -1,6 +1,6 @@
 use crate::{
     CombatEffects, CombatSecret, CombatStatDoubler, Deathrattle, FriendlyDeathrattle, RallyEffect,
-    SideStartEffect, StartPhase, Tribe,
+    SideStartEffect, StartOfCombatRule, StartPhase, Tribe,
 };
 use bg_state_engine::SideSnapshot;
 use std::num::NonZeroU8;
@@ -37,7 +37,9 @@ pub(crate) fn is_implemented(card_id: &str) -> bool {
             | "TB_Bacon_Secrets_08"
             | "TB_Bacon_Secrets_10"
             | "TB_Bacon_Secrets_10b"
+            | "TB_Bacon_Secrets_11"
             | "TB_Bacon_Secrets_12"
+            | "TB_Bacon_Secrets_14"
             | "TB_Bacon_Secrets_15"
             | "TB_Bacon_Secrets_15b"
             | "TB_Bacon_Secrets_15e"
@@ -73,6 +75,14 @@ pub(crate) fn is_implemented(card_id: &str) -> bool {
             | "BG36_MidGameEffect_000t80e"
             | "BG36_MidGameEffect_000t29e"
             | "BG36_MidGameEffect_000t29te"
+            // Season 36 Dark Gift / Anomaly Start-of-Combat enchantments.
+            | "BG36_MidGameEffect_000t89e"
+            | "BG36_MidGameEffect_000t16e"
+            | "BG36_MidGameEffect_000t9e2"
+            | "BG36_MidGameEffect_000t90e"
+            | "BG36_MidGameEffect_000t71e"
+            | "BG36_MidGameEffect_000t7e2"
+            | "BG36_MidGameEffect_000t81e"
             // Devouring Hunger Recruit stat-consumption buff.
             | "DMF_004t5e"
     )
@@ -158,6 +168,28 @@ pub(crate) fn enchantment_rally(card_id: &str) -> Option<RallyEffect> {
     })
 }
 
+pub(crate) fn enchantment_start_of_combat_rule(card_id: &str) -> Option<StartOfCombatRule> {
+    Some(match card_id {
+        "BG36_MidGameEffect_000t89e" => StartOfCombatRule::GainDeityStats,
+        "BG36_MidGameEffect_000t16e" => StartOfCombatRule::TriggerOwnDeathrattles,
+        "BG36_MidGameEffect_000t9e2" => StartOfCombatRule::GainLeftNeighborAttack,
+        "BG36_MidGameEffect_000t90e" => StartOfCombatRule::SummonExactCopy,
+        "BG36_MidGameEffect_000t71e" => StartOfCombatRule::MultiplyOwnStats {
+            attack_mult: NonZeroU8::new(2).unwrap(),
+            health_mult: NonZeroU8::new(1).unwrap(),
+        },
+        "BG36_MidGameEffect_000t7e2" => StartOfCombatRule::MultiplyOwnStats {
+            attack_mult: NonZeroU8::new(1).unwrap(),
+            health_mult: NonZeroU8::new(2).unwrap(),
+        },
+        "BG36_MidGameEffect_000t81e" => StartOfCombatRule::MultiplyOwnStats {
+            attack_mult: NonZeroU8::new(3).unwrap(),
+            health_mult: NonZeroU8::new(3).unwrap(),
+        },
+        _ => return None,
+    })
+}
+
 pub(crate) fn is_beetle(card_id: &str) -> bool {
     matches!(card_id, "BG28_603t" | "BG28_603t_G")
 }
@@ -214,9 +246,15 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
                 "TB_Bacon_Secrets_10b" => {
                     effects.push_secret(CombatSecret::Redemption { full_health: true });
                 }
+                "TB_Bacon_Secrets_11" => {
+                    effects.push_secret(CombatSecret::HandOfSalvation);
+                }
                 "TB_Bacon_Secrets_12" => {
                     effects.push_secret(CombatSecret::IceBlock);
                     effects.prevents_lethal = true;
+                }
+                "TB_Bacon_Secrets_14" => {
+                    effects.push_secret(CombatSecret::Reckoning);
                 }
                 "TB_Bacon_Secrets_15" => effects.push_secret(CombatSecret::PackTactics),
                 "TB_Bacon_Secrets_15b" => effects.push_secret(CombatSecret::SplittingImage),

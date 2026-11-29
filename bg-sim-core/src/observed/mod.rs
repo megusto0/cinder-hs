@@ -1041,11 +1041,12 @@ fn build_snapshot_scenario_impl(
         lenient,
         &mut lenient_warnings,
     )?;
-    let deity_snap = combat
-        .start
-        .as_deref()
-        .and_then(|start| start.snapshot.as_deref())
-        .or(combat.snapshot.as_deref());
+    let deity_snap = combat.snapshot.as_deref().or_else(|| {
+        combat
+            .start
+            .as_deref()
+            .and_then(|start| start.snapshot.as_deref())
+    });
     let teammate_minions = decode_teammate_minions(teammate, cards);
     let mut scenario = Scenario {
         friendly: {

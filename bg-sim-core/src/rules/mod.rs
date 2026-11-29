@@ -224,6 +224,10 @@ pub(crate) fn enchantment_rally(card_id: &str) -> Option<RallyEffect> {
     spells_enchantments::enchantment_rally(card_id)
 }
 
+pub(crate) fn enchantment_start_of_combat_rule(card_id: &str) -> Option<StartOfCombatRule> {
+    spells_enchantments::enchantment_start_of_combat_rule(card_id)
+}
+
 pub(crate) fn deathrattle_scaling(card_id: &str) -> Option<(u16, u16)> {
     minions::deathrattle_scaling(card_id)
         .or_else(|| buddies::deathrattle_scaling(card_id))
