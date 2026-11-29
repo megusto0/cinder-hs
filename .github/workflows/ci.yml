@@ -1,0 +1,46 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --locked -p bg-overlay-ui --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked -p bg-overlay-ui -p bg-log-watcher -p bg-state-engine -p bg-sim-core -p bg-storage -p bg-card-db
+
+      - name: Guardrail check (no process memory reading)
+        shell: pwsh
+        run: |
+          $hits = @(Select-String -Path "bg-overlay-ui\src\**\*.rs","bg-overlay-ui\src\*.rs" -Pattern "OpenProcess|ReadProcessMemory" -ErrorAction SilentlyContinue)
+          if ($hits.Count -ne 0) {
+            $hits | Format-Table Path, LineNumber, Line
+            exit 1
+          }

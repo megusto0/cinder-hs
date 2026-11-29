@@ -1,0 +1,19 @@
+[package]
+name = "bg-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "tavern-trace-bg"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+bg-card-db = { path = "../bg-card-db" }
+bg-log-watcher = { path = "../bg-log-watcher" }
+bg-state-engine = { path = "../bg-state-engine" }
+bg-sim-core = { path = "../bg-sim-core" }
+bg-storage = { path = "../bg-storage" }

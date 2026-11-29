@@ -1,0 +1,16 @@
+[package]
+name = "bg-plugin-host"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+
+[dependencies]
+rusqlite.workspace = true
+sha2 = "0.10"
+wasmtime = { version = "48", default-features = false, features = [
+    "component-model", "cranelift", "runtime", "std",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+wat = "1"

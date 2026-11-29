@@ -1,0 +1,51 @@
+package tavern-trace:battlegrounds@0.2.0;
+
+interface storage {
+    enum storage-error {
+        invalid-key,
+        quota-exceeded,
+        call-limit,
+        unavailable,
+    }
+
+    get: func(key: string) -> result<option<list<u8>>, storage-error>;
+    put: func(key: string, value: list<u8>) -> result<_, storage-error>;
+    remove: func(key: string) -> result<bool, storage-error>;
+}
+
+world tracker-plugin {
+    import storage;
+    enum match-phase {
+        lobby,
+        hero-select,
+        recruit,
+        combat,
+        game-over,
+    }
+    enum event-kind {
+        match-start,
+        phase-change,
+        shop-update,
+        combat-observed,
+        opponent-seen,
+        opponent-triple,
+        match-end,
+        action-submitted,
+    }
+
+    record observation {
+        kind: event-kind,
+        match-number: u32,
+        round: u32,
+        friendly-minions: u8,
+        action-count: u32,
+        phase: match-phase,
+    }
+
+    record badge {
+        label: string,
+        value: u32,
+    }
+
+    export on-event: func(event: observation) -> list<badge>;
+}

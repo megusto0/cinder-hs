@@ -1,0 +1,31 @@
+# Cargo build outputs & backups
+/target/
+*.bak
+*.bak.*
+
+# Local logs, DBs, and debug scratch files
+*.log
+*.log.old
+*.sqlite3
+*.sqlite3-*
+*.jsonl
+*.jsonl.old
+audit_saved_logs.txt
+
+# Local FPS benchmark captures & external PresentMon binary
+tools/fps-impact/runs/
+tools/fps-impact/PresentMon*.exe
+
+# Packager & generated artifacts
+/artifacts/
+generated-plugins/
+*.zip
+*.sha256
+
+# Python & IDE files
+**/__pycache__/
+*.pyc
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

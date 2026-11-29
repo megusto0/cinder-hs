@@ -1,0 +1,33 @@
+(component
+    (type $phase (enum "lobby" "hero-select" "recruit" "combat" "game-over"))
+    (export $match-phase "match-phase" (type $phase))
+    (type $kind (enum "match-start" "phase-change" "shop-update" "combat-observed"
+        "opponent-seen" "opponent-triple" "match-end" "action-submitted"))
+    (export $event-kind "event-kind" (type $kind))
+    (type $observation (record
+        (field "kind" $event-kind)
+        (field "match-number" u32)
+        (field "round" u32)
+        (field "friendly-minions" u8)
+        (field "action-count" u32)
+        (field "phase" $match-phase)))
+    (export $observation-type "observation" (type $observation))
+    (type $badge (record (field "label" string) (field "value" u32)))
+    (export $badge-type "badge" (type $badge))
+    (type $callback (func (param "event" $observation-type) (result (list $badge-type))))
+    (core module $guest
+        (memory (export "memory") 1)
+        ;; Result list at 0, badge record at 8, UTF-8 label at 32.
+        (data (i32.const 0) "\08\00\00\00\01\00\00\00\20\00\00\00\07\00\00\00")
+        (data (i32.const 32) "Actions")
+        (func (export "on-event") (param i32 i32 i32 i32 i32 i32) (result i32)
+            (i32.store (i32.const 16) (local.get 4))
+            (i32.const 0)
+        )
+    )
+    (core instance $instance (instantiate $guest))
+    (alias core export $instance "memory" (core memory $memory))
+    (alias core export $instance "on-event" (core func $render))
+    (func $on-event (type $callback) (canon lift (core func $render) (memory $memory)))
+    (export "on-event" (func $on-event))
+)

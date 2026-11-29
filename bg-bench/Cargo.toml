@@ -1,0 +1,26 @@
+[package]
+name = "bg-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dev-dependencies]
+bg-state-engine = { path = "../bg-state-engine" }
+bg-sim-core = { path = "../bg-sim-core" }
+criterion = { version = "0.7", default-features = false }
+serde_json.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bg-state-engine = { path = "../bg-state-engine" }
+bg-storage = { path = "../bg-storage" }
+rusqlite.workspace = true
+serde_json.workspace = true
+
+[[bench]]
+name = "replay"
+harness = false
+
+[[bin]]
+name = "history_scale_bench"
+path = "src/bin/history_scale_bench.rs"

@@ -1,0 +1,68 @@
+[package]
+name = "bg-overlay-ui"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+
+[features]
+default = ["cinder"]
+cinder = [
+    "dep:bg-card-db",
+    "dep:bg-log-watcher",
+    "dep:bg-sim-core",
+    "dep:bg-storage",
+]
+overlay = [
+    "cinder",
+    "dep:bg-plugin-host",
+    "dep:tempfile",
+]
+
+[[bin]]
+name = "tavern-trace-overlay"
+path = "src/main.rs"
+required-features = ["overlay"]
+
+[[bin]]
+name = "cinder"
+path = "src/cinder/main.rs"
+required-features = ["cinder"]
+
+[[bin]]
+name = "companion-mockup"
+path = "src/companion_mockup/main.rs"
+
+[[bin]]
+name = "overlay-mockup"
+path = "src/overlay_mockup.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = { workspace = true, optional = true }
+bg-card-db = { path = "../bg-card-db", optional = true }
+bg-log-watcher = { path = "../bg-log-watcher", optional = true }
+bg-plugin-host = { path = "../bg-plugin-host", optional = true }
+bg-sim-core = { path = "../bg-sim-core", optional = true }
+bg-state-engine = { path = "../bg-state-engine" }
+bg-storage = { path = "../bg-storage", optional = true }
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+
+[dev-dependencies]
+wat = "1"
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["dx12", "wgsl"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
