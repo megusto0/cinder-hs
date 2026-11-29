@@ -2794,9 +2794,10 @@ impl Board {
             if unit.tpl(templates).eternal_knight.is_some() {
                 self.knight_deaths += 1;
                 if (self.active_hooks & hooks::ETERNAL_KNIGHT) != 0 {
-                    for idx in 0..self.len() {
-                        if self.slots[idx].tpl(templates).eternal_knight.is_some() {
-                            self.slots[idx].knight_died(1, templates);
+                    let len = self.len();
+                    for slot in &mut self.slots[..len] {
+                        if slot.tpl(templates).eternal_knight.is_some() {
+                            slot.knight_died(1, templates);
                         }
                     }
                 }
@@ -2804,9 +2805,10 @@ impl Board {
             if unit.tpl(templates).sanlayn_scribe.is_some() {
                 self.sanlayn_scribe_deaths += 1;
                 if (self.active_hooks & hooks::SANLAYN) != 0 {
-                    for idx in 0..self.len() {
-                        if self.slots[idx].tpl(templates).sanlayn_scribe.is_some() {
-                            self.slots[idx].sanlayn_scribe_died(1, templates);
+                    let len = self.len();
+                    for slot in &mut self.slots[..len] {
+                        if slot.tpl(templates).sanlayn_scribe.is_some() {
+                            slot.sanlayn_scribe_died(1, templates);
                         }
                     }
                 }
