@@ -178,10 +178,9 @@ fn parse_game_state<'a>(time: &'a str, line: &'a str) -> Option<(&'a str, Event<
                     seat: seat.parse().ok()?,
                     name,
                 }
-            } else if let Some(build) = crate::decisions::parse_power_log_build(message) {
-                Event::BuildVersion(build)
             } else {
-                return None;
+                let build = crate::decisions::parse_power_log_build(message)?;
+                Event::BuildVersion(build)
             }
         }
         "GameState.DebugPrintPower" => parse_power(message).unwrap_or(Event::Other),
