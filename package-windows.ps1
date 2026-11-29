@@ -46,6 +46,7 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $source 'bg-overlay-ui\assets\tokens\portraits.bin') -Destination (Join-Path $stage 'assets\tokens\portraits.bin') -Force
     Copy-Item -LiteralPath (Join-Path $source 'bg-overlay-ui\assets\tokens\portraits.json') -Destination (Join-Path $stage 'assets\tokens\portraits.json') -Force
+    Copy-Item -Path (Join-Path $source 'bg-overlay-ui\assets\tokens\*.png') -Destination (Join-Path $stage 'assets\tokens') -Force
 
     foreach ($name in @('card_portraits', 'bgs_renders', 'modifier_cards', 'modifier_tiles')) {
         foreach ($ext in @('bin', 'json')) {
@@ -54,6 +55,7 @@ try {
             Copy-Item -LiteralPath $src -Destination $dst -Force
         }
     }
+    Copy-Item -Path (Join-Path $source 'bg-overlay-ui\assets\cards\*.png') -Destination (Join-Path $stage 'assets\cards') -Force
 
     foreach ($name in @('bgs_cards', 'portraits')) {
         foreach ($ext in @('bin', 'json')) {
@@ -103,10 +105,45 @@ Notes
         'assets\cards_snapshot_ruRU.json',
         'assets\tokens\portraits.bin',
         'assets\tokens\portraits.json',
+        'assets\tokens\bg-coin.png',
+        'assets\tokens\hero-armor.png',
+        'assets\tokens\hero-health.png',
+        'assets\tokens\hero-power-frame.png',
+        'assets\tokens\minion-border-golden.png',
+        'assets\tokens\minion-border.png',
+        'assets\tokens\minion-deathrattle.png',
+        'assets\tokens\minion-divine-shield.png',
+        'assets\tokens\minion-poisonous.png',
+        'assets\tokens\minion-rally.png',
+        'assets\tokens\minion-reborn-golden.png',
+        'assets\tokens\minion-reborn.png',
+        'assets\tokens\minion-taunt-golden.png',
+        'assets\tokens\minion-taunt.png',
+        'assets\tokens\minion-venomous.png',
+        'assets\tokens\tier-1.png',
+        'assets\tokens\tier-2.png',
+        'assets\tokens\tier-3.png',
+        'assets\tokens\tier-4.png',
+        'assets\tokens\tier-5.png',
+        'assets\tokens\tier-6.png',
+        'assets\tokens\tier-7.png',
+        'assets\tokens\trinket-frame.png',
         'assets\cards\bgs_renders.bin',
         'assets\cards\bgs_renders.json',
         'assets\cards\card_portraits.bin',
         'assets\cards\card_portraits.json',
+        'assets\cards\card-attack-minion-premium.png',
+        'assets\cards\card-attack-minion.png',
+        'assets\cards\card-base-minion-premium.png',
+        'assets\cards\card-elite-minion-premium.png',
+        'assets\cards\card-frame-minion-neutral.png',
+        'assets\cards\card-frame-minion-premium-neutral.png',
+        'assets\cards\card-health-premium.png',
+        'assets\cards\card-health.png',
+        'assets\cards\card-name-banner-minion-premium.png',
+        'assets\cards\card-name-banner-minion.png',
+        'assets\cards\card-race-banner-premium.png',
+        'assets\cards\card-race-banner.png',
         'assets\cards\modifier_cards.bin',
         'assets\cards\modifier_cards.json',
         'assets\cards\modifier_tiles.bin',
