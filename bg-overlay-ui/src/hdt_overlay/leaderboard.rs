@@ -29,6 +29,50 @@ pub fn leaderboard_slot_rects(game_rect: Rect) -> [Rect; 8] {
     })
 }
 
+/// Returns the generous passive hit rectangle for slot `idx`, tiling vertically across the
+/// gap between adjacent portraits and widening horizontally to cover hover/next-opponent shifts.
+pub fn leaderboard_slot_hit_rect(game_rect: Rect, idx: usize, is_next_opponent: bool) -> Rect {
+    let left = game_rect.left() + game_rect.width() * 0.116;
+    let base_w = game_rect.width() * 0.068;
+    let extra_w = if is_next_opponent {
+        game_rect.width() * 0.012
+    } else {
+        0.0
+    };
+    let top_y = game_rect.top() + game_rect.height() * 0.152;
+    let slot_h = game_rect.height() * 0.082;
+    let step_y = game_rect.height() * 0.0895;
+    let half_gap = (step_y - slot_h) * 0.5;
+    let base_top = top_y + idx as f32 * step_y;
+    Rect::from_min_max(
+        Pos2::new(left, base_top - half_gap),
+        Pos2::new(left + base_w + extra_w, base_top + slot_h + half_gap),
+    )
+}
+
+/// Returns the hovered leaderboard slot index (`0..8`) for `pointer`, or `None`.
+pub fn hovered_opponent_index(
+    game_rect: Rect,
+    state: &OverlayState,
+    pointer: Pos2,
+) -> Option<usize> {
+    if matches!(
+        state.phase,
+        OverlayPhase::HeroSelect | OverlayPhase::GameOver
+    ) {
+        return None;
+    }
+    state
+        .leaderboard
+        .iter()
+        .take(8)
+        .enumerate()
+        .find(|&(idx, opp)| {
+            leaderboard_slot_hit_rect(game_rect, idx, opp.is_next_opponent).contains(pointer)
+        })
+        .map(|(idx, _)| idx)
+}
+
 /// Passively inspects the pointer position against the 8 left-side leaderboard portrait slots.
 /// In live overlay mode, pass `external_cursor` derived from Win32 `GetCursorPos` so the left
 /// leaderboard stays 100% `WS_EX_TRANSPARENT` click-through; `--demo` falls back to egui's pointer.
@@ -38,24 +82,62 @@ pub fn hovered_opponent<'a>(
     state: &'a OverlayState,
     external_cursor: Option<Pos2>,
 ) -> Option<&'a LeaderboardOpponent> {
-    if matches!(
-        state.phase,
-        OverlayPhase::HeroSelect | OverlayPhase::GameOver
-    ) {
+    let pointer = external_cursor.or_else(|| ctx.input(|i| i.pointer.hover_pos()))?;
+    let idx = hovered_opponent_index(game_rect, state, pointer)?;
+    state.leaderboard.get(idx)
+}
+
+/// Renders a crisp 100% click-through orange dot to the right of your last opponent's portrait
+/// whenever a card/Hero Power referencing your last opponent is active or visible on screen.
+pub fn show_last_opponent_dot(
+    ctx: &egui::Context,
+    game_rect: Rect,
+    state: &OverlayState,
+    opacity: f32,
+) -> Option<Rect> {
+    if !state.highlight_last_opponent
+        || matches!(
+            state.phase,
+            OverlayPhase::HeroSelect | OverlayPhase::GameOver
+        )
+    {
         return None;
     }
-    let pointer = external_cursor.or_else(|| ctx.input(|i| i.pointer.hover_pos()))?;
-    let slot_rects = leaderboard_slot_rects(game_rect);
-    for (idx, opp) in state.leaderboard.iter().take(8).enumerate() {
-        let mut rect = slot_rects[idx];
-        if opp.is_next_opponent {
-            rect = rect.translate(Vec2::new(game_rect.width() * 0.012, 0.0));
-        }
-        if rect.contains(pointer) {
-            return Some(opp);
-        }
-    }
-    None
+    let (idx, opp) = state
+        .leaderboard
+        .iter()
+        .take(8)
+        .enumerate()
+        .find(|(_, opp)| opp.is_last_opponent && !opp.is_local)?;
+    let slot = leaderboard_slot_rects(game_rect)[idx];
+    let scale = (game_rect.height() / 1080.0).clamp(0.75, 1.45);
+    let radius = (4.5 * scale).round().max(3.5);
+    let extra_x = if opp.is_next_opponent {
+        game_rect.width() * 0.010
+    } else {
+        0.0
+    };
+    let center = Pos2::new(
+        (slot.right() + extra_x + radius + 3.0).round(),
+        slot.center().y.round(),
+    );
+    let dot_rect = Rect::from_center_size(center, Vec2::splat((radius + 2.0) * 2.0));
+    let alpha = opacity.clamp(0.2, 1.0);
+    let dot_fill = Color32::from_rgb(0xFF, 0x7A, 0x2F).gamma_multiply(alpha);
+    let dot_ring = Color32::from_rgb(0x0A, 0x0A, 0x0A).gamma_multiply(alpha);
+
+    egui::Area::new(Id::new("hdt_last_opponent_dot"))
+        .order(Order::Foreground)
+        .fixed_pos(dot_rect.min)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(dot_rect.size(), Sense::hover());
+            let p = ui.painter();
+            p.circle_filled(rect.center(), radius, dot_fill);
+            p.circle_stroke(rect.center(), radius, Stroke::new(1.2, dot_ring));
+        });
+
+    Some(dot_rect)
 }
 
 #[allow(unused_imports)]
@@ -433,5 +515,78 @@ mod tests {
             );
             assert!(tok_h >= 110.0, "expected >=110px token height, got {tok_h}");
         }
+    }
+
+    #[test]
+    fn leaderboard_hit_rects_bridge_vertical_gap_and_cover_next_opponent_extension() {
+        let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1080.0));
+        let mut state = OverlayState::sample_bg36_lobby();
+        state.phase = OverlayPhase::Recruit;
+
+        let raw_slots = leaderboard_slot_rects(game_rect);
+        // Midpoint inside the old vertical dead gap between slot 0 and slot 1 now hits cleanly.
+        let mid_gap_y = (raw_slots[0].bottom() + raw_slots[1].top()) * 0.5;
+        let hit_gap = hovered_opponent_index(
+            game_rect,
+            &state,
+            Pos2::new(raw_slots[0].center().x, mid_gap_y),
+        );
+        assert!(matches!(hit_gap, Some(0 | 1)), "gap hit={hit_gap:?}");
+
+        // Next-opponent slot extends right by 0.012 * width while still covering the base left edge.
+        if let Some(next_idx) = state.leaderboard.iter().position(|o| o.is_next_opponent) {
+            let base = raw_slots[next_idx];
+            let shifted_right =
+                Pos2::new(base.right() + game_rect.width() * 0.010, base.center().y);
+            assert_eq!(
+                hovered_opponent_index(game_rect, &state, shifted_right),
+                Some(next_idx)
+            );
+            assert_eq!(
+                hovered_opponent_index(
+                    game_rect,
+                    &state,
+                    Pos2::new(base.left() + 1.0, base.center().y)
+                ),
+                Some(next_idx)
+            );
+        }
+
+        state.phase = OverlayPhase::HeroSelect;
+        assert_eq!(
+            hovered_opponent_index(game_rect, &state, raw_slots[0].center()),
+            None
+        );
+        state.phase = OverlayPhase::GameOver;
+        assert_eq!(
+            hovered_opponent_index(game_rect, &state, raw_slots[0].center()),
+            None
+        );
+    }
+
+    #[test]
+    fn last_opponent_dot_renders_only_when_highlighted_in_active_phase() {
+        let ctx = egui::Context::default();
+        super::super::style::install_overlay_theme(&ctx);
+        let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1080.0));
+        let mut state = OverlayState::sample_bg36_lobby();
+        state.phase = OverlayPhase::Recruit;
+
+        assert!(show_last_opponent_dot(&ctx, game_rect, &state, 0.92).is_none());
+
+        state.highlight_last_opponent = true;
+        let last_idx = state
+            .leaderboard
+            .iter()
+            .position(|o| o.is_last_opponent)
+            .expect("sample lobby should tag last opponent");
+        let slot = leaderboard_slot_rects(game_rect)[last_idx];
+        let dot_rect = show_last_opponent_dot(&ctx, game_rect, &state, 0.92)
+            .expect("dot should render when highlighted");
+        assert!(dot_rect.left() >= slot.right());
+        assert!((dot_rect.center().y - slot.center().y).abs() <= 1.5);
+
+        state.phase = OverlayPhase::GameOver;
+        assert!(show_last_opponent_dot(&ctx, game_rect, &state, 0.92).is_none());
     }
 }

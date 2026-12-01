@@ -8,10 +8,14 @@ use super::models::{
 use super::patch_notes::{
     historical_card_for_build, historical_trinket_cost_for_build, patch_label_for_build,
 };
-use super::simulator::{SimulatorView, is_anomaly_card_id_pub, paint_crossed_swords};
+use super::simulator::{
+    SimulatorView, TechButtonState, format_tech_gain_pct, is_anomaly_card_id_pub,
+    paint_crossed_swords,
+};
 use super::theme::{
-    PAGE_PAD_X, PAGE_PAD_Y, Palette, TYPE_BODY, TYPE_CARD, TYPE_EYEBROW, TYPE_SECTION, h_hairline,
-    hairline_action, mono, sans, sans_bold,
+    ActionIcon, PAGE_PAD_X, PAGE_PAD_Y, Palette, TYPE_BODY, TYPE_CARD, TYPE_EYEBROW, TYPE_SECTION,
+    h_hairline, hairline_action, hairline_icon_action, hairline_icon_action_sized,
+    measure_hairline_icon_action_width, mono, sans, sans_bold,
 };
 use crate::hdt_overlay::{
     odds_bar::{OddsBarExtras, OddsBarStyle, paint_odds_hud_in_ui},
@@ -23,7 +27,10 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Id, Key, Modifiers, Order, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, Vec2,
 };
-use std::sync::{atomic::AtomicU64, mpsc::Sender};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc::Sender,
+};
 
 const BACK_BAR_H: f32 = 28.0;
 const HEADER_H: f32 = 56.0;
@@ -356,9 +363,8 @@ fn decision_kind_label(kind: &DecisionKind) -> &'static str {
         DecisionKind::HeroSelect => t("Hero", "Герой"),
         DecisionKind::QuestOffer => t("Quest", "Задача"),
         DecisionKind::TrinketLesser | DecisionKind::TrinketGreater => t("Trinket", "Аксессуар"),
-        DecisionKind::TimewarpMinor | DecisionKind::TimewarpMajor => {
-            t("Timewarp", "Временной сдвиг")
-        }
+        DecisionKind::TimewarpMinor => t("Minor Timewarp", "Малый сдвиг"),
+        DecisionKind::TimewarpMajor => t("Major Timewarp", "Большой сдвиг"),
         DecisionKind::Other(_) => t("Discovery", "Раскопка"),
     }
 }
@@ -1266,18 +1272,26 @@ fn paint_header(
             && let Some(db_id) = summary.db_id
         {
             let btn_w = if current_lang() == Language::Ru {
-                108.0_f32
+                124.0_f32
             } else {
-                96.0_f32
+                112.0_f32
             };
             let btn_rect = Rect::from_min_size(
-                Pos2::new(hdr_rect.right() - btn_w, cy - 11.0),
-                Vec2::new(btn_w, 22.0),
+                Pos2::new(hdr_rect.right() - btn_w, cy - 13.0),
+                Vec2::new(btn_w, 26.0),
             );
             action_reserve = btn_w + 12.0;
             let clicked = {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(btn_rect));
-                hairline_action(&mut child, t("Sim rounds", "Сим. раунды"), false, true).clicked()
+                hairline_icon_action(
+                    &mut child,
+                    ActionIcon::SimRounds,
+                    t("Sim rounds", "Сим. раунды"),
+                    false,
+                    false,
+                    true,
+                )
+                .clicked()
             };
             if clicked {
                 backfill_req = Some((db_id, summary.match_key.clone()));
@@ -2288,6 +2302,7 @@ fn paint_round_detail(
                 && sim.loaded_review_key() != Some((summary.match_key.as_str(), round.round))
                 && let Some(ctx_open) = build_open_sim_context(summary, detail, idx, false, None)
             {
+                let _ = sim_gen.fetch_add(1, Ordering::AcqRel);
                 sim.load_round_preview(
                     ctx_open.clone().into_request(None),
                     summary.match_key.clone(),
@@ -2325,16 +2340,24 @@ fn paint_round_detail(
                             .layout(egui::Layout::right_to_left(egui::Align::Center)),
                     );
                     child.spacing_mut().item_spacing.x = 8.0;
-                    let lib_resp = hairline_action(
+                    let lib_resp = hairline_icon_action(
                         &mut child,
+                        ActionIcon::Library,
                         t("Library", "Библиотека"),
+                        false,
                         state.drawer_open,
                         true,
                     );
                     let mut edge = lib_resp.rect.left() - 8.0;
                     let rst_clicked = if has_edits {
-                        let rst_resp =
-                            hairline_action(&mut child, t("Reset", "Сбросить"), false, true);
+                        let rst_resp = hairline_icon_action(
+                            &mut child,
+                            ActionIcon::Revert,
+                            t("Reset", "Сбросить"),
+                            false,
+                            false,
+                            true,
+                        );
                         edge = rst_resp.rect.left() - 8.0;
                         rst_resp.clicked()
                     } else {
@@ -2480,24 +2503,10 @@ fn paint_round_detail(
                     }) {
                         let sim_running = sim.is_sim_running();
                         let odds = sim.summary_to_combat_odds(sim_sum, sim_running);
-                        let ru = current_lang() == Language::Ru;
-                        let sims_word = if ru { "сим." } else { "sims" };
-                        let trial_label = if sim_sum.completed >= 1_000 {
-                            let k = sim_sum.completed as f32 / 1_000.0;
-                            if (k - k.round()).abs() < 0.05 {
-                                format!("{:.0}k {sims_word}", k.round())
-                            } else {
-                                format!("{k:.1}k {sims_word}")
-                            }
+                        let status = if sim_running {
+                            t("Simulating…", "Симуляция…").to_owned()
                         } else {
-                            format!("{} {sims_word}", sim_sum.completed)
-                        };
-                        let status = if sim_running && !sim_sum.is_preview {
-                            t("refining…", "уточнение…").to_owned()
-                        } else if sim_running {
-                            format!("~{trial_label}")
-                        } else {
-                            trial_label
+                            t("Simulated Combat", "Симуляция боя").to_owned()
                         };
                         (
                             odds,
@@ -2719,124 +2728,28 @@ fn paint_round_detail(
                 );
             }
 
-            // Action bar under the boards: Best order (+% >= 1%), Test tech, Replay worst loss
+            // Action bar under the boards: fixed-slot Order, precalculated Test tech, Replay worst loss
             if show_action_bar {
                 let (act_rect, _) =
                     ui.allocate_exact_size(Vec2::new(avail_w, ACTION_BAR_H), Sense::hover());
-                let audit_verdict = (!has_edits).then(|| classify_round_order_audit(round));
                 let both_boards =
                     !round.friendly_board.is_empty() && !round.opponent_board.is_empty();
-
-                let mut test_tech_rect: Option<Rect> = None;
-                {
-                    let mut child = ui.new_child(
-                        egui::UiBuilder::new().max_rect(act_rect.shrink2(Vec2::new(0.0, 3.0))),
-                    );
-                    child.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        if sim.is_order_optimal() {
-                            let (opt_lbl, opt_tip, is_improved) = format_optimize_status(
-                                sim.can_revert_order(),
-                                sim.optimize_outcome(),
-                            );
-                            let opt_col = if is_improved {
-                                pal.semantic_win
-                            } else {
-                                pal.text_secondary
-                            };
-                            ui.label(
-                                egui::RichText::new(opt_lbl)
-                                    .font(mono(TYPE_BODY))
-                                    .color(opt_col),
-                            )
-                            .on_hover_text(opt_tip);
-                            if sim.can_revert_order()
-                                && hairline_action(
-                                    ui,
-                                    t("Revert order", "Сбросить порядок"),
-                                    false,
-                                    true,
-                                )
-                                .clicked()
-                            {
-                                sim.revert_order(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen);
-                            }
-                        } else if let Some(AuditOrderVerdict::BetterAvailable {
-                            button_label,
-                            tooltip,
-                        }) = &audit_verdict
-                        {
-                            if hairline_action(ui, button_label, false, true)
-                                .on_hover_text(tooltip)
-                                .clicked()
-                            {
-                                sim.trigger_best_order(assets.cards(), sim_tx);
-                            }
-                        } else if let Some(AuditOrderVerdict::AlreadyOptimal { tooltip }) =
-                            &audit_verdict
-                        {
-                            ui.label(
-                                egui::RichText::new(t("Already optimal", "Уже оптимально"))
-                                    .font(mono(TYPE_BODY))
-                                    .color(pal.text_secondary),
-                            )
-                            .on_hover_text(tooltip);
-                        } else if round.friendly_board.len() >= 2
-                            && !round.opponent_board.is_empty()
-                        {
-                            let lbl = if sim.is_optimizing() {
-                                t("Optimizing…", "Оптимизация…")
-                            } else {
-                                t("Optimize order", "Лучший порядок")
-                            };
-                            if hairline_action(ui, lbl, false, !sim.is_optimizing()).clicked() {
-                                sim.trigger_best_order(assets.cards(), sim_tx);
-                            }
-                        }
-
-                        if both_boards {
-                            let tech_lbl = if sim.is_tech_scanning() {
-                                t("Scanning…", "Поиск…")
-                            } else {
-                                t("Test tech", "Проверить тех")
-                            };
-                            let tech_resp = hairline_action(
-                                ui,
-                                tech_lbl,
-                                sim.is_tech_popout_open(),
-                                !sim.is_tech_scanning(),
-                            );
-                            test_tech_rect = Some(tech_resp.rect);
-                            if tech_resp.clicked() {
-                                if sim.is_tech_popout_open() {
-                                    sim.close_tech_popout();
-                                } else {
-                                    sim.trigger_tech_scan(assets.cards(), sim_tx, sim_gen);
-                                }
-                            }
-                            if sim.can_revert_tech()
-                                && !sim.is_tech_popout_open()
-                                && hairline_action(ui, t("Revert tech", "Убрать тех"), false, true)
-                                    .clicked()
-                            {
-                                sim.revert_tech(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen);
-                            }
-                        }
-
-                        if both_boards
-                            && hairline_action(
-                                ui,
-                                t("Replay worst loss", "Худший проигрыш"),
-                                false,
-                                true,
-                            )
-                            .clicked()
-                        {
-                            sim.ensure_replay_worst_loss(assets.cards(), sim_tx, sim_gen);
-                        }
-                    });
-                }
-                if let Some(anchor) = test_tech_rect {
+                let bars = show_round_action_bar(
+                    ui,
+                    act_rect,
+                    avail_w,
+                    Some(round),
+                    has_edits,
+                    both_boards,
+                    t("Optimize order", "Лучший порядок"),
+                    true,
+                    sim,
+                    assets,
+                    sim_tx,
+                    sim_gen,
+                    pal,
+                );
+                if let Some(anchor) = bars.test_tech_rect {
                     sim.show_tech_token_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
                 }
 
@@ -2912,9 +2825,11 @@ fn paint_round_detail(
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
                 child.spacing_mut().item_spacing.x = 8.0;
-                let lib_resp = hairline_action(
+                let lib_resp = hairline_icon_action(
                     &mut child,
+                    ActionIcon::Library,
                     t("Library", "Библиотека"),
+                    false,
                     state.drawer_open,
                     true,
                 );
@@ -3050,89 +2965,22 @@ fn paint_round_detail(
             if show_action_bar {
                 let (act_rect, _) =
                     ui.allocate_exact_size(Vec2::new(avail_w, ACTION_BAR_H), Sense::hover());
-                let mut test_tech_rect: Option<Rect> = None;
-                {
-                    let mut child = ui.new_child(
-                        egui::UiBuilder::new().max_rect(act_rect.shrink2(Vec2::new(0.0, 3.0))),
-                    );
-                    child.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        if sim.is_order_optimal() {
-                            let (opt_lbl, opt_tip, is_improved) = format_optimize_status(
-                                sim.can_revert_order(),
-                                sim.optimize_outcome(),
-                            );
-                            let opt_col = if is_improved {
-                                pal.semantic_win
-                            } else {
-                                pal.text_secondary
-                            };
-                            ui.label(
-                                egui::RichText::new(opt_lbl)
-                                    .font(mono(TYPE_BODY))
-                                    .color(opt_col),
-                            )
-                            .on_hover_text(opt_tip);
-                            if sim.can_revert_order()
-                                && hairline_action(
-                                    ui,
-                                    t("Revert order", "Сбросить порядок"),
-                                    false,
-                                    true,
-                                )
-                                .clicked()
-                            {
-                                sim.revert_order(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen);
-                            }
-                        } else if sim.friendly.len() >= 2 {
-                            let lbl = if sim.is_optimizing() {
-                                t("Optimizing…", "Оптимизация…")
-                            } else {
-                                t("Best order", "Лучший порядок")
-                            };
-                            if hairline_action(ui, lbl, false, !sim.is_optimizing()).clicked() {
-                                sim.trigger_best_order(assets.cards(), sim_tx);
-                            }
-                        }
-                        let tech_lbl = if sim.is_tech_scanning() {
-                            t("Scanning…", "Поиск…")
-                        } else {
-                            t("Test tech", "Проверить тех")
-                        };
-                        let tech_resp = hairline_action(
-                            ui,
-                            tech_lbl,
-                            sim.is_tech_popout_open(),
-                            !sim.is_tech_scanning(),
-                        );
-                        test_tech_rect = Some(tech_resp.rect);
-                        if tech_resp.clicked() {
-                            if sim.is_tech_popout_open() {
-                                sim.close_tech_popout();
-                            } else {
-                                sim.trigger_tech_scan(assets.cards(), sim_tx, sim_gen);
-                            }
-                        }
-                        if sim.can_revert_tech()
-                            && !sim.is_tech_popout_open()
-                            && hairline_action(ui, t("Revert tech", "Убрать тех"), false, true)
-                                .clicked()
-                        {
-                            sim.revert_tech(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen);
-                        }
-                        if hairline_action(
-                            ui,
-                            t("Replay worst loss", "Худший проигрыш"),
-                            false,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            sim.ensure_replay_worst_loss(assets.cards(), sim_tx, sim_gen);
-                        }
-                    });
-                }
-                if let Some(anchor) = test_tech_rect {
+                let bars = show_round_action_bar(
+                    ui,
+                    act_rect,
+                    avail_w,
+                    None,
+                    false,
+                    true,
+                    t("Best order", "Лучший порядок"),
+                    payload.phase != Phase::Combat,
+                    sim,
+                    assets,
+                    sim_tx,
+                    sim_gen,
+                    pal,
+                );
+                if let Some(anchor) = bars.test_tech_rect {
                     sim.show_tech_token_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
                 }
                 if let Some(lsum) = sim.summary()
@@ -3963,6 +3811,376 @@ pub(crate) fn build_open_sim_context(
     })
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct ActionBarRects {
+    order_rect: Option<Rect>,
+    test_tech_rect: Option<Rect>,
+    replay_rect: Option<Rect>,
+    right_zone_rect: Option<Rect>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_round_action_bar(
+    ui: &mut egui::Ui,
+    act_rect: Rect,
+    avail_w: f32,
+    round: Option<&RoundEntry>,
+    has_edits: bool,
+    both_boards: bool,
+    default_opt_label: &str,
+    allow_live_precalc: bool,
+    sim: &mut SimulatorView,
+    assets: &SharedAssets,
+    sim_tx: &Sender<SimJob>,
+    sim_gen: &AtomicU64,
+    pal: Palette,
+) -> ActionBarRects {
+    let compact_actions = avail_w < 640.0;
+    let round_audit = round.map(classify_round_order_audit);
+    let audit_verdict = (!has_edits)
+        .then_some(round_audit.as_ref())
+        .flatten()
+        .cloned();
+
+    let mut order_slot_w = 0.0_f32;
+    let mut tech_slot_w = 0.0_f32;
+    if !compact_actions {
+        let ru = current_lang() == Language::Ru;
+        let order_candidates: &[&str] = if ru {
+            &[
+                "Лучший порядок",
+                "Лучший +99%",
+                "Уже оптимально",
+                "Сбросить порядок",
+                "Оптимизация…",
+            ]
+        } else {
+            &[
+                "Optimize order",
+                "Best order +99%",
+                "Already optimal",
+                "Revert order",
+                "Optimizing…",
+            ]
+        };
+        for cand in order_candidates {
+            order_slot_w = order_slot_w.max(measure_hairline_icon_action_width(ui, cand));
+        }
+        if let Some(AuditOrderVerdict::BetterAvailable { button_label, .. }) = &round_audit {
+            order_slot_w = order_slot_w.max(measure_hairline_icon_action_width(ui, button_label));
+        }
+
+        let tech_candidates: &[&str] = if ru {
+            &["Проверить тех", "Нет тех-плюса", "Тех +99%", "Поиск…"]
+        } else {
+            &["Test tech", "Test tech +99%", "No tech gains", "Scanning…"]
+        };
+        for cand in tech_candidates {
+            tech_slot_w = tech_slot_w.max(measure_hairline_icon_action_width(ui, cand));
+        }
+    }
+
+    let can_reorder = if let Some(r) = round {
+        r.friendly_board.len() >= 2 && !r.opponent_board.is_empty()
+    } else {
+        sim.friendly.len() >= 2 && !sim.opponent.is_empty()
+    };
+    let show_order_slot = sim.is_order_optimal()
+        || matches!(
+            audit_verdict,
+            Some(
+                AuditOrderVerdict::BetterAvailable { .. }
+                    | AuditOrderVerdict::AlreadyOptimal { .. }
+            )
+        )
+        || can_reorder;
+
+    let inner = act_rect.shrink2(Vec2::new(0.0, 1.0));
+    let mut out = ActionBarRects::default();
+    let mut left_end_x = inner.left();
+    let mut order_status_badge: Option<(String, String, bool)> = None;
+
+    {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        child.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let opt_min_w = (!compact_actions).then_some(order_slot_w);
+            let tech_min_w = (!compact_actions).then_some(tech_slot_w);
+
+            if show_order_slot {
+                let order_resp = if sim.is_order_optimal() && sim.can_revert_order() {
+                    let (opt_lbl, opt_tip, is_improved) =
+                        format_optimize_status(true, sim.optimize_outcome());
+                    let resp = hairline_icon_action_sized(
+                        ui,
+                        ActionIcon::Revert,
+                        t("Revert order", "Сбросить порядок"),
+                        compact_actions,
+                        false,
+                        true,
+                        opt_min_w,
+                    );
+                    let resp = if compact_actions {
+                        resp
+                    } else {
+                        resp.on_hover_text(&opt_tip)
+                    };
+                    if resp.clicked() {
+                        sim.revert_order(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen);
+                    }
+                    order_status_badge = Some((opt_lbl, opt_tip, is_improved));
+                    resp
+                } else if sim.is_order_optimal() {
+                    let (opt_lbl, opt_tip, _) =
+                        format_optimize_status(false, sim.optimize_outcome());
+                    let resp = hairline_icon_action_sized(
+                        ui,
+                        ActionIcon::SwapOrder,
+                        &opt_lbl,
+                        compact_actions,
+                        false,
+                        false,
+                        opt_min_w,
+                    );
+                    if compact_actions {
+                        resp
+                    } else {
+                        resp.on_hover_text(opt_tip)
+                    }
+                } else if let Some(AuditOrderVerdict::BetterAvailable {
+                    button_label,
+                    tooltip,
+                }) = &audit_verdict
+                {
+                    if sim.is_optimizing() {
+                        hairline_icon_action_sized(
+                            ui,
+                            ActionIcon::SwapOrder,
+                            t("Optimizing…", "Оптимизация…"),
+                            compact_actions,
+                            false,
+                            false,
+                            opt_min_w,
+                        )
+                    } else {
+                        let resp = hairline_icon_action_sized(
+                            ui,
+                            ActionIcon::SwapOrder,
+                            button_label,
+                            compact_actions,
+                            true,
+                            true,
+                            opt_min_w,
+                        );
+                        let resp = if compact_actions {
+                            resp
+                        } else {
+                            resp.on_hover_text(tooltip)
+                        };
+                        if resp.clicked() {
+                            sim.trigger_best_order(assets.cards(), sim_tx);
+                        }
+                        resp
+                    }
+                } else if let Some(AuditOrderVerdict::AlreadyOptimal { tooltip }) = &audit_verdict
+                {
+                    let resp = hairline_icon_action_sized(
+                        ui,
+                        ActionIcon::SwapOrder,
+                        t("Already optimal", "Уже оптимально"),
+                        compact_actions,
+                        false,
+                        false,
+                        opt_min_w,
+                    );
+                    if compact_actions {
+                        resp
+                    } else {
+                        resp.on_hover_text(tooltip)
+                    }
+                } else {
+                    let lbl = if sim.is_optimizing() {
+                        t("Optimizing…", "Оптимизация…")
+                    } else {
+                        default_opt_label
+                    };
+                    let resp = hairline_icon_action_sized(
+                        ui,
+                        ActionIcon::SwapOrder,
+                        lbl,
+                        compact_actions,
+                        false,
+                        !sim.is_optimizing(),
+                        opt_min_w,
+                    );
+                    let resp = if compact_actions {
+                        resp
+                    } else {
+                        resp.on_hover_text(t(
+                            "Find highest-winrate minion positioning",
+                            "Найти лучший порядок существ",
+                        ))
+                    };
+                    if resp.clicked() {
+                        sim.trigger_best_order(assets.cards(), sim_tx);
+                    }
+                    resp
+                };
+                out.order_rect = Some(order_resp.rect);
+                left_end_x = left_end_x.max(order_resp.rect.right());
+            }
+
+            if both_boards {
+                sim.ensure_tech_precalc(assets.cards(), sim_tx, sim_gen, allow_live_precalc);
+                let ru = current_lang() == Language::Ru;
+                let (tech_lbl, tech_accent, tech_enabled, tech_tip) =
+                    match sim.tech_button_state(sim_gen) {
+                        TechButtonState::ScanningForeground => (
+                            t("Scanning…", "Поиск…").to_owned(),
+                            true,
+                            false,
+                            t("Scanning tech minions…", "Поиск тех-существ…").to_owned(),
+                        ),
+                        TechButtonState::HasGains {
+                            count,
+                            top_delta,
+                            top_label,
+                        } => {
+                            let pct = format_tech_gain_pct(top_delta);
+                            let lbl = if ru {
+                                format!("Тех {pct}")
+                            } else {
+                                format!("Test tech {pct}")
+                            };
+                            let tip = if ru {
+                                format!(
+                                    "Найдено тех-замен: {count} (лучшая: {top_label} {top_delta:+.1}%)"
+                                )
+                            } else {
+                                format!(
+                                    "{count} tech swaps found (best: {top_label} {top_delta:+.1}%)"
+                                )
+                            };
+                            (lbl, sim.is_tech_popout_open(), true, tip)
+                        }
+                        TechButtonState::NoGains => (
+                            t("No tech gains", "Нет тех-плюса").to_owned(),
+                            false,
+                            false,
+                            t(
+                                "No tech swaps improved winrate (≥+0.5%) for this target. Select another minion to test replacing it.",
+                                "Ни одна тех-замена не дала ≥+0.5% к победе. Выберите другое существо для проверки.",
+                            )
+                            .to_owned(),
+                        ),
+                        TechButtonState::Idle => (
+                            t("Test tech", "Проверить тех").to_owned(),
+                            sim.is_tech_popout_open(),
+                            true,
+                            t(
+                                "Test swapping in Tavern tech minions",
+                                "Проверить замену на тех-существ",
+                            )
+                            .to_owned(),
+                        ),
+                    };
+
+                let tech_resp = hairline_icon_action_sized(
+                    ui,
+                    ActionIcon::TechScan,
+                    &tech_lbl,
+                    compact_actions,
+                    tech_accent,
+                    tech_enabled,
+                    tech_min_w,
+                );
+                let tech_resp = if compact_actions {
+                    tech_resp
+                } else {
+                    tech_resp.on_hover_text(tech_tip)
+                };
+                out.test_tech_rect = Some(tech_resp.rect);
+                left_end_x = left_end_x.max(tech_resp.rect.right());
+                if tech_resp.clicked() {
+                    if sim.is_tech_popout_open() {
+                        sim.close_tech_popout();
+                    } else {
+                        sim.trigger_tech_scan(assets.cards(), sim_tx, sim_gen);
+                    }
+                }
+
+                let replay_resp = hairline_icon_action(
+                    ui,
+                    ActionIcon::ReplayLoss,
+                    t("Replay worst loss", "Худший проигрыш"),
+                    compact_actions,
+                    false,
+                    true,
+                );
+                let replay_resp = if compact_actions {
+                    replay_resp
+                } else {
+                    replay_resp.on_hover_text(t(
+                        "Step through the worst simulated outcome",
+                        "Посмотреть худший исход симуляции",
+                    ))
+                };
+                out.replay_rect = Some(replay_resp.rect);
+                left_end_x = left_end_x.max(replay_resp.rect.right());
+                if replay_resp.clicked() {
+                    sim.ensure_replay_worst_loss(assets.cards(), sim_tx, sim_gen);
+                }
+            }
+        });
+    }
+
+    let show_revert_tech = both_boards && sim.can_revert_tech() && !sim.is_tech_popout_open();
+    if show_revert_tech || order_status_badge.is_some() {
+        let right_rect = Rect::from_min_max(Pos2::new(left_end_x + 10.0, inner.top()), inner.max);
+        if right_rect.width() >= 40.0 {
+            out.right_zone_rect = Some(right_rect);
+            let mut right_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(right_rect)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            right_ui.spacing_mut().item_spacing.x = 8.0;
+            if show_revert_tech
+                && hairline_icon_action(
+                    &mut right_ui,
+                    ActionIcon::Revert,
+                    t("Revert tech", "Убрать тех"),
+                    compact_actions,
+                    false,
+                    true,
+                )
+                .clicked()
+            {
+                sim.revert_tech(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen);
+            }
+            if let Some((opt_lbl, opt_tip, is_improved)) = order_status_badge {
+                let opt_col = if is_improved {
+                    pal.semantic_win
+                } else {
+                    pal.text_secondary
+                };
+                right_ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(opt_lbl)
+                                .font(mono(TYPE_BODY))
+                                .color(opt_col),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(opt_tip);
+            }
+        }
+    }
+
+    out
+}
+
 fn format_optimize_status(
     moved: bool,
     outcome: Option<&crate::models::OptimizeOutcome>,
@@ -4766,7 +4984,10 @@ mod tests {
         assert!(after.iter().any(|t| t == "+26%"), "got: {after:?}");
         assert!(after.iter().any(|t| t == "74.0%"), "got: {after:?}");
         assert!(after.iter().any(|t| t == "22.0%"), "got: {after:?}");
-        assert!(after.iter().any(|t| t == "10k sims"), "got: {after:?}");
+        assert!(
+            after.iter().any(|t| t == "Simulated Combat"),
+            "got: {after:?}"
+        );
         assert!(
             !after.iter().any(|t| t.contains("partial effect")),
             "stale saved partial warning must clear after fresh sim with 0 partials: {after:?}"
@@ -5330,7 +5551,7 @@ mod tests {
             "TIE",
             "LOSS",
             "DIE",
-            "TAKEN",
+            "TKN",
             "16",
             "2.3%",
             "7.9%",
@@ -5500,5 +5721,262 @@ mod tests {
             ctx_preview.opponent_modifiers,
             vec!["PREVIEW_OPP_T9".to_owned()]
         );
+    }
+
+    #[test]
+    fn action_bar_icon_buttons_render_full_and_compact_without_overlap() {
+        use super::super::theme::{ActionIcon, hairline_icon_action};
+
+        fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(ts) => out.push(ts.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(v) => {
+                    for inner in v {
+                        collect_shape_texts(inner, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let ctx = egui::Context::default();
+        super::super::theme::setup_fonts(&ctx);
+        for (compact, expected_has_text) in [(false, true), (true, false)] {
+            let mut rects = Vec::new();
+            let mut texts = Vec::new();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(720.0, 120.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            rects.push(
+                                hairline_icon_action(
+                                    ui,
+                                    ActionIcon::SwapOrder,
+                                    "Optimize order",
+                                    compact,
+                                    true,
+                                    true,
+                                )
+                                .rect,
+                            );
+                            rects.push(
+                                hairline_icon_action(
+                                    ui,
+                                    ActionIcon::TechScan,
+                                    "Test tech",
+                                    compact,
+                                    false,
+                                    true,
+                                )
+                                .rect,
+                            );
+                            rects.push(
+                                hairline_icon_action(
+                                    ui,
+                                    ActionIcon::ReplayLoss,
+                                    "Replay worst loss",
+                                    compact,
+                                    false,
+                                    true,
+                                )
+                                .rect,
+                            );
+                        });
+                    });
+                },
+            );
+            for cs in &out.shapes {
+                collect_shape_texts(&cs.shape, &mut texts);
+            }
+            for pair in rects.windows(2) {
+                assert!(!pair[0].intersects(pair[1]), "overlap in {rects:?}");
+            }
+            if expected_has_text {
+                assert!(texts.iter().any(|t| t == "Optimize order"));
+                assert!(texts.iter().any(|t| t == "Test tech"));
+                assert!(texts.iter().any(|t| t == "Replay worst loss"));
+            } else {
+                assert!(
+                    texts.is_empty(),
+                    "compact icon-only must omit labels: {texts:?}"
+                );
+                for r in &rects {
+                    assert!((r.width() - 26.0).abs() < 0.1, "compact rect={r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn round_action_bar_buttons_never_shift_across_order_and_tech_states() {
+        use super::{ACTION_BAR_H, show_round_action_bar};
+        use crate::assets::SharedAssets;
+        use crate::models::{SimOutput, SimSummary, TechSuggestion};
+        use crate::simulator::SimulatorView;
+        use crate::theme::{Palette, ThemeMode, apply_theme};
+        use bg_storage::RoundOrderAuditRow;
+        use std::collections::HashMap;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+            mpsc::channel,
+        };
+
+        let ctx = egui::Context::default();
+        super::super::theme::setup_fonts(&ctx);
+        apply_theme(&ctx, ThemeMode::Dark);
+
+        let mk_minion = |id: &str, pos: u8, atk: i32| crate::models::Minion {
+            entity_id: u32::from(pos),
+            card_id: Some(id.to_owned()),
+            position: pos,
+            attack: Some(atk),
+            health: Some(10),
+            keywords: Vec::new(),
+            golden: None,
+            tavern_tier: Some(3),
+            enchantments: Vec::new(),
+        };
+        let mut round = mk_round(7, Some(48.0), Some(12.0), Some(40.0), Some(-4));
+        round.friendly_board = vec![mk_minion("BGS_004", 1, 2), mk_minion("BGS_004", 2, 5)];
+        round.opponent_board = vec![mk_minion("BGS_004", 1, 3)];
+        round.order_audit = Some(RoundOrderAuditRow {
+            round: 7,
+            played_order: vec![0, 1],
+            best_order: vec![1, 0],
+            played_win_pct: 48.0,
+            best_win_pct: 56.0,
+            played_death_pct: 0.0,
+            best_death_pct: 0.0,
+            played_avg_dmg_taken: 2.5,
+            best_avg_dmg_taken: 1.8,
+            played_rank: 2,
+            unique_perms: 2,
+        });
+
+        let assets = SharedAssets::new(ctx.clone(), Arc::new(Vec::new()), Arc::new(HashMap::new()));
+        let (sim_tx, _sim_rx) = channel();
+        let sim_gen = AtomicU64::new(1);
+
+        for width in [840.0_f32, 520.0_f32] {
+            let mut tech_lefts = Vec::new();
+            let mut replay_lefts = Vec::new();
+
+            let mut sim = SimulatorView::default();
+            sim.friendly = sim.wrap_board_test_only(round.friendly_board.clone());
+            sim.opponent = sim.wrap_board_test_only(round.opponent_board.clone());
+            sim.summary = Some(SimSummary {
+                completed: 1_000,
+                win_pct: 48.0,
+                ..SimSummary::default()
+            });
+
+            let render_once = |sim: &mut SimulatorView| {
+                let mut bars_out = super::ActionBarRects::default();
+                let act_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, ACTION_BAR_H));
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 80.0))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let pal = Palette::of(ctx);
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                bars_out = show_round_action_bar(
+                                    ui,
+                                    act_rect,
+                                    width,
+                                    Some(&round),
+                                    false,
+                                    true,
+                                    "Optimize order",
+                                    true,
+                                    sim,
+                                    &assets,
+                                    &sim_tx,
+                                    &sim_gen,
+                                    pal,
+                                );
+                            });
+                    },
+                );
+                bars_out
+            };
+
+            // State 1: BetterAvailable + Idle/queued tech
+            let b1 = render_once(&mut sim);
+            // State 2: Tech HasGains (+6%)
+            let cur_gen = sim_gen.load(Ordering::Acquire);
+            sim.handle_sim_output(
+                SimOutput::TechScanResult {
+                    generation: cur_gen,
+                    target_idx: 0,
+                    suggestions: vec![TechSuggestion {
+                        label: "Leeroy the Reckless".to_owned(),
+                        card_id: Some("BG23_318".to_owned()),
+                        add_keyword: None,
+                        slot: 0,
+                        target_idx: 0,
+                        delta_win_pct: 6.4,
+                        new_win_pct: 54.4,
+                    }],
+                },
+                &sim_gen,
+            );
+            let b2 = render_once(&mut sim);
+            // State 3: Order optimized + Revert order + Right-zone status badge
+            sim.mark_order_optimal_test_only(true);
+            let b3 = render_once(&mut sim);
+            // State 4: Order optimized + No tech gains
+            sim.set_tech_no_gains_test_only(cur_gen);
+            let b4 = render_once(&mut sim);
+            // State 5: Order optimized + Tech applied (Revert tech in right zone)
+            sim.handle_sim_output(
+                SimOutput::TechScanResult {
+                    generation: cur_gen,
+                    target_idx: 0,
+                    suggestions: vec![],
+                },
+                &sim_gen,
+            );
+            sim.set_tech_applied_test_only();
+            let b5 = render_once(&mut sim);
+            // State 6: Already optimal (disabled Slot 1) + Revert tech
+            sim.mark_order_optimal_test_only(false);
+            let b6 = render_once(&mut sim);
+
+            for b in [b1, b2, b3, b4, b5, b6] {
+                let tr = b.test_tech_rect.expect("test_tech_rect");
+                let rr = b.replay_rect.expect("replay_rect");
+                if let Some(rz) = b.right_zone_rect {
+                    assert!(
+                        rz.left() >= rr.right() + 9.0,
+                        "width={width}: right_zone ({rz:?}) must not overlap replay_rect ({rr:?})"
+                    );
+                }
+                tech_lefts.push(tr.left());
+                replay_lefts.push(rr.left());
+            }
+
+            for w in tech_lefts.windows(2) {
+                assert!(
+                    (w[0] - w[1]).abs() < 0.01,
+                    "width={width}: Test tech jumped horizontally: {tech_lefts:?}"
+                );
+            }
+            for w in replay_lefts.windows(2) {
+                assert!(
+                    (w[0] - w[1]).abs() < 0.01,
+                    "width={width}: Replay worst loss jumped horizontally: {replay_lefts:?}"
+                );
+            }
+        }
     }
 }

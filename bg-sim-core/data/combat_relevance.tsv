@@ -19,7 +19,7 @@ BG20_105	MINION	no_combat_effect	Thorncaller	recruit-only text
 BG20_105_G	MINION	no_combat_effect	Thorncaller	recruit-only text
 BG20_106	MINION	combat	Groundshaker	after a blood gem is played on this, give your other minions +2 attack until next turn.
 BG20_106_G	MINION	combat	Groundshaker	after a blood gem is played on this, give your other minions +4 attack until next turn.
-BG20_106e	ENCHANTMENT	no_combat_effect	Groundshook	stats and keywords only (logged as tags)
+BG20_106e	ENCHANTMENT	no_combat_effect	Groundshook	recruit-only text
 BG20_201	MINION	no_combat_effect	Bannerboar	recruit-only text
 BG20_201_G	MINION	no_combat_effect	Bannerboar	recruit-only text
 BG20_203	MINION	no_combat_effect	Prophet of the Boar	recruit-only text
@@ -235,8 +235,8 @@ BG21_022	MINION	combat	Pupbot	divine shield
 BG21_022_G	MINION	combat	Pupbot	divine shield
 BG21_023	MINION	combat	Mechano-Tank	avenge (2): deal 5 damage to the highest-health enemy minion.
 BG21_023_G	MINION	combat	Mechano-Tank	avenge (2): deal 5 damage to the highest-health enemy minion, twice.
-BG21_024	MINION	combat	Grease Bot	divine shield after a friendly minion loses divine shield, give it +2/+2 permanently.
-BG21_024_G	MINION	combat	Grease Bot	divine shield after a friendly minion loses divine shield, give it +4/+4 permanently.
+BG21_024	MINION	combat	Grease Bot	divine shield after a friendly minion loses divine shield, give it +1 attack permanently.
+BG21_024_G	MINION	combat	Grease Bot	divine shield after a friendly minion loses divine shield, give it +2 attack permanently.
 BG21_024e	ENCHANTMENT	no_combat_effect	Greased Up	stats and keywords only (logged as tags)
 BG21_025	MINION	combat	Omega Buster	deathrattle: summon six 1/1 microbots.
 BG21_025_G	MINION	combat	Omega Buster	deathrattle: summon six 2/2 microbots.
@@ -301,7 +301,7 @@ BG21_HERO_020p	HERO_POWER	no_combat_effect	Stir the Pot	recruit-only text
 BG21_HERO_030	HERO	no_combat_effect	Sneed	no rules text
 BG21_HERO_030_Buddy	MINION	combat	Piloted Whirl-O-Tron	start of combat: copy your two left-most deathrattles
 BG21_HERO_030_Buddy_G	MINION	combat	Piloted Whirl-O-Tron	start of combat: copy your two left-most deathrattles twice
-BG21_HERO_030_Buddy_e	ENCHANTMENT	combat	Whirling	copied deathrattles from 0.
+BG21_HERO_030_Buddy_e	ENCHANTMENT	combat	Whirling	copied deathrattles from n.
 BG21_HERO_030_SKIN_A	HERO	no_combat_effect	Submersible Sneed	no rules text
 BG21_HERO_030_SKIN_B3	HERO	no_combat_effect	Sinstone Sneed	no rules text
 BG21_HERO_030_SKIN_C	HERO	no_combat_effect	Bonethresher Sneed	no rules text
@@ -316,7 +316,7 @@ BG21_HERO_030t_G	MINION	combat	Sneed's New Shredder	deathrattle: summon the 2 hi
 BG21_HERO_030te	ENCHANTMENT	no_combat_effect	Shreddered	stats and keywords only (logged as tags)
 BG22_001	MINION	combat	Baby Krush	whenever this attacks, summon an 8/8 devilsaur to attack the target first.
 BG22_001_G	MINION	combat	Baby Krush	whenever this attacks, summon a 16/16 devilsaur to attack the target first.
-BG22_001e	ENCHANTMENT	no_combat_effect	Baby Krush	no rules text
+BG22_001e	ENCHANTMENT	no_combat_effect	Baby Krush 	no rules text
 BG22_001t2	MINION	no_combat_effect	Devilsaur	no rules text
 BG22_001t2_G	MINION	no_combat_effect	Devilsaur	no rules text
 BG22_202	MINION	no_combat_effect	Tad	recruit-only text
@@ -324,8 +324,8 @@ BG22_202_G	MINION	no_combat_effect	Tad	recruit-only text
 BG22_401	MINION	combat	Swampstriker	windfury after you summon a murloc, gain +1 attack.
 BG22_401_G	MINION	combat	Swampstriker	windfury after you summon a murloc, gain +2 attack.
 BG22_401e	ENCHANTMENT	no_combat_effect	Swamped	stats and keywords only (logged as tags)
-BG22_402	MINION	start_of_combat	Mantid Queen	start of combat: for each of your minion types gain +5/+5, windfury, reborn, or taunt.
-BG22_402_G	MINION	start_of_combat	Mantid Queen	start of combat: for each of your minion types gain +5/+5, windfury, reborn, or taunt, twice.
+BG22_402	MINION	start_of_combat	Mantid Queen	start of combat: for each of your minion types, gain +5/+5 and a random bonus keyword.
+BG22_402_G	MINION	start_of_combat	Mantid Queen	start of combat: for each of your minion types, gain +5/+5 and a random bonus keyword, twice.
 BG22_402e	ENCHANTMENT	no_combat_effect	Royalty	stats and keywords only (logged as tags)
 BG22_402e2	ENCHANTMENT	no_combat_effect	Royal Swiftness	stats and keywords only (logged as tags)
 BG22_402e3	ENCHANTMENT	no_combat_effect	Royal Protection	stats and keywords only (logged as tags)
@@ -347,7 +347,7 @@ BG22_HERO_000_SKIN_C	HERO	no_combat_effect	Long-shot Tavish	no rules text
 BG22_HERO_000_SKIN_D	HERO	no_combat_effect	Tavish Drizzle Pike	no rules text
 BG22_HERO_000_SKIN_E	HERO	no_combat_effect	Ribbon Tavish	no rules text
 BG22_HERO_000p	HERO_POWER	start_of_combat	Deadeye	start of combat: deal 99 damage to your target.
-BG22_HERO_000p_Alt	HERO_POWER	combat	Lock and Load	when you have space next combat, fire it at a random enemy minion.
+BG22_HERO_000p_Alt	HERO_POWER	combat	Lock and Load	once you have space next combat, fire it at a random enemy minion.
 BG22_HERO_000p_t1	HERO_POWER	start_of_combat	Aim Left!	start of combat: deal 99 damage to the left-most enemy minion.
 BG22_HERO_000p_t2	HERO_POWER	start_of_combat	Aim Low!	start of combat: deal 99 damage to the lowest- health enemy minion.
 BG22_HERO_000p_t3	HERO_POWER	start_of_combat	Aim High!	start of combat: deal 99 damage to the highest- health enemy minion.
@@ -373,7 +373,7 @@ BG22_HERO_001p_t1et	MINION	no_combat_effect	Stone Elemental	no rules text
 BG22_HERO_001p_t1et_G	MINION	no_combat_effect	Stone Elemental	no rules text
 BG22_HERO_001p_t2	HERO_POWER	start_of_combat	Fire Invocation	start of combat: double your left-most minion's attack.
 BG22_HERO_001p_t2_s	SPELL	no_combat_effect	Fire Invocation	recruit-only text
-BG22_HERO_001p_t2e	ENCHANTMENT	no_combat_effect	Element: Fire	recruit-only text
+BG22_HERO_001p_t2e	ENCHANTMENT	no_combat_effect	Element: Fire	stats and keywords only (logged as tags)
 BG22_HERO_001p_t3	HERO_POWER	start_of_combat	Water Invocation	start of combat: give your right-most minion divine shield and taunt.
 BG22_HERO_001p_t3_s	SPELL	no_combat_effect	Water Invocation	recruit-only text
 BG22_HERO_001p_t3e	ENCHANTMENT	no_combat_effect	Element: Water	stats and keywords only (logged as tags)
@@ -389,7 +389,7 @@ BG22_HERO_002_SKIN_C	HERO	no_combat_effect	Challenger Drek'thar	no rules text
 BG22_HERO_002_SKIN_D	HERO	no_combat_effect	Brigand Drek'thar	no rules text
 BG22_HERO_002_SKIN_E	HERO	no_combat_effect	Bird Watching Drek'Thar	no rules text
 BG22_HERO_002e	ENCHANTMENT	no_combat_effect	Lieutenant's Leadership	stats and keywords only (logged as tags)
-BG22_HERO_002p	HERO_POWER	combat	Frostwolf Fervor	when you have space in combat, summon a copy of your highest-attack minion.
+BG22_HERO_002p	HERO_POWER	combat	Frostwolf Fervor	once you have space each combat, summon a copy of your highest-attack minion.
 BG22_HERO_003	HERO	no_combat_effect	Vanndar Stormpike	no rules text
 BG22_HERO_003_Buddy	MINION	no_combat_effect	Stormpike Lieutenant	recruit-only text
 BG22_HERO_003_Buddy_G	MINION	no_combat_effect	Stormpike Lieutenant	recruit-only text
@@ -400,7 +400,7 @@ BG22_HERO_003_SKIN_C	HERO	no_combat_effect	Deputy Vanndar	no rules text
 BG22_HERO_003_SKIN_D	HERO	no_combat_effect	Vanndar Cavedweller	no rules text
 BG22_HERO_003_SKIN_E	HERO	no_combat_effect	Earthen Vanndar	no rules text
 BG22_HERO_003e	ENCHANTMENT	no_combat_effect	Lieutenant's Leadership	stats and keywords only (logged as tags)
-BG22_HERO_003p	HERO_POWER	combat	Stormpike Strength	when you have space in combat, summon a copy of your highest-health minion.
+BG22_HERO_003p	HERO_POWER	combat	Stormpike Strength	once you have space each combat, summon a copy of your highest-health minion.
 BG22_HERO_004	HERO	no_combat_effect	Varden Dawngrasp	no rules text
 BG22_HERO_004_Buddy	MINION	no_combat_effect	Varden's Aquarrior	recruit-only text
 BG22_HERO_004_Buddy_G	MINION	no_combat_effect	Varden's Aquarrior	recruit-only text
@@ -462,7 +462,7 @@ BG22_HERO_305t	MINION	no_combat_effect	Onyxian Whelp	no rules text
 BG22_HERO_305t3e	ENCHANTMENT	no_combat_effect	Whelp	stats and keywords only (logged as tags)
 BG22_HERO_305t_G	MINION	no_combat_effect	Onyxian Whelp	no rules text
 BG22_HERO_305te	ENCHANTMENT	no_combat_effect	Broodmother	stats and keywords only (logged as tags)
-BG22_HERO_305tpe	ENCHANTMENT	combat	Onyxian Whelp Player Enchant	counts the number of whelps that you've summoned.
+BG22_HERO_305tpe	ENCHANTMENT	combat	Onyxian Whelp Player Enchant 	counts the number of whelps that you've summoned.
 BG23_000	MINION	no_combat_effect	Mini-Myrmidon	recruit-only text
 BG23_000_G	MINION	no_combat_effect	Mini-Myrmidon	recruit-only text
 BG23_000_Gt	SPELL	no_combat_effect	Mini-Trident	recruit-only text
@@ -509,8 +509,8 @@ BG23_015_Gt	SPELL	no_combat_effect	Azshara's Hatchery	recruit-only text
 BG23_015t	SPELL	no_combat_effect	Azshara's Hatchery	recruit-only text
 BG23_016	MINION	no_combat_effect	Reef Explorer	recruit-only text
 BG23_016_G	MINION	no_combat_effect	Reef Explorer	recruit-only text
-BG23_017	MINION	combat	Sanguine Champion	battlecry and deathrattle: your blood gems give an extra +2/+1 this game.
-BG23_017_G	MINION	combat	Sanguine Champion	battlecry and deathrattle: your blood gems give an extra +4/+2 this game.
+BG23_017	MINION	combat	Sanguine Champion	battlecry and deathrattle: your blood gems give an extra +1/+1 this game.
+BG23_017_G	MINION	combat	Sanguine Champion	battlecry and deathrattle: your blood gems give an extra +2/+2 this game.
 BG23_018	MINION	no_combat_effect	Darkgaze Elder	recruit-only text
 BG23_018_G	MINION	no_combat_effect	Darkgaze Elder	recruit-only text
 BG23_018t	SPELL	no_combat_effect	Darkgaze Mass Blood Gem	recruit-only text
@@ -545,7 +545,7 @@ BG23_HERO_201_SKIN_A	HERO	no_combat_effect	Ozumat, Glacial Horror	no rules text
 BG23_HERO_201_SKIN_B	HERO	no_combat_effect	Naval Battle Ozumat	no rules text
 BG23_HERO_201_SKIN_C	HERO	no_combat_effect	Desert Ozumat	no rules text
 BG23_HERO_201_SKIN_D	HERO	no_combat_effect	Tar Pit Ozumat	no rules text
-BG23_HERO_201p	HERO_POWER	combat	Tentacular	when you have space in combat, summon a 2/2 tentacle with taunt.
+BG23_HERO_201p	HERO_POWER	combat	Tentacular	once you have space each combat, summon a
 BG23_HERO_201pt	MINION	combat	Ozumat's Tentacle	taunt
 BG23_HERO_201pt2	MINION	combat	Ozumat's Tentacle	taunt
 BG23_HERO_201pt2_G	MINION	combat	Ozumat's Tentacle	taunt
@@ -661,6 +661,7 @@ BG24_HERO_204_SKIN_B	HERO	no_combat_effect	Gladi-o-Mechano	no rules text
 BG24_HERO_204_SKIN_C	HERO	no_combat_effect	Tin-o-Mechano	no rules text
 BG24_HERO_204_SKIN_D	HERO	no_combat_effect	Reave-o-mechano	no rules text
 BG24_HERO_204_SKIN_E	HERO	no_combat_effect	Clockwork Mechano	no rules text
+BG24_HERO_204_SKIN_F	HERO	no_combat_effect	Enhance-o Hero	no rules text
 BG24_HERO_204p	HERO_POWER	no_combat_effect	Enhancification	recruit-only text
 BG24_HERO_204pe	ENCHANTMENT	no_combat_effect	Enhance-o Reborno	stats and keywords only (logged as tags)
 BG24_HERO_204pe2	ENCHANTMENT	no_combat_effect	Enhance-o Divino	stats and keywords only (logged as tags)
@@ -788,8 +789,8 @@ BG25_013e	ENCHANTMENT	no_combat_effect	Rotting	stats and keywords only (logged a
 BG25_014	MINION	combat	Hungering Abomination	avenge (1): gain +1/+2 permanently.
 BG25_014_G	MINION	combat	Hungering Abomination	avenge (1): gain +2/+4 permanently.
 BG25_014e	ENCHANTMENT	no_combat_effect	OM NOM NOM	stats and keywords only (logged as tags)
-BG25_016	MINION	combat	Sin'dorei Straight Shot	divine shield, windfury rally: remove reborn and taunt from the target.
-BG25_016_G	MINION	combat	Sin'dorei Straight Shot	divine shield, windfury rally: remove reborn and taunt from the target.
+BG25_016	MINION	combat	Sin'dorei Straight Shot	divine shield, windfury rally: remove all bonus keywords from the target.
+BG25_016_G	MINION	combat	Sin'dorei Straight Shot	divine shield, windfury rally: remove all bonus keywords from the target.
 BG25_016e	ENCHANTMENT	no_combat_effect	Deborn	stats and keywords only (logged as tags)
 BG25_016e2	ENCHANTMENT	no_combat_effect	Tauntn't	taunt removal already present in logged tags
 BG25_020	MINION	combat	Sister Deathwhisper	after a friendly minion is reborn, give your minions +1/+3 permanently.
@@ -804,8 +805,8 @@ BG25_023e	ENCHANTMENT	no_combat_effect	Soul Doubled	stats and keywords only (log
 BG25_027	MINION	combat	Hunter of Gatherers	whenever this gains attack, give your minions +2 health.
 BG25_027_G	MINION	combat	Hunter of Gatherers	whenever this gains attack, give your minions +4 health.
 BG25_027e	ENCHANTMENT	no_combat_effect	Gatherer Hunted	stats and keywords only (logged as tags)
-BG25_032	MINION	combat	Peggy Sturdybone	whenever a card is added to your hand, give another friendly pirate +2/+1.
-BG25_032_G	MINION	combat	Peggy Sturdybone	whenever a card is added to your hand, give another friendly pirate +2/+1, twice.
+BG25_032	MINION	combat	Peggy Sturdybone	whenever a card is added to your hand, give another friendly pirate +2/+2.
+BG25_032_G	MINION	combat	Peggy Sturdybone	whenever a card is added to your hand, give another friendly pirate +2/+2, twice.
 BG25_032e	ENCHANTMENT	no_combat_effect	Loot Get	stats and keywords only (logged as tags)
 BG25_033	MINION	no_combat_effect	Corpse Refiner	recruit-only text
 BG25_033_G	MINION	no_combat_effect	Corpse Refiner	recruit-only text
@@ -894,7 +895,7 @@ BG25_HERO_103_SKIN_A	HERO	no_combat_effect	Ferryman Teron	no rules text
 BG25_HERO_103_SKIN_B	HERO	no_combat_effect	Cowboy Teron	no rules text
 BG25_HERO_103_SKIN_C	HERO	no_combat_effect	Tengu Teron	no rules text
 BG25_HERO_103_SKIN_D	HERO	no_combat_effect	Spectre Teron	no rules text
-BG25_HERO_103p	HERO_POWER	combat	Rapid Reanimation	when you have space, resummon an exact copy.
+BG25_HERO_103p	HERO_POWER	combat	Rapid Reanimation	once you have space, resummon an exact copy.
 BG25_HERO_103pe	ENCHANTMENT	combat	Impending Death	will be destroyed and reanimated.
 BG25_HERO_105	HERO	no_combat_effect	E.T.C., Band Manager	no rules text
 BG25_HERO_105_Buddy	MINION	no_combat_effect	Talent Scout	recruit-only text
@@ -903,11 +904,16 @@ BG25_HERO_105_SKIN_A	HERO	no_combat_effect	Burning Tauren Chieftain	no rules tex
 BG25_HERO_105_SKIN_C	HERO	no_combat_effect	E.T.C., Dragon Dancer	no rules text
 BG25_HERO_105_SKIN_D	HERO	no_combat_effect	E.T.C., Overlord Manager	no rules text
 BG25_HERO_105_SKIN_E	HERO	no_combat_effect	L800 E.T.C.	no rules text
+BG25_HERO_105_SKIN_F	HERO	no_combat_effect	E.T.C., Legendary Thrasher	no rules text
 BG25_HERO_105p	HERO_POWER	no_combat_effect	Sign a New Artist	recruit-only text
 BG26_018	MINION	combat	Rapscallion Recruiter	deathrattle: summon 2 scallywags.
 BG26_018_G	MINION	combat	Rapscallion Recruiter	deathrattle: summon 2 golden scallywags.
 BG26_045	MINION	no_combat_effect	Shell Whistler	recruit-only text
 BG26_045_G	MINION	no_combat_effect	Shell Whistler	recruit-only text
+BG26_055	MINION	combat	Recurring Nightmare	deathrattle: give a different friendly undead "deathrattle: summon a recurring nightmare."
+BG26_055_G	MINION	combat	Recurring Nightmare	deathrattle: give a different friendly undead "deathrattle: summon a golden recurring nightmare."
+BG26_055_Ge	ENCHANTMENT	combat	Nightmare Inside	deathrattle: summon a golden recurring nightmare.
+BG26_055e	ENCHANTMENT	combat	Nightmare Inside	deathrattle: summon a recurring nightmare.
 BG26_135	MINION	no_combat_effect	Southsea Busker	recruit-only text
 BG26_135_G	MINION	no_combat_effect	Southsea Busker	recruit-only text
 BG26_135e	ENCHANTMENT	no_combat_effect	Extra Gold Next Turn [DNT]	recruit-only text
@@ -1020,18 +1026,18 @@ BG26_537pe	ENCHANTMENT	no_combat_effect	Flourishing Frostling Player Enchant [DN
 BG26_766	MINION	no_combat_effect	Fleet Admiral Tethys	recruit-only text
 BG26_766_G	MINION	no_combat_effect	Fleet Admiral Tethys	recruit-only text
 BG26_800	MINION	combat	Manasaber	deathrattle: summon two 0/1 cublings with taunt.
-BG26_800_G	MINION	combat	Manasaber	deathrattle: summon two 0/2 cublings with taunt.
+BG26_800_G	MINION	combat	Manasaber	deathrattle: summon four 0/1 cublings with taunt.
 BG26_800_Gt	MINION	combat	Cubling	taunt
 BG26_800t	MINION	combat	Cubling	taunt
 BG26_801	MINION	combat	Rylak Metalhead	taunt deathrattle: trigger the battlecry of an adjacent minion.
 BG26_801_G	MINION	combat	Rylak Metalhead	taunt deathrattle: trigger the battlecries of adjacent minions.
 BG26_802	MINION	combat	Banana Slamma	after you summon a beast in combat, double its attack.
 BG26_802_G	MINION	combat	Banana Slamma	after you summon a beast in combat, triple its attack.
-BG26_802e	ENCHANTMENT	no_combat_effect	Banana Slammed	recruit-only text
+BG26_802e	ENCHANTMENT	no_combat_effect	Banana Slammed	stats and keywords only (logged as tags)
 BG26_803_Gt	MINION	no_combat_effect	Tentacle of Octosari	no rules text
 BG26_803t	MINION	no_combat_effect	Tentacle of Octosari	no rules text
-BG26_804	MINION	combat	Octosari, Wrap God	deathrattle: summon a 8/8 tentacle.
-BG26_804_G	MINION	combat	Octosari, Wrap God	deathrattle: summon a 16/16 tentacle.
+BG26_804	MINION	combat	Octosari, Wrap God	deathrattle: summon a
+BG26_804_G	MINION	combat	Octosari, Wrap God	deathrattle: summon a
 BG26_805	MINION	combat	Humming Bird	start of combat: for the rest of this combat, your beasts have +1 attack.
 BG26_805_G	MINION	combat	Humming Bird	start of combat: for the rest of this combat, your beasts have +2 attack.
 BG26_805e	ENCHANTMENT	no_combat_effect	Entranced	stats and keywords only (logged as tags)
@@ -1417,6 +1423,9 @@ BG28_584	MINION	no_combat_effect	Paint Smudger	recruit-only text
 BG28_584_G	MINION	no_combat_effect	Paint Smudger	recruit-only text
 BG28_585	MINION	no_combat_effect	Snarling Conductor	recruit-only text
 BG28_585_G	MINION	no_combat_effect	Snarling Conductor	recruit-only text
+BG28_590	MINION	no_combat_effect	Emerald Proto-Whelp	recruit-only text
+BG28_590_G	MINION	no_combat_effect	Emerald Proto-Whelp	recruit-only text
+BG28_590e	ENCHANTMENT	no_combat_effect	Proto Power	stats and keywords only (logged as tags)
 BG28_592	MINION	no_combat_effect	Outback Smolderer	recruit-only text
 BG28_592_G	MINION	no_combat_effect	Outback Smolderer	recruit-only text
 BG28_595	MINION	no_combat_effect	Ignition Specialist	recruit-only text
@@ -1428,7 +1437,7 @@ BG28_600	BATTLEGROUND_SPELL	no_combat_effect	Scavenge for Parts	Tavern spell cas
 BG28_601	BATTLEGROUND_SPELL	no_combat_effect	Cloning Conch	Tavern spell cast in the Recruit phase
 BG28_602	BATTLEGROUND_SPELL	no_combat_effect	Guzzle the Goop	Tavern spell cast in the Recruit phase
 BG28_602e	ENCHANTMENT	no_combat_effect	Goop Guzzled	stats and keywords only (logged as tags)
-BG28_603	BATTLEGROUND_SPELL	combat	Boon of Beetles	when you have space in combat, summon two 2/2 beetles and give them taunt.
+BG28_603	BATTLEGROUND_SPELL	combat	Boon of Beetles	once you have space in combat, summon two 2/2 beetles and give them taunt.
 BG28_603e	ENCHANTMENT	combat	Beetle Swarm	deathrattle: summon a 2/2 beetle.
 BG28_603t	MINION	no_combat_effect	Beetle	no rules text
 BG28_603t_G	MINION	no_combat_effect	Beetle	no rules text
@@ -1538,7 +1547,7 @@ BG28_Reward_500	BATTLEGROUND_QUEST_REWARD	no_combat_effect	Beyond the Mirage	rec
 BG28_Reward_501	BATTLEGROUND_QUEST_REWARD	combat	Temporal Tampering	doubles in-combat Tavern spell casts
 BG28_Reward_502	BATTLEGROUND_QUEST_REWARD	no_combat_effect	Splitting Scroll	recruit-only text
 BG28_Reward_504	BATTLEGROUND_QUEST_REWARD	no_combat_effect	Cycle of Energy	recruit-only text
-BG28_Reward_505	BATTLEGROUND_QUEST_REWARD	combat	Tumbling Disaster	whenever you summon a minion in combat, give it +4/+4.
+BG28_Reward_505	BATTLEGROUND_QUEST_REWARD	combat	Tumbling Disaster	whenever you summon a minion in combat, give it +
 BG28_Reward_505e	ENCHANTMENT	no_combat_effect	Tumbling Up	stats and keywords only (logged as tags)
 BG28_Reward_506	BATTLEGROUND_QUEST_REWARD	no_combat_effect	Double-Headed Reward	recruit-only text
 BG28_Reward_508	BATTLEGROUND_QUEST_REWARD	no_combat_effect	Gift of the Golden Kobold	recruit-only text
@@ -1562,7 +1571,6 @@ BG29_140_G	MINION	no_combat_effect	False Implicator	recruit-only text
 BG29_140e	ENCHANTMENT	no_combat_effect	Eat Your Words	recruit-only text
 BG29_300	MINION	combat	Very Hungry Winterfinner	mid-combat hand buff
 BG29_300_G	MINION	combat	Very Hungry Winterfinner	mid-combat hand buff
-BG29_300_Ge	ENCHANTMENT	no_combat_effect	Still Hungry	stats and keywords only (logged as tags)
 BG29_300e	ENCHANTMENT	no_combat_effect	Still Hungry	stats and keywords only (logged as tags)
 BG29_502	MINION	no_combat_effect	Crow's Nest Sentry	recruit-only text
 BG29_502_G	MINION	no_combat_effect	Crow's Nest Sentry	recruit-only text
@@ -1603,8 +1611,8 @@ BG29_813e	ENCHANTMENT	no_combat_effect	Persistent Poet Player Enchant [DNT]	post
 BG29_814	MINION	start_of_combat	Misfit Dragonling	start of combat: gain stats equal to your tier.
 BG29_814_G	MINION	start_of_combat	Misfit Dragonling	start of combat: gain stats equal to double your tier.
 BG29_814e	ENCHANTMENT	no_combat_effect	Misfit	stats and keywords only (logged as tags)
-BG29_815	MINION	combat	Nightbane, Ignited	taunt deathrattle: give 2 different friendly minions this minion's attack.
-BG29_815_G	MINION	combat	Nightbane, Ignited	taunt deathrattle: give 2 different friendly minions this minion's attack, twice.
+BG29_815	MINION	combat	Nightbane, Ignited	taunt deathrattle: give 2 different friendly |4
+BG29_815_G	MINION	combat	Nightbane, Ignited	taunt deathrattle: give 2 different friendly |4
 BG29_815e	ENCHANTMENT	no_combat_effect	Ignited	stats and keywords only (logged as tags)
 BG29_816	MINION	combat	Roaring Recruiter	whenever another friendly dragon attacks, give it +3/+1.
 BG29_816_G	MINION	combat	Roaring Recruiter	whenever another friendly dragon attacks, give it +6/+2.
@@ -1707,7 +1715,7 @@ BG30_110	MINION	no_combat_effect	Mirage Conjurer	recruit-only text
 BG30_110_G	MINION	no_combat_effect	Mirage Conjurer	recruit-only text
 BG30_110_Gt	SPELL	no_combat_effect	Malevolent Mirage	recruit-only text
 BG30_110_Gt2	SPELL	no_combat_effect	Mellow Mirage	recruit-only text
-BG30_110e	ENCHANTMENT	no_combat_effect	Malevolent	recruit-only text
+BG30_110e	ENCHANTMENT	no_combat_effect	Malevolent	stats and keywords only (logged as tags)
 BG30_110e2	ENCHANTMENT	no_combat_effect	Mellow	stats and keywords only (logged as tags)
 BG30_110t	SPELL	no_combat_effect	Malevolent Mirage	recruit-only text
 BG30_110t2	SPELL	no_combat_effect	Mellow Mirage	recruit-only text
@@ -1746,8 +1754,8 @@ BG30_123_Gt	SPELL	no_combat_effect	Dig In	recruit-only text
 BG30_123_Gt2	SPELL	no_combat_effect	Fill Your Plate	recruit-only text
 BG30_123t	SPELL	no_combat_effect	Dig In	recruit-only text
 BG30_123t2	SPELL	no_combat_effect	Fill Your Plate	recruit-only text
-BG30_124	MINION	combat	Thundering Abomination	whenever you summon a minion in combat, give it +3/+3.
-BG30_124_G	MINION	combat	Thundering Abomination	whenever you summon a minion in combat, give it +6/+6.
+BG30_124	MINION	combat	Thundering Abomination	whenever you summon an undead, gain +2/+2 permanently.
+BG30_124_G	MINION	combat	Thundering Abomination	whenever you summon an undead, gain +4/+4 permanently.
 BG30_124e	ENCHANTMENT	no_combat_effect	Thunderous	stats and keywords only (logged as tags)
 BG30_125	MINION	combat	Cadaver Caretaker	deathrattle: summon three 1/1 skeletons.
 BG30_125_G	MINION	combat	Cadaver Caretaker	deathrattle: summon six 1/1 skeletons.
@@ -1758,12 +1766,12 @@ BG30_128	MINION	no_combat_effect	Sleeping Sea Glass	recruit-only text
 BG30_128_G	MINION	no_combat_effect	Sleeping Sea Glass	recruit-only text
 BG30_128_Gt	SPELL	no_combat_effect	Sharpen Glass	recruit-only text
 BG30_128_Gt2	SPELL	no_combat_effect	Polish Glass	recruit-only text
-BG30_128e	ENCHANTMENT	no_combat_effect	Sharpened	recruit-only text
+BG30_128e	ENCHANTMENT	no_combat_effect	Sharpened	stats and keywords only (logged as tags)
 BG30_128e2	ENCHANTMENT	no_combat_effect	Polished	stats and keywords only (logged as tags)
 BG30_128t	SPELL	no_combat_effect	Sharpen Glass	recruit-only text
 BG30_128t2	SPELL	combat	Polish Glass	double this minion's health.
-BG30_129	MINION	combat	Catacomb Crasher	whenever you would summon a minion that doesn't fit in your warband, give your minions +2/+2 permane
-BG30_129_G	MINION	combat	Catacomb Crasher	whenever you would summon a minion that doesn't fit in your warband, give your minions +4/+4 permane
+BG30_129	MINION	combat	Catacomb Crasher	whenever you would summon an excess minion, give your minions +2/+2 permanently.
+BG30_129_G	MINION	combat	Catacomb Crasher	whenever you would summon an excess minion, give your minions +4/+4 permanently.
 BG30_129e	ENCHANTMENT	no_combat_effect	Down in the Catacombs	stats and keywords only (logged as tags)
 BG30_160	MINION	no_combat_effect	Bountiful Bedrock	recruit-only text
 BG30_160_G	MINION	no_combat_effect	Bountiful Bedrock	recruit-only text
@@ -1792,7 +1800,7 @@ BG30_HERO_304_SKIN_C	HERO	no_combat_effect	Marin the Dungeoneer	no rules text
 BG30_HERO_304p	HERO_POWER	no_combat_effect	Fantastic Treasure	recruit-only text
 BG30_MagicItem_301	BATTLEGROUND_TRINKET	start_of_combat	Eternal Portrait	start of combat: give your eternal knights taunt and reborn.
 BG30_MagicItem_301e	ENCHANTMENT	no_combat_effect	Perennial Portrait	stats and keywords only (logged as tags)
-BG30_MagicItem_303	BATTLEGROUND_TRINKET	combat	Automaton Portrait	start of combat: when you have space, summon an ancestral automaton.
+BG30_MagicItem_303	BATTLEGROUND_TRINKET	combat	Automaton Portrait	once you have space each combat, summon an ancestral automaton.
 BG30_MagicItem_310	BATTLEGROUND_TRINKET	start_of_combat	Rivendare Portrait	start of combat: double the health of your titus rivendares.
 BG30_MagicItem_310e	ENCHANTMENT	no_combat_effect	Tougher Titus	stats and keywords only (logged as tags)
 BG30_MagicItem_402	BATTLEGROUND_TRINKET	no_combat_effect	Conductor Portrait	recruit-only text
@@ -1841,7 +1849,7 @@ BG30_MagicItem_437e	ENCHANTMENT	no_combat_effect	Scourged	stats and keywords onl
 BG30_MagicItem_438e	ENCHANTMENT	no_combat_effect	Overflowing	stats and keywords only (logged as tags)
 BG30_MagicItem_438t	BATTLEGROUND_TRINKET	combat	Mug of the Sire	whenever you would summon a minion that doesn't fit in your warband, give your minions +5 attack.
 BG30_MagicItem_439	BATTLEGROUND_TRINKET	no_combat_effect	Designer Eyepatch	recruit-only text
-BG30_MagicItem_440	BATTLEGROUND_TRINKET	combat	Boom Controller	when you have space, summon an exact copy of your first mech that died each combat.
+BG30_MagicItem_440	BATTLEGROUND_TRINKET	combat	Boom Controller	once you have space, summon an exact copy of your first mech that died each combat.
 BG30_MagicItem_441	BATTLEGROUND_TRINKET	start_of_combat	Tinyfin Onesie	start of combat: your left-most minion gains the stats of the highest-health minion in your hand.
 BG30_MagicItem_441e	ENCHANTMENT	no_combat_effect	Comfy Onesie	stats and keywords only (logged as tags)
 BG30_MagicItem_442	BATTLEGROUND_TRINKET	combat	Blood Golem Sticker	whenever a friendly quilboar dies, summon a golem with stats equal to its blood gems.
@@ -1889,8 +1897,8 @@ BG30_MagicItem_803	BATTLEGROUND_TRINKET	combat	Kaboom Bot Portrait	your kaboom b
 BG30_MagicItem_804	BATTLEGROUND_TRINKET	combat	Ancient Wishbone	doubles combat Hero Power triggers
 BG30_MagicItem_821	BATTLEGROUND_TRINKET	no_combat_effect	Fish Portrait	recruit-only text
 BG30_MagicItem_821t2	BATTLEGROUND_TRINKET	combat	Fishy Sticker	start of combat: summon a golden fish of n'zoth that copies deathrattles.
-BG30_MagicItem_822	BATTLEGROUND_TRINKET	combat	Twin Sky Lanterns	when you have space, summon a copy of the first minion you summon each combat.
-BG30_MagicItem_822t2	BATTLEGROUND_TRINKET	combat	Twin Sky Lanterns	when you have space, summon 2 copies of the first minion you summon each combat.
+BG30_MagicItem_822	BATTLEGROUND_TRINKET	combat	Twin Sky Lanterns	once you have space, summon a copy of the first minion you summon each combat.
+BG30_MagicItem_822t2	BATTLEGROUND_TRINKET	combat	Twin Sky Lanterns	once you have space, summon 2 copies of the first minion you summon each combat.
 BG30_MagicItem_825	BATTLEGROUND_TRINKET	no_combat_effect	Smuggler Portrait	recruit-only text
 BG30_MagicItem_825e	ENCHANTMENT	no_combat_effect	Dragonized	stats and keywords only (logged as tags)
 BG30_MagicItem_828	BATTLEGROUND_TRINKET	no_combat_effect	Shaker Portrait	recruit-only text
@@ -2048,8 +2056,8 @@ BG31_243	BATTLEGROUND_SPELL	no_combat_effect	Portal in a Fountain	Tavern spell c
 BG31_244	BATTLEGROUND_SPELL	no_combat_effect	Portal in a Crystal	Tavern spell cast in the Recruit phase
 BG31_300	MINION	no_combat_effect	Reverber Drake	recruit-only text
 BG31_300_G	MINION	no_combat_effect	Reverber Drake	recruit-only text
-BG31_301	MINION	no_combat_effect	Efficient Engineer	recruit-only text
-BG31_301_G	MINION	no_combat_effect	Efficient Engineer	recruit-only text
+BG31_301	MINION	no_combat_effect	Efficient Engineer	recruit-only text (Activate)
+BG31_301_G	MINION	no_combat_effect	Efficient Engineer	recruit-only text (Activate)
 BG31_320	MINION	no_combat_effect	Crater Miner	recruit-only text
 BG31_320_G	MINION	no_combat_effect	Crater Miner	recruit-only text
 BG31_320_Gt	SPELL	no_combat_effect	Take the Gems	recruit-only text
@@ -2165,8 +2173,8 @@ BG31_835_G	MINION	combat	Deathly Striker	deathrattle: summon them from your hand
 BG31_835e	ENCHANTMENT	combat	Deathly Striker Summon Ench [DNT]	summon this minion when the minion that created it dies.
 BG31_840	MINION	combat	Captain Bonerender	after you summon a different minion in combat, summon an extra copy of it.
 BG31_840_G	MINION	combat	Captain Bonerender	after you summon a different minion in combat, summon two extra copies of it.
-BG31_841	MINION	combat	Wisp in the Shell	improved by each friendly minion that died  outcome !)
-BG31_841_G	MINION	combat	Wisp in the Shell	improved by each friendly minion that died  outcome !)
+BG31_841	MINION	no_combat_effect	Wisp in the Shell	recruit-only text
+BG31_841_G	MINION	no_combat_effect	Wisp in the Shell	recruit-only text
 BG31_841e	ENCHANTMENT	no_combat_effect	Stand Alone	stats and keywords only (logged as tags)
 BG31_842	MINION	no_combat_effect	Nether Construct	recruit-only text
 BG31_842_G	MINION	no_combat_effect	Nether Construct	recruit-only text
@@ -2293,6 +2301,7 @@ BG31_HERO_006	HERO	no_combat_effect	Exarch Othaar	no rules text
 BG31_HERO_006_Buddy	MINION	no_combat_effect	The Celestial Archive	recruit-only text
 BG31_HERO_006_Buddy_G	MINION	no_combat_effect	The Celestial Archive	recruit-only text
 BG31_HERO_006_SKIN_A	HERO	no_combat_effect	Arathi Othaar	no rules text
+BG31_HERO_006_SKIN_B	HERO	no_combat_effect	Twilight Socrethar	no rules text
 BG31_HERO_006p	HERO_POWER	no_combat_effect	Arcane Knowledge	recruit-only text
 BG31_HERO_006pe	ENCHANTMENT	no_combat_effect	Arcane Knowledge Player Ench [DNT]	recruit-only text
 BG31_HERO_801	HERO	no_combat_effect	Jim Raynor	no rules text
@@ -2317,31 +2326,31 @@ BG31_HERO_801ptb5	BATTLEGROUND_SPELL	no_combat_effect	Smart Servos	Tavern spell 
 BG31_HERO_801ptb6	BATTLEGROUND_SPELL	no_combat_effect	Smart Servos	Tavern spell cast in the Recruit phase
 BG31_HERO_801ptb7	BATTLEGROUND_SPELL	no_combat_effect	Smart Servos	Tavern spell cast in the Recruit phase
 BG31_HERO_801ptbe	ENCHANTMENT	no_combat_effect	Smart Servos	stats and keywords only (logged as tags)
-BG31_HERO_801ptc	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 3 damage to the highest- health enemy minion."
-BG31_HERO_801ptc2	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 6 damage to the highest- health enemy minion."
-BG31_HERO_801ptc3	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 9 damage to the highest- health enemy minion."
-BG31_HERO_801ptc4	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 18 damage to the highest- health enemy minion."
-BG31_HERO_801ptc5	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 24 damage to the highest- health enemy minion."
-BG31_HERO_801ptc6	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 30 damage to the highest- health enemy minion."
-BG31_HERO_801ptc7	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal 40 damage to the highest- health enemy minion."
-BG31_HERO_801ptce	ENCHANTMENT	start_of_combat	Yamato Cannon	start of combat: deal 0 damage to the highest-health enemy minion.
-BG31_HERO_801ptd	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +2 attack."
-BG31_HERO_801ptd2	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +3 attack."
-BG31_HERO_801ptd3	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +4 attack."
-BG31_HERO_801ptd4	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +5 attack."
-BG31_HERO_801ptd5	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +6 attack."
-BG31_HERO_801ptd6	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +8 attack."
-BG31_HERO_801ptd7	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +10 attack."
-BG31_HERO_801ptde	ENCHANTMENT	combat	Advanced Ballistics	rally: give your other minions +0 attack.
+BG31_HERO_801ptc	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptc2	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptc3	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptc4	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptc5	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptc6	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptc7	BATTLEGROUND_SPELL	combat	Yamato Cannon	give your battlecruiser "start of combat: deal
+BG31_HERO_801ptce	ENCHANTMENT	start_of_combat	Yamato Cannon	start of combat: deal n damage to the highest-health enemy minion.
+BG31_HERO_801ptd	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptd2	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptd3	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptd4	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptd5	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptd6	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptd7	BATTLEGROUND_SPELL	combat	Advanced Ballistics	give your battlecruiser "rally: give your other minions +
+BG31_HERO_801ptde	ENCHANTMENT	combat	Advanced Ballistics	rally: give your other minions +
 BG31_HERO_801ptde2	ENCHANTMENT	no_combat_effect	Advanced Ballistics	stats and keywords only (logged as tags)
-BG31_HERO_801pte	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +1/+1."
-BG31_HERO_801pte2	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +2/+2."
-BG31_HERO_801pte3	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +4/+4."
-BG31_HERO_801pte4	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +7/+7."
-BG31_HERO_801pte5	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +10/+10."
-BG31_HERO_801pte6	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +15/+15."
-BG31_HERO_801pte7	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +25/+25."
-BG31_HERO_801ptee	ENCHANTMENT	combat	Caduceus Reactor	deathrattle: give your left-most minion +0/+0.
+BG31_HERO_801pte	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801pte2	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801pte3	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801pte4	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801pte5	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801pte6	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801pte7	BATTLEGROUND_SPELL	combat	Caduceus Reactor	give your battlecruiser "deathrattle: give your left-most minion +
+BG31_HERO_801ptee	ENCHANTMENT	combat	Caduceus Reactor	deathrattle: give your left-most minion +n/+n.
 BG31_HERO_801ptee2	ENCHANTMENT	no_combat_effect	Caduceus Reactor	stats and keywords only (logged as tags)
 BG31_HERO_801ptf	BATTLEGROUND_SPELL	no_combat_effect	Advanced Construction	Tavern spell cast in the Recruit phase
 BG31_HERO_801ptf2	BATTLEGROUND_SPELL	no_combat_effect	Advanced Construction	Tavern spell cast in the Recruit phase
@@ -2431,8 +2440,8 @@ BG32_173	MINION	no_combat_effect	Rickety Repairbot	recruit-only text
 BG32_173_G	MINION	no_combat_effect	Rickety Repairbot	recruit-only text
 BG32_174	MINION	no_combat_effect	Electron, Powered Up	recruit-only text
 BG32_174_G	MINION	no_combat_effect	Electron, Powered Up	recruit-only text
-BG32_201	MINION	combat	Sharptooth Snapper	when you have space in combat, summon a 3/1 beast.
-BG32_201_G	MINION	combat	Sharptooth Snapper	when you have space in combat, summon two 3/1 beasts.
+BG32_201	MINION	combat	Sharptooth Snapper	once you have space each combat, summon a 3/1 beast.
+BG32_201_G	MINION	combat	Sharptooth Snapper	once you have space each combat, summon two 3/1 beasts.
 BG32_201_Gt	MINION	no_combat_effect	Piranha	no rules text
 BG32_201t	MINION	no_combat_effect	Piranha	no rules text
 BG32_202	MINION	combat	Valiant Tiger	deathrattle: give your right-most beast +5/+5 permanently.
@@ -2451,7 +2460,7 @@ BG32_234_G	MINION	combat	Dastardly Drust	whenever you get a pirate, give your mi
 BG32_234e	ENCHANTMENT	no_combat_effect	Dastardly	stats and keywords only (logged as tags)
 BG32_235	MINION	no_combat_effect	Surfing Sylvar	recruit-only text
 BG32_235_G	MINION	no_combat_effect	Surfing Sylvar	recruit-only text
-BG32_235e	ENCHANTMENT	no_combat_effect	Surfing	stats and keywords only (logged as tags)
+BG32_235e	ENCHANTMENT	no_combat_effect	Surfing 	stats and keywords only (logged as tags)
 BG32_236	MINION	no_combat_effect	Aureate Laureate	recruit-only text
 BG32_236_G	MINION	no_combat_effect	Aureate Laureate	recruit-only text
 BG32_237	MINION	no_combat_effect	Intrepid Botanist	recruit-only text
@@ -2573,6 +2582,7 @@ BG32_HERO_001	HERO	no_combat_effect	Forest Lord Cenarius	no rules text
 BG32_HERO_001_Buddy	MINION	no_combat_effect	Malorne	recruit-only text
 BG32_HERO_001_Buddy_G	MINION	no_combat_effect	Malorne	recruit-only text
 BG32_HERO_001_Buddye	ENCHANTMENT	no_combat_effect	Power of Ancients	stats and keywords only (logged as tags)
+BG32_HERO_001_SKIN_A	HERO	no_combat_effect	Young Cenarius	no rules text
 BG32_HERO_001p	HERO_POWER	no_combat_effect	Wisdom of Ancients	recruit-only text
 BG32_HERO_002	HERO	no_combat_effect	Buttons	no rules text
 BG32_HERO_002_Buddy	MINION	no_combat_effect	Zippers	recruit-only text
@@ -2591,7 +2601,7 @@ BG32_MagicItem_204e	ENCHANTMENT	no_combat_effect	Wrath of the Archlich	stats and
 BG32_MagicItem_205	BATTLEGROUND_TRINKET	no_combat_effect	Maw Caster Portrait	recruit-only text
 BG32_MagicItem_205t	SPELL	no_combat_effect	Coin Pouch	recruit-only text
 BG32_MagicItem_230	BATTLEGROUND_TRINKET	no_combat_effect	Extravagant Scale	recruit-only text
-BG32_MagicItem_230e	ENCHANTMENT	no_combat_effect	Extravagant	recruit-only text
+BG32_MagicItem_230e	ENCHANTMENT	no_combat_effect	Extravagant	stats and keywords only (logged as tags)
 BG32_MagicItem_231	BATTLEGROUND_TRINKET	no_combat_effect	Gilded Anchor	recruit-only text
 BG32_MagicItem_231e	ENCHANTMENT	no_combat_effect	Gilded	stats and keywords only (logged as tags)
 BG32_MagicItem_231t	BATTLEGROUND_TRINKET	no_combat_effect	Gilded Anchor	recruit-only text
@@ -2713,7 +2723,7 @@ BG32_MagicItem_953	BATTLEGROUND_TRINKET	no_combat_effect	Goldgrubber Portrait	re
 BG32_MagicItem_954	BATTLEGROUND_TRINKET	no_combat_effect	Auric Offering	recruit-only text
 BG32_MagicItem_954e	ENCHANTMENT	no_combat_effect	Auric	stats and keywords only (logged as tags)
 BG32_MagicItem_957	BATTLEGROUND_TRINKET	no_combat_effect	Grifter Portrait	recruit-only text
-BG32_MagicItem_960	BATTLEGROUND_TRINKET	combat	Crocheted Sungill	when you have space, summon it for this combat only.
+BG32_MagicItem_960	BATTLEGROUND_TRINKET	combat	Crocheted Sungill	once you have space, summon it for this combat only.
 BG32_MagicItem_998	BATTLEGROUND_TRINKET	no_combat_effect	Behemoth Portrait	recruit-only text
 BG33_101	BATTLEGROUND_SPELL	no_combat_effect	A New Sprout	Tavern spell cast in the Recruit phase
 BG33_111	MINION	no_combat_effect	Carapace Raiser	recruit-only text
@@ -2868,9 +2878,9 @@ BG33_830_G	MINION	no_combat_effect	Azsharan Cutlassier	recruit-only text
 BG33_840	MINION	combat	Stomping Stegodon	rally: give your other beasts +3 attack and this rally.
 BG33_840_G	MINION	combat	Stomping Stegodon	rally: give your other beasts +6 attack and this rally.
 BG33_840_Ge	ENCHANTMENT	no_combat_effect	Got Stomped	stats and keywords only (logged as tags)
-BG33_840_Ge2	ENCHANTMENT	combat	Stomping	rally: give your other beasts +0 attack and this rally.
+BG33_840_Ge2	ENCHANTMENT	combat	Stomping	rally: give your other beasts +n attack and this rally.
 BG33_840e	ENCHANTMENT	no_combat_effect	Got Stomped	stats and keywords only (logged as tags)
-BG33_840e2	ENCHANTMENT	combat	Stomping	rally: give your other beasts +0 attack and this rally.
+BG33_840e2	ENCHANTMENT	combat	Stomping	rally: give your other beasts +n attack and this rally.
 BG33_841	MINION	start_of_combat	Lightfeather Screecher	taunt start of combat: give your left-most beast windfury and divine shield.
 BG33_841_G	MINION	start_of_combat	Lightfeather Screecher	taunt start of combat: give your 2 left-most beasts windfury and divine shield.
 BG33_841e	ENCHANTMENT	no_combat_effect	Lightfeathered	stats and keywords only (logged as tags)
@@ -2885,10 +2895,10 @@ BG33_846e	ENCHANTMENT	no_combat_effect	Sharp-Eyed	stats and keywords only (logge
 BG33_870	MINION	no_combat_effect	Golem Archivist	recruit-only text
 BG33_870_G	MINION	no_combat_effect	Golem Archivist	recruit-only text
 BG33_870pe	ENCHANTMENT	no_combat_effect	Tavern Spells cost less [DNT]	no rules text
-BG33_883	MINION	combat	Razorfen Vineweaver	rally: this plays 4 permanent blood gems on itself.
-BG33_883_G	MINION	combat	Razorfen Vineweaver	rally: this plays 8 permanent blood gems on itself.
-BG33_884	MINION	combat	Bloodsnout Warlord	whenever a friendly quilboar attacks, this plays 2 blood gems on all your minions.
-BG33_884_G	MINION	combat	Bloodsnout Warlord	whenever a friendly quilboar attacks, this plays 4 blood gems on all your minions.
+BG33_883	MINION	combat	Razorfen Vineweaver	rally: this plays 4 permanent blood |4
+BG33_883_G	MINION	combat	Razorfen Vineweaver	rally: this plays 8 permanent blood |4
+BG33_884	MINION	combat	Bloodsnout Warlord	whenever a friendly rally minion attacks, this plays 3 blood gems on all your minions.
+BG33_884_G	MINION	combat	Bloodsnout Warlord	whenever a friendly rally minion attacks, this plays 6 blood gems on all your minions.
 BG33_885	MINION	combat	Sanguine Refiner	rally: your blood gems give an extra +1/+1 this game.
 BG33_885_G	MINION	combat	Sanguine Refiner	rally: your blood gems give an extra +2/+2 this game.
 BG33_886	MINION	combat	Tusked Camper	rally: this plays a blood gem on itself.
@@ -3087,7 +3097,7 @@ BG34_637t	MINION	no_combat_effect	Bronze Chromadrake	recruit-only text
 BG34_638_Gt	MINION	no_combat_effect	Red Chromadrake	recruit-only text
 BG34_638t	MINION	no_combat_effect	Red Chromadrake	recruit-only text
 BG34_639	MINION	combat	Egg of the Endtimes	after this is in your hand for 2 |4
-BG34_639_G	MINION	combat	Egg of the Endtimes	after this is in your hand for 2 turns, choose a golden tier 6 dragon to hatch into.
+BG34_639_G	MINION	combat	Egg of the Endtimes	after this is in your hand for 2 |4
 BG34_640_Ge	ENCHANTMENT	no_combat_effect	Hot Rod	stats and keywords only (logged as tags)
 BG34_640e	ENCHANTMENT	no_combat_effect	Hot Rod	stats and keywords only (logged as tags)
 BG34_641	MINION	no_combat_effect	Prehistoric Tinkerer	recruit-only text
@@ -3147,7 +3157,7 @@ BG34_865_G	MINION	no_combat_effect	En-Djinn Blazer	recruit-only text
 BG34_888	BATTLEGROUND_SPELL	no_combat_effect	Tomb Turning	Tavern spell cast in the Recruit phase
 BG34_888e	ENCHANTMENT	no_combat_effect	Tomb Turned	recruit-only text
 BG34_889	BATTLEGROUND_SPELL	start_of_combat	Brood of Nozdormu	start of combat: double your left-most minion's attack.
-BG34_889e	ENCHANTMENT	no_combat_effect	Bronze Flight	recruit-only text
+BG34_889e	ENCHANTMENT	no_combat_effect	Bronze Flight	stats and keywords only (logged as tags)
 BG34_920	MINION	combat	Tide Raiser	taunt deathrattle: cast shifting tide on an adjacent minion.
 BG34_920_G	MINION	combat	Tide Raiser	taunt deathrattle: cast shifting tide on adjacent minions.
 BG34_921	MINION	combat	Ring Bearer	whenever a friendly minion attacks, cast shiny ring.
@@ -3165,10 +3175,11 @@ BG34_930_G	MINION	combat	Sunken Advocate	rally: give your other naga +2 attack p
 BG34_930e	ENCHANTMENT	no_combat_effect	Advocated For	stats and keywords only (logged as tags)
 BG34_931	MINION	combat	Bluesy Siren	whenever a friendly naga attacks, this casts deep blues for +2/+3 on it.
 BG34_931_G	MINION	combat	Bluesy Siren	whenever a friendly naga attacks, this casts deep blues for +4/+6 on it twice.
-BG34_950	MINION	no_combat_effect	Stone Age Slab	recruit-only text
-BG34_950_G	MINION	no_combat_effect	Stone Age Slab	recruit-only text
+BG34_950	MINION	no_combat_effect	Stone Age Slab	recruit-only text (Activate)
+BG34_950_G	MINION	no_combat_effect	Stone Age Slab	recruit-only text (Activate)
 BG34_950e	ENCHANTMENT	no_combat_effect	Slab-grown	stats and keywords only (logged as tags)
 BG34_950e2	ENCHANTMENT	no_combat_effect	Stony	stats and keywords only (logged as tags)
+BG34_950pe	ENCHANTMENT	no_combat_effect	Stone Age Slab Player Ench [DNT]	recruit-only text
 BG34_990	BATTLEGROUND_SPELL	no_combat_effect	Wave of Gold	Tavern spell cast in the Recruit phase
 BG34_990e	ENCHANTMENT	no_combat_effect	Gold Wave	stats and keywords only (logged as tags)
 BG34_991	BATTLEGROUND_SPELL	combat	Hand of Deios	start of combat: trigger a random friendly battlecry, deathrattle, and rally.
@@ -3280,8 +3291,8 @@ BG34_Giant_121e	ENCHANTMENT	no_combat_effect	Timewarped Probius	stats and keywor
 BG34_Giant_201	MINION	no_combat_effect	Timewarped Boar	recruit-only text
 BG34_Giant_201_G	MINION	no_combat_effect	Timewarped Boar	recruit-only text
 BG34_Giant_201pe	ENCHANTMENT	no_combat_effect	Timewarped Boar Player Ench [DNT]	recruit-only text
-BG34_Giant_202	MINION	combat	Timewarped Saurolisk	after you trigger a deathrattle, gain +3/+2 permanently.
-BG34_Giant_202_G	MINION	combat	Timewarped Saurolisk	after you trigger a deathrattle, gain +6/+4 permanently.
+BG34_Giant_202	MINION	combat	Timewarped Saurolisk	after you trigger a deathrattle, gain +4/+3 permanently.
+BG34_Giant_202_G	MINION	combat	Timewarped Saurolisk	after you trigger a deathrattle, gain +8/+6 permanently.
 BG34_Giant_204	MINION	no_combat_effect	Timewarped Pillager	recruit-only text
 BG34_Giant_204_G	MINION	no_combat_effect	Timewarped Pillager	recruit-only text
 BG34_Giant_205	MINION	no_combat_effect	Timewarped Nalaa	recruit-only text
@@ -3375,18 +3386,18 @@ BG34_Giant_361	MINION	no_combat_effect	Timewarped Upstart	recruit-only text
 BG34_Giant_361_G	MINION	no_combat_effect	Timewarped Upstart	recruit-only text
 BG34_Giant_361_Ge	ENCHANTMENT	no_combat_effect	Upstarted	stats and keywords only (logged as tags)
 BG34_Giant_361e	ENCHANTMENT	no_combat_effect	Upstarted	stats and keywords only (logged as tags)
-BG34_Giant_362	MINION	combat	Timewarped Goldrinn	deathrattle: your beasts have +4/+4 this game
-BG34_Giant_362_G	MINION	combat	Timewarped Goldrinn	deathrattle: your beasts have +8/+8 this game
+BG34_Giant_362	MINION	combat	Timewarped Goldrinn	deathrattle: cast goldrinn's blessing twice.
+BG34_Giant_362_G	MINION	combat	Timewarped Goldrinn	deathrattle: cast goldrinn's blessing four times.
 BG34_Giant_362e2	ENCHANTMENT	no_combat_effect	Spirit of the Beast	stats and keywords only (logged as tags)
-BG34_Giant_362pe	ENCHANTMENT	no_combat_effect	Timewarped Goldrinn Player Enchant [DNT]	recruit-only text
+BG34_Giant_362pe	ENCHANTMENT	no_combat_effect	Goldrinn's Blessing Player Enchant [DNT]	recruit-only text
 BG34_Giant_370	MINION	start_of_combat	Timewarped Hawkstrider	start of combat: trigger all friendly deathrattles.
 BG34_Giant_370_G	MINION	start_of_combat	Timewarped Hawkstrider	start of combat: trigger all friendly deathrattles twice.
 BG34_Giant_376	MINION	combat	Timewarped Deios	your battlecries, deathrattles, and rallies trigger twice.
 BG34_Giant_376_G	MINION	combat	Timewarped Deios	your battlecries, deathrattles, and rallies trigger three times.
 BG34_Giant_580	MINION	start_of_combat	Timewarped Ragnaros	start of combat: deal this minion's attack to the highest-health enemy minion.
 BG34_Giant_580_G	MINION	start_of_combat	Timewarped Ragnaros	start of combat: deal double this minion's attack to the highest-health enemy minion.
-BG34_Giant_581	MINION	combat	Timewarped Hyena	whenever a friendly beast dies, gain +2/+2 permanently.
-BG34_Giant_581_G	MINION	combat	Timewarped Hyena	whenever a friendly beast dies, gain +4/+4 permanently.
+BG34_Giant_581	MINION	combat	Timewarped Hyena	whenever a friendly beast dies, gain +2/+3 permanently.
+BG34_Giant_581_G	MINION	combat	Timewarped Hyena	whenever a friendly beast dies, gain +4/+6 permanently.
 BG34_Giant_582	MINION	no_combat_effect	Timewarped Sporebat	recruit-only text
 BG34_Giant_582_G	MINION	no_combat_effect	Timewarped Sporebat	recruit-only text
 BG34_Giant_583	MINION	no_combat_effect	Timewarped Devourer	recruit-only text
@@ -3427,8 +3438,8 @@ BG34_Giant_602	MINION	no_combat_effect	Timewarped Lei	recruit-only text
 BG34_Giant_602_G	MINION	no_combat_effect	Timewarped Lei	recruit-only text
 BG34_Giant_603	MINION	no_combat_effect	Timewarped Tender	recruit-only text
 BG34_Giant_603_G	MINION	no_combat_effect	Timewarped Tender	recruit-only text
-BG34_Giant_604	MINION	no_combat_effect	Timewarped Tipper	recruit-only text
-BG34_Giant_604_G	MINION	no_combat_effect	Timewarped Tipper	recruit-only text
+BG34_Giant_604	MINION	no_combat_effect	Timewarped Tipper	recruit-only text (Activate)
+BG34_Giant_604_G	MINION	no_combat_effect	Timewarped Tipper	recruit-only text (Activate)
 BG34_Giant_605	MINION	no_combat_effect	Timewarped Traveler	recruit-only text
 BG34_Giant_605_G	MINION	no_combat_effect	Timewarped Traveler	recruit-only text
 BG34_Giant_608	MINION	combat	Timewarped Lil' Quilboar	reborn deathrattle: this plays 3 blood gems on all your quilboar.
@@ -3482,7 +3493,7 @@ BG34_Giant_681e	ENCHANTMENT	no_combat_effect	Shadequill Greed	stats and keywords
 BG34_Giant_683	MINION	no_combat_effect	Timewarped Lucky Egg	recruit-only text
 BG34_Giant_683_G	MINION	no_combat_effect	Timewarped Lucky Egg	recruit-only text
 BG34_Giant_684	MINION	start_of_combat	Timewarped Mythrax	start of combat: gain the stats of 3 friendly minions of different types
-BG34_Giant_684_G	MINION	start_of_combat	Timewarped Mythrax	start of combat: gain twice the stats of 3 friendly minions of different types.
+BG34_Giant_684_G	MINION	start_of_combat	Timewarped Mythrax	start of combat: gain twice the stats of 3 friendly minions of different types
 BG34_Giant_686	MINION	no_combat_effect	Timewarped Swirler	recruit-only text
 BG34_Giant_686_G	MINION	no_combat_effect	Timewarped Swirler	recruit-only text
 BG34_Giant_687	MINION	combat	Timewarped Nest Swarmer	battlecry, deathrattle, and rally: your beetles have +2/+2 this game.
@@ -3495,10 +3506,12 @@ BG34_Giant_801e	ENCHANTMENT	no_combat_effect	Astronomical	stats and keywords onl
 BG34_HERO_000	HERO	no_combat_effect	Murozond, Unbounded	no rules text
 BG34_HERO_000p	HERO_POWER	no_combat_effect	Alternate Timeline	recruit-only text
 BG34_HERO_001	HERO	no_combat_effect	Time Twister Chromie	no rules text
+BG34_HERO_001_SKIN_A	HERO	no_combat_effect	Time Hero Chromie	no rules text
 BG34_HERO_001p	HERO_POWER	no_combat_effect	Mana Per Minute	recruit-only text
 BG34_HERO_002	HERO	no_combat_effect	Mister Clocksworth	no rules text
 BG34_HERO_002p	HERO_POWER	no_combat_effect	Double Time	recruit-only text
 BG34_HERO_004	HERO	no_combat_effect	Morchie	no rules text
+BG34_HERO_004_SKIN_B	HERO	no_combat_effect	MORCH-E	no rules text
 BG34_HERO_004p	HERO_POWER	no_combat_effect	Warped Conflux	recruit-only text
 BG34_HeroPowerSpell_003	BATTLEGROUND_SPELL	no_combat_effect	Power of Al'Akir	Tavern spell cast in the Recruit phase
 BG34_HeroPowerSpell_005	BATTLEGROUND_SPELL	no_combat_effect	Power of Elise	Tavern spell cast in the Recruit phase
@@ -3610,7 +3623,7 @@ BG34_Treasure_990_G	MINION	combat	Timewarped Viper	venomous immune while attacki
 BG34_Treasure_994	MINION	combat	Timewarped Ultralisk	also damages adjacent minions.
 BG34_Treasure_994_G	MINION	combat	Timewarped Ultralisk	also damages adjacent minions.
 BG34_Trinket_1st_Spell	BATTLEGROUND_SPELL	no_combat_effect	Buy a Lesser Trinket	Tavern spell cast in the Recruit phase
-BG34_Trinket_2nd_Spell	BATTLEGROUND_SPELL	no_combat_effect	Deprecated	Tavern spell cast in the Recruit phase
+BG34_Trinket_2nd_Spell	BATTLEGROUND_SPELL	no_combat_effect	Deprecated 	Tavern spell cast in the Recruit phase
 BG35_122	MINION	combat	Determined Defender	taunt deathrattle: give adjacent minions +5/+5 and taunt.
 BG35_122_G	MINION	combat	Determined Defender	taunt deathrattle: give adjacent minions +10/+10 and taunt.
 BG35_122e	ENCHANTMENT	no_combat_effect	Determination	stats and keywords only (logged as tags)
@@ -3667,8 +3680,8 @@ BG35_437	MINION	combat	Vinespeaker	after a friendly deathrattle minion dies, you
 BG35_437_G	MINION	combat	Vinespeaker	after a friendly deathrattle minion dies, your blood gems give an extra +4 attack this game.
 BG35_601	MINION	no_combat_effect	Wyvern Outrider	recruit-only text
 BG35_601_G	MINION	no_combat_effect	Wyvern Outrider	recruit-only text
-BG35_602	MINION	combat	Lurking Leviathan	whenever you summon a beast, give it +3 attack and improve this permanently.
-BG35_602_G	MINION	combat	Lurking Leviathan	whenever you summon a beast, give it +6 attack and improve this permanently.
+BG35_602	MINION	combat	Lurking Leviathan	whenever you summon a beast, give it +2 attack and improve this permanently.
+BG35_602_G	MINION	combat	Lurking Leviathan	whenever you summon a beast, give it +4 attack and improve this permanently.
 BG35_602e	ENCHANTMENT	no_combat_effect	Leviathan's Wrath	stats and keywords only (logged as tags)
 BG35_604	MINION	combat	Sewer Lord	deathrattle: summon two sewer rats that summon 2/3 turtles with taunt.
 BG35_604_G	MINION	combat	Sewer Lord	deathrattle: summon two golden sewer rats that summon 4/6 turtles with taunt.
@@ -3686,8 +3699,8 @@ BG35_801	MINION	no_combat_effect	Gluttonous Trogg	recruit-only text
 BG35_801_G	MINION	no_combat_effect	Gluttonous Trogg	recruit-only text
 BG35_801e2	ENCHANTMENT	no_combat_effect	Gluttony	stats and keywords only (logged as tags)
 BG35_809e	ENCHANTMENT	no_combat_effect	Swamped	stats and keywords only (logged as tags)
-BG35_814	MINION	combat	Scarlet Survivor	once this reaches 6 attack, gain divine shield.
-BG35_814_G	MINION	combat	Scarlet Survivor	once this reaches 6 attack, gain divine shield.
+BG35_814	MINION	combat	Scarlet Survivor	mission: once this reaches 6 attack, gain divine shield permanently.
+BG35_814_G	MINION	combat	Scarlet Survivor	mission: once this reaches 6 attack, gain divine shield permanently.
 BG35_814e	ENCHANTMENT	no_combat_effect	Survived	stats and keywords only (logged as tags)
 BG35_881	MINION	no_combat_effect	Leyline Surfacer	recruit-only text
 BG35_881_G	MINION	no_combat_effect	Leyline Surfacer	recruit-only text
@@ -3750,7 +3763,7 @@ BG35_MagicItem_306t	SPELL	no_combat_effect	Jailer Sticker	recruit-only text
 BG35_MagicItem_309	BATTLEGROUND_TRINKET	no_combat_effect	Errgl Sticker	recruit-only text
 BG35_MagicItem_310	BATTLEGROUND_TRINKET	no_combat_effect	Radio Star Portrait	recruit-only text
 BG35_MagicItem_430	BATTLEGROUND_TRINKET	combat	Scrapsmith Portrait	after a friendly minion with taunt dies, play a permanent blood gem on your scrapsmiths.
-BG35_MagicItem_431t	BATTLEGROUND_TRINKET	combat	Thornspike Pauldron	after you trigger a deathrattle, your blood gems give an extra +2/+1 until next combat.
+BG35_MagicItem_431t	BATTLEGROUND_TRINKET	combat	Thornspike Pauldron	after you trigger a deathrattle, your blood gems give an extra +2/+n until next combat.
 BG35_MagicItem_432	BATTLEGROUND_TRINKET	combat	Blood Amulet	after you trigger a deathrattle, this plays a permanent blood gem on 3 random friendly minions.
 BG35_MagicItem_433	BATTLEGROUND_TRINKET	no_combat_effect	Vinespeaker Portrait	recruit-only card text
 BG35_MagicItem_434	BATTLEGROUND_TRINKET	no_combat_effect	Jewelry Box	recruit-only text
@@ -3835,7 +3848,7 @@ BG35_MagicItem_890	BATTLEGROUND_TRINKET	no_combat_effect	Sunken Anchor	recruit-o
 BG35_MagicItem_920	BATTLEGROUND_TRINKET	no_combat_effect	Bubble Crown	recruit-only text
 BG35_MagicItem_921	BATTLEGROUND_TRINKET	no_combat_effect	Cowrie Necklace	recruit-only text
 BG35_MagicItem_922	BATTLEGROUND_TRINKET	combat	Tide Raiser Portrait	triggers on in-combat spell cast
-BG35_MagicItem_923	BATTLEGROUND_TRINKET	combat	Bewitched Ribbon	+2/+2 while in combat!)
+BG35_MagicItem_923	BATTLEGROUND_TRINKET	combat	Bewitched Ribbon	+2/+n while in combat!)
 BG35_MagicItem_923e	ENCHANTMENT	no_combat_effect	Bewitched	stats and keywords only (logged as tags)
 BG35_MagicItem_924	BATTLEGROUND_TRINKET	no_combat_effect	Groundbreaker Portrait	recruit-only text
 BG35_MagicItem_925	BATTLEGROUND_TRINKET	no_combat_effect	Coral Spear	recruit-only text
@@ -3874,15 +3887,15 @@ BG36_111_G	MINION	combat	Sha of Fear	triggers on in-combat Tavern spell cast
 BG36_111e	ENCHANTMENT	no_combat_effect	Fear Itself	stats and keywords only (logged as tags)
 BG36_112	MINION	no_combat_effect	Fetid Corroder	recruit-only text
 BG36_112_G	MINION	no_combat_effect	Fetid Corroder	recruit-only text
-BG36_113	MINION	combat	Drifting Sacrifice	reborn deathrattle: give your deity +2/+1.
-BG36_113_G	MINION	combat	Drifting Sacrifice	reborn deathrattle: give your deity +4/+2.
+BG36_113	MINION	combat	Drifting Sacrifice	taunt, reborn deathrattle: give your deity +2/+1.
+BG36_113_G	MINION	combat	Drifting Sacrifice	taunt, reborn deathrattle: give your deity +4/+2.
 BG36_114	MINION	no_combat_effect	Parasitic Fleshling	recruit-only text
 BG36_114_G	MINION	no_combat_effect	Parasitic Fleshling	recruit-only text
 BG36_114e	ENCHANTMENT	no_combat_effect	Parasitic	stats and keywords only (logged as tags)
 BG36_115	MINION	no_combat_effect	Nightmare Corroder	recruit-only text
 BG36_115_G	MINION	no_combat_effect	Nightmare Corroder	recruit-only text
-BG36_116	MINION	combat	Underrot Spawn	deathrattle: summon an 0/2 tentacle with taunt.
-BG36_116_G	MINION	combat	Underrot Spawn	deathrattle: summon two 0/2 tentacles with taunt.
+BG36_116	MINION	combat	Underrot Spawn	deathrattle: summon a 1/1 tentacle.
+BG36_116_G	MINION	combat	Underrot Spawn	deathrattle: summon two 1/1 tentacles.
 BG36_116e	ENCHANTMENT	no_combat_effect	Underrot Blight	stats and keywords only (logged as tags)
 BG36_180	MINION	no_combat_effect	Living Prison	recruit-only text (Activate)
 BG36_180_G	MINION	no_combat_effect	Living Prison	recruit-only text (Activate)
@@ -3935,6 +3948,9 @@ BG36_300_G	MINION	no_combat_effect	N'raqi Frostcaller	recruit-only text (Activat
 BG36_301t	BATTLEGROUND_SPELL	no_combat_effect	Sludge Corrosion	Tavern spell cast in the Recruit phase
 BG36_301te	ENCHANTMENT	no_combat_effect	Corroded	stats and keywords only (logged as tags)
 BG36_303	BATTLEGROUND_SPELL	no_combat_effect	Corrupted Coin	Tavern spell cast in the Recruit phase
+BG36_305	MINION	no_combat_effect	Growing Ooze	recruit-only text
+BG36_305e	ENCHANTMENT	no_combat_effect	Ooze Growth	stats and keywords only (logged as tags)
+BG36_305pe	ENCHANTMENT	no_combat_effect	Growing Ooze Player Enchant [DNT]	recruit-only text
 BG36_307e	ENCHANTMENT	no_combat_effect	Discard Spell	recruit-only text
 BG36_307pe	ENCHANTMENT	no_combat_effect	Discard Paired Cards Player Ench [DNT]	no rules text
 BG36_308	MINION	no_combat_effect	Faceless Operative	recruit-only text
@@ -3942,8 +3958,8 @@ BG36_308_G	MINION	no_combat_effect	Faceless Operative	recruit-only text
 BG36_308e	ENCHANTMENT	no_combat_effect	Discard Minion	recruit-only text
 BG36_311	MINION	no_combat_effect	Abyssal Envoy	recruit-only text (Activate)
 BG36_311_G	MINION	no_combat_effect	Abyssal Envoy	recruit-only text (Activate)
-BG36_312	MINION	no_combat_effect	Mindbending Recruiter	recruit-only text (Activate)
-BG36_312_G	MINION	no_combat_effect	Mindbending Recruiter	recruit-only text (Activate)
+BG36_312	MINION	no_combat_effect	Mindbending Recruiter	recruit-only text
+BG36_312_G	MINION	no_combat_effect	Mindbending Recruiter	recruit-only text
 BG36_318	MINION	combat	Faceless Converter	deathrattle: give your deity +2/+1.
 BG36_318_G	MINION	combat	Faceless Converter	deathrattle: give your deity +4/+2.
 BG36_320	MINION	no_combat_effect	Mysterious K'Thir	recruit-only text
@@ -4200,6 +4216,7 @@ BG36_MagicItem_430	BATTLEGROUND_TRINKET	no_combat_effect	Sludge Portrait	recruit
 BG36_MagicItem_450	BATTLEGROUND_TRINKET	no_combat_effect	Snarky Portrait	Fishbait only spawns in the Tavern (Recruit phase)
 BG36_MagicItem_450e	ENCHANTMENT	no_combat_effect	Snarky	stats and keywords only (logged as tags)
 BG36_MagicItem_600	BATTLEGROUND_TRINKET	start_of_combat	Converter Portrait	start of combat: give your faceless converters reborn.
+BG36_MagicItem_600e	ENCHANTMENT	no_combat_effect	Unholy Conversion	stats and keywords only (logged as tags)
 BG36_MagicItem_602	BATTLEGROUND_TRINKET	no_combat_effect	Mask of Ancient Ones	recruit-only text
 BG36_MagicItem_606	BATTLEGROUND_TRINKET	no_combat_effect	Writhing Tentacles	recruit-only text
 BG36_MagicItem_606e	ENCHANTMENT	no_combat_effect	Writhing	stats and keywords only (logged as tags)
@@ -4298,7 +4315,7 @@ BG36_MidGameEffect_000t69e	ENCHANTMENT	no_combat_effect	Toxicity	stats and keywo
 BG36_MidGameEffect_000t7	SPELL	start_of_combat	Resistance	start of combat: double this minion's health.
 BG36_MidGameEffect_000t71	SPELL	start_of_combat	Hostility	start of combat: double this minion's attack.
 BG36_MidGameEffect_000t71e	ENCHANTMENT	start_of_combat	Hostility	start of combat: double this minion's attack.
-BG36_MidGameEffect_000t71e2	ENCHANTMENT	no_combat_effect	Hostility	recruit-only text
+BG36_MidGameEffect_000t71e2	ENCHANTMENT	no_combat_effect	Hostility	stats and keywords only (logged as tags)
 BG36_MidGameEffect_000t72	SPELL	no_combat_effect	Titanic Strength	recruit-only text
 BG36_MidGameEffect_000t72e	ENCHANTMENT	no_combat_effect	Titanic Strength	stats and keywords only (logged as tags)
 BG36_MidGameEffect_000t73	SPELL	no_combat_effect	Fortitude	recruit-only text
@@ -4336,6 +4353,357 @@ BG36_MidGameEffect_000te	ENCHANTMENT	no_combat_effect	Offensive Sacrifice	stats 
 BG36_MidGameEffect_000te2	ENCHANTMENT	combat	Offensive Sacrifice	deathrattle: give this minion's attack to another friendly minion.
 BG36_MidGameEffect_000te3	ENCHANTMENT	no_combat_effect	Offensive Sacrifice	stats and keywords only (logged as tags)
 BG36_MidGameEffect_010	SPELL	no_combat_effect	Battlegrounds Dark Gift [DNT]	recruit-only text
+BG37_001	MINION	no_combat_effect	Obsessive Artisan	recruit-only text
+BG37_001_G	MINION	no_combat_effect	Obsessive Artisan	recruit-only text
+BG37_005	MINION	no_combat_effect	Hardy Felhound	recruit-only text
+BG37_005_G	MINION	no_combat_effect	Hardy Felhound	recruit-only text
+BG37_006	MINION	no_combat_effect	Nonchalant Napper	recruit-only text
+BG37_006_G	MINION	no_combat_effect	Nonchalant Napper	recruit-only text
+BG37_007	MINION	no_combat_effect	Pain Promoter	stats depend on hero damage taken this game, fixed in combat (logged as tags)
+BG37_007_G	MINION	no_combat_effect	Pain Promoter	stats depend on hero damage taken this game, fixed in combat (logged as tags)
+BG37_007e	ENCHANTMENT	no_combat_effect	Painful Promotion	stats and keywords only (logged as tags)
+BG37_008	MINION	no_combat_effect	Imp-erial	recruit-only text
+BG37_008_G	MINION	no_combat_effect	Imp-erial	recruit-only text
+BG37_009	MINION	no_combat_effect	Future Fighter	recruit-only text
+BG37_009_G	MINION	no_combat_effect	Future Fighter	recruit-only text
+BG37_009e	ENCHANTMENT	no_combat_effect	Battlecry discount	recruit-only text
+BG37_011	MINION	no_combat_effect	Scaled Sovereign	recruit-only text (Activate)
+BG37_011_G	MINION	no_combat_effect	Scaled Sovereign	recruit-only text (Activate)
+BG37_012	MINION	no_combat_effect	Twilight Traverser	recruit-only text
+BG37_012_G	MINION	no_combat_effect	Twilight Traverser	recruit-only text
+BG37_013	MINION	no_combat_effect	Thunder Knight	recruit-only text
+BG37_013_G	MINION	no_combat_effect	Thunder Knight	recruit-only text
+BG37_014	MINION	combat	Land Upheaver	deathrattle: give your elementals +2/+2.
+BG37_014_G	MINION	combat	Land Upheaver	deathrattle: give your elementals +2/+2 twice.
+BG37_014e	ENCHANTMENT	no_combat_effect	Upheaval	stats and keywords only (logged as tags)
+BG37_015	MINION	no_combat_effect	Tsunami Surfer	recruit-only text
+BG37_015_G	MINION	no_combat_effect	Tsunami Surfer	recruit-only text
+BG37_016	MINION	no_combat_effect	Effusive Dancer	recruit-only text
+BG37_016_G	MINION	no_combat_effect	Effusive Dancer	recruit-only text
+BG37_018	MINION	combat	Prototype Builder	once you have space each combat, summon an ancestral automaton.
+BG37_018_G	MINION	combat	Prototype Builder	once you have space each combat, summon a golden ancestral automaton.
+BG37_019	MINION	combat	Hammer Hero	after a friendly minion loses divine shield, give your minions +1/+1.
+BG37_019_G	MINION	combat	Hammer Hero	after a friendly minion loses divine shield, give your minions +2/+2.
+BG37_019e	ENCHANTMENT	no_combat_effect	Hammer It Home	stats and keywords only (logged as tags)
+BG37_022	MINION	no_combat_effect	Gorloc Gardener	recruit-only text
+BG37_022_G	MINION	no_combat_effect	Gorloc Gardener	recruit-only text
+BG37_023	MINION	no_combat_effect	Bloodfin Scholar	recruit-only text
+BG37_023_G	MINION	no_combat_effect	Bloodfin Scholar	recruit-only text
+BG37_031	MINION	no_combat_effect	Hostile Haggler	recruit-only text
+BG37_031_G	MINION	no_combat_effect	Hostile Haggler	recruit-only text
+BG37_031e	ENCHANTMENT	no_combat_effect	Hostile Haggler enchant	recruit-only text
+BG37_033	MINION	no_combat_effect	Freedom Fighter	recruit-only text
+BG37_033_G	MINION	no_combat_effect	Freedom Fighter	recruit-only text
+BG37_033e	ENCHANTMENT	no_combat_effect	Born to be Free	stats and keywords only (logged as tags)
+BG37_034	MINION	combat	Voidtouched Geopriestess	whenever a friendly minion gains a bonus keyword, this plays 2 blood gems on all your minions.
+BG37_034_G	MINION	combat	Voidtouched Geopriestess	whenever a friendly minion gains a bonus keyword, this plays 4 blood gems on all your minions.
+BG37_035	MINION	no_combat_effect	Dauntless Adventurer	recruit-only text
+BG37_035_G	MINION	no_combat_effect	Dauntless Adventurer	recruit-only text
+BG37_037	MINION	no_combat_effect	Tenacious Thorn-witch	recruit-only text
+BG37_037_G	MINION	no_combat_effect	Tenacious Thorn-witch	recruit-only text
+BG37_038	MINION	no_combat_effect	Brutal Bristlethorn	recruit-only text
+BG37_038_G	MINION	no_combat_effect	Brutal Bristlethorn	recruit-only text
+BG37_039	MINION	combat	Saronite Colossus	whenever you would summon an excess minion, give your highest-health minion +10/+10.
+BG37_039_G	MINION	combat	Saronite Colossus	whenever you would summon an excess minion, give your highest-health minion +20/+20.
+BG37_039e	ENCHANTMENT	no_combat_effect	Saronite Power	stats and keywords only (logged as tags)
+BG37_041	MINION	no_combat_effect	Patrolling Gargoyle	recruit-only text
+BG37_041_G	MINION	no_combat_effect	Patrolling Gargoyle	recruit-only text
+BG37_042	MINION	combat	Crypt Crawler	mission: once 18 friendly minions die, your undead have +10 attack this game, wherever they are.
+BG37_042_G	MINION	combat	Crypt Crawler	mission: once 18 friendly minions die, your undead have +20 attack this game, wherever they are.
+BG37_049	MINION	combat	Tainted Tormentor	whenever you summon an aberration, give it +3 attack.
+BG37_049_G	MINION	combat	Tainted Tormentor	whenever you summon an aberration, give it +6 attack.
+BG37_049e	ENCHANTMENT	no_combat_effect	Tainted	stats and keywords only (logged as tags)
+BG37_050	MINION	combat	Erupting Eyestalk	whenever you summon an aberration, give this and your deity +2/+1.
+BG37_050_G	MINION	combat	Erupting Eyestalk	whenever you summon an aberration, give this and your deity +4/+2.
+BG37_050e	ENCHANTMENT	no_combat_effect	Erupted	stats and keywords only (logged as tags)
+BG37_051	MINION	combat	Underrot Infestor	deathrattle: summon two 1/1 tentacles.
+BG37_051_G	MINION	combat	Underrot Infestor	deathrattle: summon four 1/1 tentacles.
+BG37_051e	ENCHANTMENT	no_combat_effect	Underrot Infestation	stats and keywords only (logged as tags)
+BG37_052	MINION	no_combat_effect	Shambling Shadowfiend	recruit-only text (Activate)
+BG37_052_G	MINION	no_combat_effect	Shambling Shadowfiend	recruit-only text (Activate)
+BG37_054	MINION	combat	Vindictive Preacher	avenge (3): give your deity +7/+7.
+BG37_054_G	MINION	combat	Vindictive Preacher	avenge (3): give your deity +14/+14.
+BG37_110	MINION	no_combat_effect	Ossifier	recruit-only text
+BG37_110_G	MINION	no_combat_effect	Ossifier	recruit-only text
+BG37_170	MINION	no_combat_effect	Timewarped Muscle-o-Tron	recruit-only text
+BG37_170_G	MINION	no_combat_effect	Timewarped Muscle-o-Tron	recruit-only text
+BG37_170e	ENCHANTMENT	no_combat_effect	Grind Never Stops	stats and keywords only (logged as tags)
+BG37_173	MINION	no_combat_effect	Surging Sanctifier	recruit-only text
+BG37_173_G	MINION	no_combat_effect	Surging Sanctifier	recruit-only text
+BG37_176	MINION	combat	Timewarped Hardlight	divine shield.
+BG37_176_G	MINION	combat	Timewarped Hardlight	divine shield.
+BG37_176e	ENCHANTMENT	no_combat_effect	Hardlight	stats and keywords only (logged as tags)
+BG37_178	MINION	no_combat_effect	Light Generator	recruit-only text
+BG37_178_G	MINION	no_combat_effect	Light Generator	recruit-only text
+BG37_180	MINION	no_combat_effect	Bot Launcher	recruit-only text
+BG37_180_G	MINION	no_combat_effect	Bot Launcher	recruit-only text
+BG37_181	MINION	combat	Timewarped Mecherel	after another friendly minion loses divine shield, gain divine shield.
+BG37_181_G	MINION	combat	Timewarped Mecherel	after another friendly minion loses divine shield, gain divine shield.
+BG37_182	MINION	combat	Defense Mechanism	taunt whenever this is attacked, give a different friendly minion divine shield.
+BG37_182_G	MINION	combat	Defense Mechanism	taunt whenever this is attacked, give 2 different friendly minions divine shield.
+BG37_231	MINION	no_combat_effect	Crooked Banker	recruit-only text (Activate)
+BG37_231_G	MINION	no_combat_effect	Crooked Banker	recruit-only text (Activate)
+BG37_231e	ENCHANTMENT	no_combat_effect	Crooked Banker ench	recruit-only text
+BG37_232	MINION	no_combat_effect	Ruthless Pursuer	recruit-only text
+BG37_232_G	MINION	no_combat_effect	Ruthless Pursuer	recruit-only text
+BG37_238	MINION	no_combat_effect	Cut-rate Crewman	recruit-only text
+BG37_238_G	MINION	no_combat_effect	Cut-rate Crewman	recruit-only text
+BG37_304	MINION	no_combat_effect	Timeless Mount	recruit-only text
+BG37_304_G	MINION	no_combat_effect	Timeless Mount	recruit-only text
+BG37_311	BATTLEGROUND_SPELL	no_combat_effect	Dragonstorm	Tavern spell cast in the Recruit phase
+BG37_311e	ENCHANTMENT	no_combat_effect	Dragonstorm	recruit-only text
+BG37_311e2	ENCHANTMENT	no_combat_effect	Dragonstormed	stats and keywords only (logged as tags)
+BG37_312	MINION	no_combat_effect	Temple Keeper	recruit-only text (Activate)
+BG37_312_G	MINION	no_combat_effect	Temple Keeper	recruit-only text (Activate)
+BG37_312e	ENCHANTMENT	no_combat_effect	Windfury Until Next Turn	stats and keywords only (logged as tags)
+BG37_312e2	ENCHANTMENT	no_combat_effect	Reborn Until Next Turn	stats and keywords only (logged as tags)
+BG37_312e3	ENCHANTMENT	no_combat_effect	Taunt Until Next Turn	stats and keywords only (logged as tags)
+BG37_312e4	ENCHANTMENT	no_combat_effect	Resilient Until Next Turn	recruit-only text
+BG37_312e5	ENCHANTMENT	no_combat_effect	Venomous Until Next Turn	stats and keywords only (logged as tags)
+BG37_312e6	ENCHANTMENT	no_combat_effect	Divine Shield Until Next Turn	recruit-only text
+BG37_314	MINION	no_combat_effect	Ambitious Cannoneer	recruit-only text
+BG37_314_G	MINION	no_combat_effect	Ambitious Cannoneer	recruit-only text
+BG37_318	MINION	no_combat_effect	Eclectic Musician	recruit-only text
+BG37_318_G	MINION	no_combat_effect	Eclectic Musician	recruit-only text
+BG37_318e	ENCHANTMENT	no_combat_effect	Wide Variety	stats and keywords only (logged as tags)
+BG37_320	BATTLEGROUND_SPELL	no_combat_effect	Goldrinn's Blessing	Tavern spell cast in the Recruit phase
+BG37_321	MINION	no_combat_effect	Cunning Chameleon	recruit-only text (Activate)
+BG37_321_G	MINION	no_combat_effect	Cunning Chameleon	recruit-only text (Activate)
+BG37_321e	ENCHANTMENT	combat	Cunning	copied deathrattle from n.
+BG37_322	MINION	no_combat_effect	Great Wolf Cub	recruit-only text
+BG37_322_G	MINION	no_combat_effect	Great Wolf Cub	recruit-only text
+BG37_323	MINION	no_combat_effect	Ribbiting Magician	recruit-only text
+BG37_323_G	MINION	no_combat_effect	Ribbiting Magician	recruit-only text
+BG37_324	MINION	no_combat_effect	Loti, Devilsaur Form	recruit-only text
+BG37_324_G	MINION	no_combat_effect	Loti, Devilsaur Form	recruit-only text
+BG37_325	MINION	no_combat_effect	Young Mukla	recruit-only text
+BG37_325_G	MINION	no_combat_effect	Young Mukla	recruit-only text
+BG37_326	MINION	no_combat_effect	Flying Monkey	recruit-only text
+BG37_326_G	MINION	no_combat_effect	Flying Monkey	recruit-only text
+BG37_327	MINION	no_combat_effect	Great Direwolf	recruit-only text
+BG37_327_G	MINION	no_combat_effect	Great Direwolf	recruit-only text
+BG37_328	MINION	no_combat_effect	Elder Moonbeast	recruit-only text
+BG37_328_G	MINION	no_combat_effect	Elder Moonbeast	recruit-only text
+BG37_330	MINION	combat	U'cha the Mighty	deathrattle: summon a 2/2 monkey.
+BG37_330_G	MINION	combat	U'cha the Mighty	deathrattle: summon a 4/4 monkey.
+BG37_330_Gt	MINION	no_combat_effect	Monkey	no rules text
+BG37_330t	MINION	no_combat_effect	Monkey	no rules text
+BG37_400	MINION	no_combat_effect	Patron Gatherer	recruit-only text
+BG37_400_G	MINION	no_combat_effect	Patron Gatherer	recruit-only text
+BG37_400e	ENCHANTMENT	no_combat_effect	Got In Here	stats and keywords only (logged as tags)
+BG37_510	MINION	combat	Merciless Warden	avenge (4): deal damage equal to this minion's attack to the highest-health enemy minion.
+BG37_510_G	MINION	combat	Merciless Warden	avenge (4): deal damage equal to this minion's attack to the highest-health enemy minion, twice.
+BG37_512	MINION	combat	Faceless Necromancer	reborn activate
+BG37_512_G	MINION	no_combat_effect	Faceless Necromancer	recruit-only text
+BG37_512e	ENCHANTMENT	no_combat_effect	N'raqi Ritual	stats and keywords only (logged as tags)
+BG37_512e2	ENCHANTMENT	no_combat_effect	N'raqi Ritual	stats and keywords only (logged as tags)
+BG37_514	MINION	no_combat_effect	Ominous Ooze	recruit-only text
+BG37_514_G	MINION	no_combat_effect	Ominous Ooze	recruit-only text
+BG37_515	MINION	combat	Timewarped Replicator	deathrattle: discard your 2 right-most cards to summon a timewarped replicator.
+BG37_515_G	MINION	combat	Timewarped Replicator	deathrattle: discard your 2 right-most cards to summon a golden timewarped replicator.
+BG37_516	MINION	no_combat_effect	Timewarped Cutlassier	recruit-only text
+BG37_516_G	MINION	no_combat_effect	Timewarped Cutlassier	recruit-only text
+BG37_521	MINION	no_combat_effect	Sickly Ooze	recruit-only text
+BG37_521_G	MINION	no_combat_effect	Sickly Ooze	recruit-only text
+BG37_862	MINION	no_combat_effect	Squirky	recruit-only text (Activate)
+BG37_862_G	MINION	no_combat_effect	Squirky	recruit-only text (Activate)
+BG37_863	MINION	no_combat_effect	Greymist Infiltrator	recruit-only text
+BG37_863_G	MINION	no_combat_effect	Greymist Infiltrator	recruit-only text
+BG37_864	MINION	no_combat_effect	Ambitious Recruit	recruit-only text
+BG37_864_G	MINION	no_combat_effect	Ambitious Recruit	recruit-only text
+BG37_864e	ENCHANTMENT	no_combat_effect	Ambitious	stats and keywords only (logged as tags)
+BG37_870	MINION	no_combat_effect	Graveyard Skulker	recruit-only text (Activate)
+BG37_870_G	MINION	no_combat_effect	Graveyard Skulker	recruit-only text (Activate)
+BG37_871	MINION	no_combat_effect	Scaretaker	recruit-only text (Activate)
+BG37_871_G	MINION	no_combat_effect	Scaretaker	recruit-only text (Activate)
+BG37_876	MINION	combat	Shackled Shade	whenever a friendly deathrattle minion dies, your undead have +2 attack this game
+BG37_876_G	MINION	combat	Shackled Shade	whenever a friendly deathrattle minion dies, your undead have +4 attack this game
+BG37_883	MINION	no_combat_effect	Wave Watcher	recruit-only text
+BG37_883_G	MINION	no_combat_effect	Wave Watcher	recruit-only text
+BG37_883e	ENCHANTMENT	no_combat_effect	Wave Watch	stats and keywords only (logged as tags)
+BG37_886	MINION	no_combat_effect	Crafty Cookfire	recruit-only text
+BG37_886_G	MINION	no_combat_effect	Crafty Cookfire	recruit-only text
+BG37_887	MINION	combat	Driftaway Djinni	whenever a friendly minion gains a bonus keyword, gain +3/+4.
+BG37_887_G	MINION	combat	Driftaway Djinni	whenever a friendly minion gains a bonus keyword, gain +3/+4 twice.
+BG37_887e	ENCHANTMENT	no_combat_effect	Driftaway	stats and keywords only (logged as tags)
+BG37_888	MINION	combat	Desert Duelist	whenever a friendly minion gains a bonus keyword, give your minions +6/+6.
+BG37_888_G	MINION	combat	Desert Duelist	whenever a friendly minion gains a bonus keyword, give your minions +6/+6 twice.
+BG37_888e	ENCHANTMENT	no_combat_effect	Dueling	stats and keywords only (logged as tags)
+BG37_890	BATTLEGROUND_SPELL	no_combat_effect	Invocation of Water	Tavern spell cast in the Recruit phase
+BG37_890e	ENCHANTMENT	no_combat_effect	Invoked Water	stats and keywords only (logged as tags)
+BG37_891	BATTLEGROUND_SPELL	no_combat_effect	Invocation of Earth	Tavern spell cast in the Recruit phase
+BG37_891e	ENCHANTMENT	no_combat_effect	Invoked Earth	stats and keywords only (logged as tags)
+BG37_891e2	ENCHANTMENT	no_combat_effect	Invoked Elements	stats and keywords only (logged as tags)
+BG37_892	BATTLEGROUND_SPELL	no_combat_effect	Invocation of Fire	Tavern spell cast in the Recruit phase
+BG37_892e	ENCHANTMENT	no_combat_effect	Invoked Fire	stats and keywords only (logged as tags)
+BG37_893	BATTLEGROUND_SPELL	no_combat_effect	Invocation of Air	Tavern spell cast in the Recruit phase
+BG37_893e	ENCHANTMENT	no_combat_effect	Invoked Air	stats and keywords only (logged as tags)
+BG37_894	BATTLEGROUND_SPELL	no_combat_effect	Command the Elements	Tavern spell cast in the Recruit phase
+BG37_900	BATTLEGROUND_SPELL	combat	Unholy Ritual	give an undead "deathrattle: summon two 1/1 skeletons."
+BG37_900e	ENCHANTMENT	combat	Unholy Ritual	deathrattle: summon two 1/1 skeletons.
+BG37_901	BATTLEGROUND_SPELL	no_combat_effect	Tumultuous Growth	Tavern spell cast in the Recruit phase
+BG37_Giant_170	MINION	no_combat_effect	Timewarped Recyclebot	recruit-only text
+BG37_Giant_170_G	MINION	no_combat_effect	Timewarped Recyclebot	recruit-only text
+BG37_Giant_171	MINION	combat	Timewarped Sanctifier	repeat for each friendly minion with divine shield.
+BG37_Giant_171_G	MINION	combat	Timewarped Sanctifier	repeat for each friendly minion with divine shield.
+BG37_Giant_172	MINION	start_of_combat	Timewarped Bubblebot	start of combat: give adjacent minions divine shield.
+BG37_Giant_172_G	MINION	start_of_combat	Timewarped Bubblebot	start of combat: give adjacent minions divine shield.
+BG37_Giant_230	MINION	no_combat_effect	Timewarped Breakout	recruit-only text
+BG37_Giant_230_G	MINION	no_combat_effect	Timewarped Breakout	recruit-only text
+BG37_Giant_231	MINION	no_combat_effect	Timewarped Concierge	recruit-only text
+BG37_Giant_231_G	MINION	no_combat_effect	Timewarped Concierge	recruit-only text
+BG37_Giant_232	MINION	no_combat_effect	Timewarped Deliverer	recruit-only text (Activate)
+BG37_Giant_232_G	MINION	no_combat_effect	Timewarped Deliverer	recruit-only text (Activate)
+BG37_Giant_233	MINION	no_combat_effect	Timewarped Looter	recruit-only text
+BG37_Giant_233_G	MINION	no_combat_effect	Timewarped Looter	recruit-only text
+BG37_Giant_300	MINION	combat	Timewarped Rylak	taunt deathrattle: trigger the battlecries of adjacent minions.
+BG37_Giant_300_G	MINION	combat	Timewarped Rylak	taunt deathrattle: trigger the battlecries of adjacent minions twice.
+BG37_Giant_301	MINION	no_combat_effect	Timewarped Fruit Vendor	recruit-only text (Activate)
+BG37_Giant_301_G	MINION	no_combat_effect	Timewarped Fruit Vendor	recruit-only text
+BG37_Giant_302	MINION	no_combat_effect	Timewarped Cub	recruit-only text
+BG37_Giant_302_G	MINION	no_combat_effect	Timewarped Cub	recruit-only text
+BG37_Giant_303	MINION	combat	Timewarped Cage Gnawer	whenever another friendly beast attacks, cast goldrinn's blessing.
+BG37_Giant_303_G	MINION	combat	Timewarped Cage Gnawer	whenever another friendly beast attacks, cast goldrinn's blessing twice.
+BG37_Giant_304	MINION	no_combat_effect	Timewarped Assistant	recruit-only text
+BG37_Giant_304_G	MINION	no_combat_effect	Timewarped Assistant	recruit-only text
+BG37_Giant_305	MINION	no_combat_effect	Timewarped Picky Eater	recruit-only text (Activate)
+BG37_Giant_305_G	MINION	no_combat_effect	Timewarped Picky Eater	recruit-only text (Activate)
+BG37_Giant_306	MINION	no_combat_effect	Timewarped Reverber Drake	recruit-only text (Activate)
+BG37_Giant_306_G	MINION	no_combat_effect	Timewarped Reverber Drake	recruit-only text (Activate)
+BG37_Giant_307	MINION	no_combat_effect	Timewarped Traverser	recruit-only text
+BG37_Giant_307_G	MINION	no_combat_effect	Timewarped Traverser	recruit-only text
+BG37_Giant_400	MINION	no_combat_effect	Timewarped Mount	recruit-only text
+BG37_Giant_400_G	MINION	no_combat_effect	Timewarped Mount	recruit-only text
+BG37_Giant_401	MINION	no_combat_effect	Timewarped Engineer	recruit-only text (Activate)
+BG37_Giant_401_G	MINION	no_combat_effect	Timewarped Engineer	recruit-only text (Activate)
+BG37_Giant_402	MINION	no_combat_effect	Timewarped Future Fighter	recruit-only text
+BG37_Giant_402_G	MINION	no_combat_effect	Timewarped Future Fighter	recruit-only text
+BG37_Giant_500	MINION	no_combat_effect	Timewarped Huhuran	recruit-only text
+BG37_Giant_500_G	MINION	no_combat_effect	Timewarped Huhuran	recruit-only text
+BG37_Giant_502	MINION	no_combat_effect	Timewarped Mosher	recruit-only text
+BG37_Giant_502_G	MINION	no_combat_effect	Timewarped Mosher	recruit-only text
+BG37_Giant_502e	ENCHANTMENT	no_combat_effect	Moshed	recruit-only text
+BG37_Giant_503	MINION	no_combat_effect	Timewarped Terrorguard	recruit-only text
+BG37_Giant_503_G	MINION	no_combat_effect	Timewarped Terrorguard	recruit-only text
+BG37_Giant_520	MINION	no_combat_effect	Timewarped Necromancer	recruit-only text
+BG37_Giant_520_G	MINION	no_combat_effect	Timewarped Necromancer	recruit-only text
+BG37_Giant_520e	ENCHANTMENT	no_combat_effect	Necromancy	stats and keywords only (logged as tags)
+BG37_Giant_521	MINION	combat	Timewarped Soldier	whenever this gains stats, also give the stats to your deity.
+BG37_Giant_521_G	MINION	combat	Timewarped Soldier	whenever this gains stats, also give double the stats to your deity.
+BG37_Giant_522	MINION	no_combat_effect	Timewarped Willbreaker	recruit-only text (Activate)
+BG37_Giant_522_G	MINION	no_combat_effect	Timewarped Willbreaker	recruit-only text (Activate)
+BG37_Giant_523	MINION	no_combat_effect	Timewarped Duke	recruit-only text
+BG37_Giant_523_G	MINION	no_combat_effect	Timewarped Duke	recruit-only text
+BG37_Giant_523e	ENCHANTMENT	no_combat_effect	The King of All	stats and keywords only (logged as tags)
+BG37_Giant_524	MINION	no_combat_effect	Timewarped Rot	recruit-only text
+BG37_Giant_524_G	MINION	no_combat_effect	Timewarped Rot	recruit-only text
+BG37_Giant_525	MINION	no_combat_effect	Timewarped Tumor	recruit-only text
+BG37_Giant_525_G	MINION	no_combat_effect	Timewarped Tumor	recruit-only text
+BG37_Giant_525e	ENCHANTMENT	no_combat_effect	Bonus Growth	stats and keywords only (logged as tags)
+BG37_Giant_526	MINION	no_combat_effect	Timewarped K'Thir	recruit-only text (Activate)
+BG37_Giant_526_G	MINION	no_combat_effect	Timewarped K'Thir	recruit-only text (Activate)
+BG37_Giant_526e	ENCHANTMENT	no_combat_effect	K'Thir'ed	stats and keywords only (logged as tags)
+BG37_Giant_528	MINION	combat	Timewarped Converter	deathrattle: give your deity +4/+4.
+BG37_Giant_528_G	MINION	combat	Timewarped Converter	deathrattle: give your deity +8/+8.
+BG37_Giant_529	MINION	no_combat_effect	Timewarped Voidpriest	recruit-only text
+BG37_Giant_529_G	MINION	no_combat_effect	Timewarped Voidpriest	recruit-only text
+BG37_Giant_531	MINION	combat	Timewarped Spawn of N'Zoth	deathrattle: give this minion's maximum stats to your deity.
+BG37_Giant_531_G	MINION	combat	Timewarped Spawn of N'Zoth	deathrattle: give double this minion's maximum stats to your deity.
+BG37_Giant_532	MINION	no_combat_effect	Timewarped Bronze Gatekeeper	recruit-only text
+BG37_Giant_532_G	MINION	no_combat_effect	Timewarped Bronze Gatekeeper	recruit-only text
+BG37_Giant_532_Ge	ENCHANTMENT	no_combat_effect	Timewarped Bronze Gatekeeper	recruit-only text
+BG37_Giant_532e	ENCHANTMENT	no_combat_effect	Timewarped Bronze Gatekeeper	recruit-only text
+BG37_Giant_533	MINION	no_combat_effect	Timewarped Clunker	recruit-only text (Activate)
+BG37_Giant_533_G	MINION	no_combat_effect	Timewarped Clunker	recruit-only text (Activate)
+BG37_Giant_534	MINION	start_of_combat	Timewarped Eye of Go'rath	start of combat: gain the stats of your deity.
+BG37_Giant_534_G	MINION	start_of_combat	Timewarped Eye of Go'rath	start of combat: gain double the stats of your deity.
+BG37_Giant_535	MINION	no_combat_effect	Timewarped Sweet Tooth	recruit-only text
+BG37_Giant_535_G	MINION	no_combat_effect	Timewarped Sweet Tooth	recruit-only text
+BG37_Giant_801	MINION	no_combat_effect	Timewarped Slinger	recruit-only text
+BG37_Giant_801_G	MINION	no_combat_effect	Timewarped Slinger	recruit-only text
+BG37_Giant_805	MINION	no_combat_effect	Timewarped Mycologist	recruit-only text (Activate)
+BG37_Giant_805_G	MINION	no_combat_effect	Timewarped Mycologist	recruit-only text (Activate)
+BG37_Giant_806	MINION	no_combat_effect	Timewarped Contortionist	recruit-only text
+BG37_Giant_806_G	MINION	no_combat_effect	Timewarped Contortionist	recruit-only text
+BG37_Giant_810	MINION	no_combat_effect	Timewarped Flat Tusk	recruit-only text
+BG37_Giant_810_G	MINION	no_combat_effect	Timewarped Flat Tusk	recruit-only text
+BG37_Giant_811	MINION	no_combat_effect	Timewarped Endurer	recruit-only text
+BG37_Giant_811_G	MINION	no_combat_effect	Timewarped Endurer	recruit-only text
+BG37_Giant_812	MINION	no_combat_effect	Timewarped Gem Smuggler	recruit-only text
+BG37_Giant_812_G	MINION	no_combat_effect	Timewarped Gem Smuggler	recruit-only text
+BG37_Giant_815	MINION	no_combat_effect	Timewarped Prophet of the Boar	recruit-only text
+BG37_Giant_815_G	MINION	no_combat_effect	Timewarped Prophet of the Boar	recruit-only text
+BG37_Giant_816	MINION	no_combat_effect	Timewarped Scrapsmith	recruit-only text
+BG37_Giant_816_G	MINION	no_combat_effect	Timewarped Scrapsmith	recruit-only text
+BG37_Giant_820	MINION	combat	Timewarped Sergeant	deathrattle: give your other minions +3 health.
+BG37_Giant_820_G	MINION	combat	Timewarped Sergeant	deathrattle: give your other minions +6 health.
+BG37_Giant_820e	ENCHANTMENT	no_combat_effect	Sepulchral	stats and keywords only (logged as tags)
+BG37_Giant_822	MINION	combat	Timewarped Nightmare	deathrattle: give a different friendly undead "deathrattle: summon a timewarped nightmare."
+BG37_Giant_822_G	MINION	combat	Timewarped Nightmare	deathrattle: give a different friendly undead "deathrattle: summon a golden timewarped nightmare."
+BG37_Giant_823	MINION	no_combat_effect	Timewarped Sabercat	recruit-only text
+BG37_Giant_823_G	MINION	no_combat_effect	Timewarped Sabercat	recruit-only text
+BG37_Giant_825	MINION	combat	Timewarped Graverobber	n): destroy another friendly minion to gain "deathrattle: summon that minion" until next turn.
+BG37_Giant_825_G	MINION	combat	Timewarped Graverobber	n): destroy another friendly minion to gain "deathrattle: summon 2 copies of that minion" until next
+BG37_Giant_825_Ge	ENCHANTMENT	combat	Fading Reflection	deathrattle: summon 2 copies of n.
+BG37_Giant_825e	ENCHANTMENT	combat	Fading Reflection	deathrattle: summon a copy of n.
+BG37_Giant_826	MINION	no_combat_effect	Timewarped Mirror Mage	recruit-only text (Activate)
+BG37_Giant_826_G	MINION	no_combat_effect	Timewarped Mirror Mage	recruit-only text (Activate)
+BG37_Giant_830	MINION	no_combat_effect	Timewarped Thunder Knight	recruit-only text
+BG37_Giant_830_G	MINION	no_combat_effect	Timewarped Thunder Knight	recruit-only text
+BG37_Giant_831	MINION	no_combat_effect	Timewarped Nether Construct	recruit-only text (Activate)
+BG37_Giant_831_G	MINION	no_combat_effect	Timewarped Nether Construct	recruit-only text (Activate)
+BG37_Giant_831e	ENCHANTMENT	no_combat_effect	Fed by the Nether	stats and keywords only (logged as tags)
+BG37_Giant_835	MINION	no_combat_effect	Timewarped Outpourer	recruit-only text
+BG37_Giant_835_G	MINION	no_combat_effect	Timewarped Outpourer	recruit-only text
+BG37_Giant_836	MINION	no_combat_effect	Timewarped Avalanche Caller	recruit-only text
+BG37_Giant_836_G	MINION	no_combat_effect	Timewarped Avalanche Caller	recruit-only text
+BG37_Giant_836e	ENCHANTMENT	no_combat_effect	Avalanched	stats and keywords only (logged as tags)
+BG37_Giant_880	BATTLEGROUND_SPELL	no_combat_effect	Timewarped Piggy Bank	Tavern spell cast in the Recruit phase
+BG37_Giant_882	BATTLEGROUND_SPELL	no_combat_effect	Timewarped Telescope	Tavern spell cast in the Recruit phase
+BG37_Giant_885	BATTLEGROUND_SPELL	no_combat_effect	Timewarped Fuel	Tavern spell cast in the Recruit phase
+BG37_Giant_886	BATTLEGROUND_SPELL	no_combat_effect	Timewarped Rite of Atrocity	Tavern spell cast in the Recruit phase
+BG37_Giant_887	BATTLEGROUND_SPELL	no_combat_effect	Timewarped Wisdomball	Tavern spell cast in the Recruit phase
+BG37_Giant_889	BATTLEGROUND_SPELL	no_combat_effect	Timewarped Story	Tavern spell cast in the Recruit phase
+BG37_Giant_891	MINION	no_combat_effect	Timewarped Clan Trainer	recruit-only text (Activate)
+BG37_Giant_891_G	MINION	no_combat_effect	Timewarped Clan Trainer	recruit-only text (Activate)
+BG37_Giant_891e	ENCHANTMENT	no_combat_effect	Well-trained	stats and keywords only (logged as tags)
+BG37_Giant_892	MINION	no_combat_effect	Timewarped Wallow	recruit-only text (Activate)
+BG37_Giant_892_G	MINION	no_combat_effect	Timewarped Wallow	recruit-only text (Activate)
+BG37_Giant_893	MINION	no_combat_effect	Timewarped Murozond	recruit-only text
+BG37_Giant_893_G	MINION	no_combat_effect	Timewarped Murozond	recruit-only text
+BG37_Giant_894	MINION	combat	Timewarped Phalanx	deathrattle: give a friendly minion of each type +2/+2 permanently.
+BG37_Giant_894_G	MINION	combat	Timewarped Phalanx	deathrattle: give a friendly minion of each type +4/+4 permanently.
+BG37_Giant_894e	ENCHANTMENT	no_combat_effect	Phalanx Formation	stats and keywords only (logged as tags)
+BG37_Giant_895	MINION	no_combat_effect	Timewarped Sr. Scout	recruit-only text
+BG37_Giant_895_G	MINION	no_combat_effect	Timewarped Sr. Scout	recruit-only text
+BG37_Giant_896	MINION	no_combat_effect	Timewarped Reflector	recruit-only text
+BG37_Giant_896_G	MINION	no_combat_effect	Timewarped Reflector	recruit-only text
+BG37_Giant_897	MINION	no_combat_effect	Timewarped Tickatus	recruit-only text (Activate)
+BG37_Giant_897_G	MINION	no_combat_effect	Timewarped Tickatus	recruit-only text (Activate)
+BG37_Giant_899	MINION	no_combat_effect	Timewarped Morchie	recruit-only text (Activate)
+BG37_Giant_899_G	MINION	no_combat_effect	Timewarped Morchie	recruit-only text (Activate)
+BG37_Giant_900	MINION	combat	Timewarped Amalgadon	divine shield, taunt, windfury, venomous deathrattle: summon two 1/1 plants.
+BG37_Giant_900_G	MINION	combat	Timewarped Amalgadon	divine shield, taunt, windfury, venomous deathrattle: summon four 1/1 plants.
+BG37_Giant_901	MINION	no_combat_effect	Timewarped Ball of Minions	recruit-only text (Activate)
+BG37_Giant_901_G	MINION	no_combat_effect	Timewarped Ball of Minions	recruit-only text (Activate)
+BG37_Giant_902	MINION	no_combat_effect	Timewarped Tour Group	recruit-only text
+BG37_Giant_902_G	MINION	no_combat_effect	Timewarped Tour Group	recruit-only text
+BG37_Giant_902e	ENCHANTMENT	no_combat_effect	Sightseeing	stats and keywords only (logged as tags)
+BG37_Giant_910	MINION	no_combat_effect	Timewarped Holmes	recruit-only text (Activate)
+BG37_Giant_910_G	MINION	no_combat_effect	Timewarped Holmes	recruit-only text (Activate)
+BG37_Giant_910t	MINION	no_combat_effect	No Minions	recruit-only text
+BG37_Giant_910t2	SPELL	no_combat_effect	Coin Pouch	recruit-only text
+BG37_Giant_911	MINION	no_combat_effect	Timewarped Amalgam of the Deep	recruit-only text (Activate)
+BG37_Giant_911_G	MINION	no_combat_effect	Timewarped Amalgam of the Deep	recruit-only text (Activate)
+BG37_HERO_300	HERO	no_combat_effect	Vanessa the Ringleader	no rules text
+BG37_HERO_300p	HERO_POWER	no_combat_effect	Strategic Edge	recruit-only text
+BG37_HERO_301	HERO	no_combat_effect	Eternus	no rules text
+BG37_HERO_301p	HERO_POWER	no_combat_effect	Dawn of the Infinite	recruit-only text
+BG37_HeroPowerSpell_000	BATTLEGROUND_SPELL	no_combat_effect	Power of Snake Eyes	Tavern spell cast in the Recruit phase
+BG37_HeroPowerSpell_001	BATTLEGROUND_SPELL	no_combat_effect	Power of Clocksworth	Tavern spell cast in the Recruit phase
+BG37_HeroPowerSpell_003	BATTLEGROUND_SPELL	no_combat_effect	Power of Buttons	Tavern spell cast in the Recruit phase
+BG37_HeroPowerSpell_004	BATTLEGROUND_SPELL	no_combat_effect	Power of Murozond	Tavern spell cast in the Recruit phase
+BG37_HeroPowerSpell_005	BATTLEGROUND_SPELL	no_combat_effect	Power of Zerek	Tavern spell cast in the Recruit phase
 BGDUO20_GEM_No_Impact	SPELL	no_combat_effect	Blood Gem No Impact From Teammate [DNT]	no rules text
 BGDUO31_201	MINION	no_combat_effect	Gathering Stormer	recruit-only text
 BGDUO31_201_G	MINION	no_combat_effect	Gathering Stormer	recruit-only text
@@ -4361,7 +4729,7 @@ BGDUO31_207s	SPELL	no_combat_effect	Wheeled Crewmate Spell [DNT]	recruit-only te
 BGDUO31_208	MINION	combat	San'layn Scribe	has +4/+4 for each of your team's san'layn scribes that died this game
 BGDUO31_208_G	MINION	combat	San'layn Scribe	has +8/+8 for each of your team's san'layn scribes that died this game
 BGDUO31_208_Teammate_Trigger	SPELL	no_combat_effect	Scribbling Teammate Trigger [DNT]	no rules text
-BGDUO31_208e	ENCHANTMENT	no_combat_effect	Scribbling	stats and keywords only (logged as tags)
+BGDUO31_208e	ENCHANTMENT	no_combat_effect	Scribbling	recruit-only text
 BGDUO31_208pe	ENCHANTMENT	combat	San'layn Scribe Player Enchant [DNT]	counts the number of san'layn scribes that died for your team.
 BGDUO31_209	MINION	no_combat_effect	Private Chef	recruit-only text
 BGDUO31_209_G	MINION	no_combat_effect	Private Chef	recruit-only text
@@ -4471,11 +4839,12 @@ BGDUO_HERO_100	HERO	no_combat_effect	The Nameless One	no rules text
 BGDUO_HERO_100_Buddy	MINION	no_combat_effect	Faceless One	recruit-only text
 BGDUO_HERO_100_Buddy_G	MINION	no_combat_effect	Faceless One	recruit-only text
 BGDUO_HERO_100_SKIN_A	HERO	no_combat_effect	The Nameless Dragon	no rules text
-BGDUO_HERO_100p	HERO_POWER	no_combat_effect	[x]	recruit-only text
+BGDUO_HERO_100p	HERO_POWER	no_combat_effect	[x]     	recruit-only text
 BGDUO_HERO_101	HERO	no_combat_effect	Flobbidinous Floop	no rules text
 BGDUO_HERO_101_Buddy	MINION	no_combat_effect	Glorious Gloopling	recruit-only text
 BGDUO_HERO_101_Buddy_G	MINION	no_combat_effect	Glorious Gloopling	recruit-only text
 BGDUO_HERO_101_SKIN_A	HERO	no_combat_effect	Slime Dragon Floop	no rules text
+BGDUO_HERO_101_SKIN_B	HERO	no_combat_effect	Faceless Floop	no rules text
 BGDUO_HERO_101p	HERO_POWER	start_of_combat	Glorious Gloop	start of combat: transform it into your teammate's highest-tier minion.
 BGDUO_HERO_101pe2	ENCHANTMENT	no_combat_effect	In the Gloop	recruit-only text
 BGDUO_HERO_104	HERO	no_combat_effect	Madam Goya	no rules text
@@ -4517,12 +4886,14 @@ BGDUO_MagicItem_010t	BATTLEGROUND_TRINKET	no_combat_effect	Empowered Mirror	recr
 BGFYM_000	MINION	combat	C'Thun	after this awakens, give this minion's stats split amongst your other minions.
 BGFYM_000_G	MINION	combat	C'Thun	after this awakens, give double this minion's stats split amongst your other minions.
 BGFYM_000e	ENCHANTMENT	no_combat_effect	Eye See You	stats and keywords only (logged as tags)
-BGFYM_002t	MINION	combat	Aberrant Tentacle	taunt
-BGFYM_002t_G	MINION	combat	Aberrant Tentacle	taunt
+BGFYM_002t	MINION	no_combat_effect	Aberrant Tentacle	no rules text
+BGFYM_002t_G	MINION	no_combat_effect	Aberrant Tentacle	no rules text
 BGFYM_005	MINION	no_combat_effect	Harbinger Aph'lass	recruit-only text
 BGFYM_005_G	MINION	no_combat_effect	Harbinger Aph'lass	recruit-only text
-BGFYM_011	MINION	combat	Y'Shaarj	deathrattle: summon your first 2 aberrations that died this combat with their maximum stats
-BGFYM_011_G	MINION	combat	Y'Shaarj	deathrattle: summon your first 4 aberrations that died this combat with their maximum stats
+BGFYM_009	MINION	combat	N'Zoth	deity (3), taunt.
+BGFYM_009_G	MINION	combat	N'Zoth	deity (3), taunt.
+BGFYM_011	MINION	combat	Y'Shaarj	deathrattle: summon your first 2 aberrations that died this combat with their max stats
+BGFYM_011_G	MINION	combat	Y'Shaarj	deathrattle: summon your first 4 aberrations that died this combat with their max stats
 BGFYM_011e	ENCHANTMENT	no_combat_effect	Y'Charged	stats and keywords only (logged as tags)
 BGMinionAbilityTest	MINION	no_combat_effect	Test BG minion ability	recruit-only text
 BGMinionAbilityTestCost	MINION	no_combat_effect	Test BG minion ability cost	recruit-only text
@@ -4535,16 +4906,17 @@ BGS_006	MINION	combat	Sneed's Old Shredder	deathrattle: summon a random legendar
 BGS_008	MINION	combat	Ghastcoiler	deathrattle: summon 2 random deathrattle minions.
 BGS_009	MINION	no_combat_effect	Lightfang Enforcer	recruit-only text
 BGS_009e	ENCHANTMENT	no_combat_effect	Blessed	stats and keywords only (logged as tags)
-BGS_010	MINION	combat	Annihilan Battlemaster	improved by each health your hero is missing!)
+BGS_010	MINION	no_combat_effect	Annihilan Battlemaster	recruit-only text
 BGS_010e	ENCHANTMENT	no_combat_effect	Monstrous	stats and keywords only (logged as tags)
 BGS_012	MINION	combat	Kangor's Apprentice	deathrattle: summon plain copies of your first 2 mechs that died this combat.
 BGS_014	MINION	combat	Imprisoner	taunt deathrattle: summon a 1/1 imp.
 BGS_017	MINION	combat	Pack Leader	whenever you summon a beast, give it +2 attack.
 BGS_017e	ENCHANTMENT	no_combat_effect	Feral Calling	stats and keywords only (logged as tags)
-BGS_018	MINION	combat	Goldrinn, the Great Wolf	deathrattle: your beasts have +7/+7 until next turn.
+BGS_018	MINION	combat	Goldrinn, the Great Wolf	deathrattle: your beasts have +5/+5 this game
 BGS_018e	ENCHANTMENT	no_combat_effect	Soul of the Beast	stats and keywords only (logged as tags)
 BGS_018pe	ENCHANTMENT	no_combat_effect	Goldrinn Player Enchant [DNT]	recruit-only text
 BGS_020	MINION	no_combat_effect	Primalfin Lookout	recruit-only text
+BGS_020s	BATTLEGROUND_SPELL	no_combat_effect	Primalfin Lookout 	Tavern spell cast in the Recruit phase
 BGS_021	MINION	combat	Mama Bear	whenever you summon a beast, give it +6/+6.
 BGS_021e	ENCHANTMENT	no_combat_effect	Rampage	stats and keywords only (logged as tags)
 BGS_022	MINION	combat	Zapp Slywick	windfury this minion always attacks the enemy minion with the lowest attack.
@@ -4563,6 +4935,7 @@ BGS_036e	ENCHANTMENT	no_combat_effect	Dragonlust	stats and keywords only (logged
 BGS_038	MINION	no_combat_effect	Twilight Emissary	recruit-only text
 BGS_038e	ENCHANTMENT	no_combat_effect	Twilight Embrace	stats and keywords only (logged as tags)
 BGS_040	MINION	combat	Nadina the Red	deathrattle: give 3 friendly dragons divine shield.
+BGS_040e	ENCHANTMENT	no_combat_effect	Nadina's Light	stats and keywords only (logged as tags)
 BGS_041	MINION	combat	Kalecgos, Arcane Aspect	after you trigger a battlecry, give your dragons +2/+2.
 BGS_041e	ENCHANTMENT	no_combat_effect	Arcane Aspect	stats and keywords only (logged as tags)
 BGS_041e_Copy	ENCHANTMENT	no_combat_effect	Broodmother	stats and keywords only (logged as tags)
@@ -4644,7 +5017,7 @@ BGS_Treasures_015	SPELL	no_combat_effect	Buy the Holy Light	recruit-only text
 BGS_Treasures_015e	ENCHANTMENT	no_combat_effect	Bought the Holy Light	stats and keywords only (logged as tags)
 BGS_Treasures_016	SPELL	no_combat_effect	Raise the Stakes	recruit-only text
 BGS_Treasures_018	SPELL	no_combat_effect	I'm Still Just a Rat in a Cage	recruit-only text
-BGS_Treasures_018e	ENCHANTMENT	no_combat_effect	Rat in a Cage	recruit-only text
+BGS_Treasures_018e	ENCHANTMENT	no_combat_effect	Rat in a Cage	stats and keywords only (logged as tags)
 BGS_Treasures_019	SPELL	no_combat_effect	B.A.N.A.N.A.S.	recruit-only text
 BGS_Treasures_020	SPELL	no_combat_effect	Top Shelf	recruit-only text
 BGS_Treasures_022	SPELL	no_combat_effect	Friends and Family Discount	recruit-only text
@@ -4771,7 +5144,7 @@ BG_NX2_050	MINION	no_combat_effect	Mistake	recruit-only text
 BG_NX2_050_G	MINION	no_combat_effect	Mistake	recruit-only text
 BG_OG_221	MINION	combat	Selfless Hero	deathrattle: give a random friendly minion divine shield.
 BG_OG_221e	ENCHANTMENT	no_combat_effect	Saved	stats and keywords only (logged as tags)
-BG_OldGod	SPELL	combat	Secret Deity [DNT]	after 4 friendly aberrations die each combat, awaken a 1/1 130610.
+BG_OldGod	SPELL	combat	Secret Deity [DNT]	after n friendly aberrations die each combat, awaken a 1/1 n.
 BG_OldGod_e	ENCHANTMENT	no_combat_effect	Deified	stats and keywords only (logged as tags)
 BG_RLK_824e	ENCHANTMENT	no_combat_effect	Undead Fortitude	stats and keywords only (logged as tags)
 BG_RLK_833t	MINION	no_combat_effect	Foul Fowl	no rules text
@@ -4815,6 +5188,8 @@ BG_ULD_205	MINION	combat	Candletaker	reborn
 BG_ULD_217	MINION	no_combat_effect	Micro Mummy	recruit-only text
 BG_ULD_217e	ENCHANTMENT	no_combat_effect	Microwrapped	stats and keywords only (logged as tags)
 BG_ULD_275	MINION	combat	Bone Wraith	taunt reborn
+BG_UNG_999t2t1	MINION	no_combat_effect	Plant	no rules text
+BG_UNG_999t2t1_G	MINION	no_combat_effect	Plant	no rules text
 Bacon_Free_Refresh_Player_Ench	ENCHANTMENT	no_combat_effect	Bacon_Free_Refresh_Player_Ench [DNT]	recruit-only text
 Bacon_TagTransferPlayerE	ENCHANTMENT	no_combat_effect	TagTransferPlayerEnchant [DNT]	no rules text
 EBG_Spell_014	BATTLEGROUND_SPELL	no_combat_effect	Pointy Arrow	Tavern spell cast in the Recruit phase
@@ -4855,6 +5230,7 @@ TB_BaconShopBob_SKIN_BY	HERO	no_combat_effect	Boss Mida	no rules text
 TB_BaconShopBob_SKIN_BZ	HERO	no_combat_effect	Vanessa VanCleef	no rules text
 TB_BaconShopBob_SKIN_C	HERO	no_combat_effect	Dragonspeaker Bob	no rules text
 TB_BaconShopBob_SKIN_CA	HERO	no_combat_effect	Vereesa Windrunner	no rules text
+TB_BaconShopBob_SKIN_CB	HERO	no_combat_effect	Mimiron	no rules text
 TB_BaconShopBob_SKIN_D	HERO	no_combat_effect	Fizzy	no rules text
 TB_BaconShopBob_SKIN_E	HERO	no_combat_effect	Mega Bob	no rules text
 TB_BaconShopBob_SKIN_F	HERO	no_combat_effect	Gala Medivh	no rules text
@@ -4952,6 +5328,7 @@ TB_BaconShop_HERO_11_SKIN_C	HERO	no_combat_effect	Abyssal Volcano Ragnaros	no ru
 TB_BaconShop_HERO_11_SKIN_D	HERO	no_combat_effect	The Wood-Fired Lord	no rules text
 TB_BaconShop_HERO_11_SKIN_E	HERO	no_combat_effect	Nian Shou Ragnaros	no rules text
 TB_BaconShop_HERO_11_SKIN_F	HERO	no_combat_effect	Ski Ragnaros	no rules text
+TB_BaconShop_HERO_11_SKIN_G	HERO	no_combat_effect	Ancient Ragnaros	no rules text
 TB_BaconShop_HERO_11_Tutorial	HERO	no_combat_effect	Ragnaros the Firelord	no rules text
 TB_BaconShop_HERO_12	HERO	no_combat_effect	The Rat King	no rules text
 TB_BaconShop_HERO_12_Buddy	MINION	no_combat_effect	Pigeon Lord	recruit-only text
@@ -4963,7 +5340,7 @@ TB_BaconShop_HERO_12_SKIN_D	HERO	no_combat_effect	"Galewing" Rat King	no rules t
 TB_BaconShop_HERO_12_SKIN_E	HERO	no_combat_effect	Piper King	no rules text
 TB_BaconShop_HERO_12_SKIN_F	HERO	no_combat_effect	The Vile King	no rules text
 TB_BaconShop_HERO_12_SKIN_G	HERO	no_combat_effect	The Wild King	no rules text
-TB_BaconShop_HERO_12_SKIN_H	HERO	no_combat_effect	Infinite Rat King	no rules text
+TB_BaconShop_HERO_12_SKIN_H	HERO	no_combat_effect	Infinite Rat King 	no rules text
 TB_BaconShop_HERO_14	HERO	no_combat_effect	Queen Wagtoggle	no rules text
 TB_BaconShop_HERO_14_Buddy	MINION	start_of_combat	Elder Taggawag	start of combat: if you control 4 minions with different types, gain your minions' highest attack an
 TB_BaconShop_HERO_14_Buddy_G	MINION	start_of_combat	Elder Taggawag	start of combat: if you control 4 minions with different types, gain double your minions' highest at
@@ -5000,6 +5377,7 @@ TB_BaconShop_HERO_16_SKIN_H	HERO	no_combat_effect	"Nozdormu" A. F. Kay	no rules 
 TB_BaconShop_HERO_16_SKIN_I	HERO	no_combat_effect	Ghost A. F. Kay	no rules text
 TB_BaconShop_HERO_16_SKIN_J	HERO	no_combat_effect	"Murozond" A. F. Kay	no rules text
 TB_BaconShop_HERO_16_SKIN_K	HERO	no_combat_effect	Rec Time A. F. Kay	no rules text
+TB_BaconShop_HERO_16_SKIN_L	HERO	no_combat_effect	Cultist A. F. Kay	no rules text
 TB_BaconShop_HERO_17	HERO	no_combat_effect	Millificent Manastorm	no rules text
 TB_BaconShop_HERO_17_Buddy	MINION	combat	Elementium Squirrel Bomb	deathrattle: deal 4 damage to a random enemy minion for each of your mechs that died this combat.
 TB_BaconShop_HERO_17_Buddy_G	MINION	combat	Elementium Squirrel Bomb	deathrattle: deal 8 damage to a random enemy minion for each of your mechs that died this combat.
@@ -5077,7 +5455,7 @@ TB_BaconShop_HERO_28_Buddy_G	MINION	no_combat_effect	Clockwork Assistant	recruit
 TB_BaconShop_HERO_28_SKIN_A	HERO	no_combat_effect	Toki the Clown	no rules text
 TB_BaconShop_HERO_28_SKIN_B	HERO	no_combat_effect	Toki, Wings of the Infinite	no rules text
 TB_BaconShop_HERO_28_SKIN_C4	HERO	no_combat_effect	Spellwinder Toki	no rules text
-TB_BaconShop_HERO_28_SKIN_D	HERO	no_combat_effect	Tinker Town Toki	no rules text
+TB_BaconShop_HERO_28_SKIN_D	HERO	no_combat_effect	Tinker Town Toki 	no rules text
 TB_BaconShop_HERO_28_SKIN_E	HERO	no_combat_effect	Droid Toki	no rules text
 TB_BaconShop_HERO_28_SKIN_F	HERO	no_combat_effect	Dragonfriend Toki	no rules text
 TB_BaconShop_HERO_28_SKIN_L	HERO	no_combat_effect	Apocalypse Toki	no rules text
@@ -5091,6 +5469,7 @@ TB_BaconShop_HERO_29_SKIN_C	HERO	no_combat_effect	C'Thun, God of Aspics	no rules
 TB_BaconShop_HERO_29_SKIN_D	HERO	no_combat_effect	Globe of Chaos	no rules text
 TB_BaconShop_HERO_29_SKIN_E	HERO	no_combat_effect	C'Thun Over Ahn'Qiraj	no rules text
 TB_BaconShop_HERO_29_SKIN_F	HERO	no_combat_effect	Sunburned C'Thun	no rules text
+TB_BaconShop_HERO_29_SKIN_G	HERO	no_combat_effect	Cozy C'Thun	no rules text
 TB_BaconShop_HERO_30	HERO	no_combat_effect	Nefarian	no rules text
 TB_BaconShop_HERO_30_Tutorial	HERO	no_combat_effect	Nefarian	no rules text
 TB_BaconShop_HERO_31	HERO	no_combat_effect	Bartendotron	no rules text
@@ -5134,6 +5513,7 @@ TB_BaconShop_HERO_35_SKIN_B	HERO	no_combat_effect	Yogg-Saron, Devourer of Stars	
 TB_BaconShop_HERO_35_SKIN_C	HERO	no_combat_effect	Yogg-Saron, Punch Guardian	no rules text
 TB_BaconShop_HERO_35_SKIN_D	HERO	no_combat_effect	Yogg-Ramen	no rules text
 TB_BaconShop_HERO_35_SKIN_E	HERO	no_combat_effect	Yogg-Saron, Imprisoned	no rules text
+TB_BaconShop_HERO_35_SKIN_F	HERO	no_combat_effect	Yogg-Saron, Ancient Emperor	no rules text
 TB_BaconShop_HERO_35_Tutorial	HERO	no_combat_effect	Yogg-Saron, Hope's End	no rules text
 TB_BaconShop_HERO_36	HERO	no_combat_effect	Dancin' Deryl	no rules text
 TB_BaconShop_HERO_36_Buddy	MINION	no_combat_effect	Asher the Haberdasher	recruit-only text
@@ -5147,6 +5527,7 @@ TB_BaconShop_HERO_36_SKIN_E	HERO	no_combat_effect	Delivery Deryl	no rules text
 TB_BaconShop_HERO_36_SKIN_F	HERO	no_combat_effect	Sideshow Deryl	no rules text
 TB_BaconShop_HERO_36_SKIN_G	HERO	no_combat_effect	"Lich King" Deryl	no rules text
 TB_BaconShop_HERO_36_SKIN_H	HERO	no_combat_effect	"Deathwing" Deryl	no rules text
+TB_BaconShop_HERO_36_SKIN_I	HERO	no_combat_effect	Dark Lord Deryl	no rules text
 TB_BaconShop_HERO_37	HERO	no_combat_effect	Lord Jaraxxus	no rules text
 TB_BaconShop_HERO_37_Buddy	MINION	no_combat_effect	Kil'rek	recruit-only text
 TB_BaconShop_HERO_37_Buddy_G	MINION	no_combat_effect	Kil'rek	recruit-only text
@@ -5264,6 +5645,7 @@ TB_BaconShop_HERO_52_SKIN_D	HERO	no_combat_effect	Jailer Deathwing	no rules text
 TB_BaconShop_HERO_52_SKIN_E	HERO	no_combat_effect	Deathwing the Dreamer	no rules text
 TB_BaconShop_HERO_52_SKIN_F	HERO	no_combat_effect	Neltharion the Earth-Warder	no rules text
 TB_BaconShop_HERO_52_SKIN_H	HERO	no_combat_effect	Deathwing Triumphant	no rules text
+TB_BaconShop_HERO_52_SKIN_I	HERO	no_combat_effect	Primal Neltharion	no rules text
 TB_BaconShop_HERO_53	HERO	no_combat_effect	Ysera	no rules text
 TB_BaconShop_HERO_53_Buddy	MINION	no_combat_effect	Valithria Dreamwalker	recruit-only text
 TB_BaconShop_HERO_53_Buddy_G	MINION	no_combat_effect	Valithria Dreamwalker	recruit-only text
@@ -5291,6 +5673,7 @@ TB_BaconShop_HERO_56_SKIN_C	HERO	no_combat_effect	Showstopper Alexstrasza	no rul
 TB_BaconShop_HERO_56_SKIN_D	HERO	no_combat_effect	Alexstrasza, Life's Flame	no rules text
 TB_BaconShop_HERO_56_SKIN_E	HERO	no_combat_effect	Candlelight Alexstrasza	no rules text
 TB_BaconShop_HERO_56_SKIN_F	HERO	no_combat_effect	Proto-Dragon Alexstrasza	no rules text
+TB_BaconShop_HERO_56_SKIN_G	HERO	no_combat_effect	Corrupted Alexstrazsa	no rules text
 TB_BaconShop_HERO_57	HERO	no_combat_effect	Nozdormu	no rules text
 TB_BaconShop_HERO_57_Buddy	MINION	no_combat_effect	Chromie	recruit-only text
 TB_BaconShop_HERO_57_Buddy_G	MINION	no_combat_effect	Chromie	recruit-only text
@@ -5450,6 +5833,7 @@ TB_BaconShop_HERO_76_SKIN_B	HERO	no_combat_effect	Al'Akir the Skybreaker	no rule
 TB_BaconShop_HERO_76_SKIN_C	HERO	no_combat_effect	Al'Akir the Whirlpool	no rules text
 TB_BaconShop_HERO_76_SKIN_D	HERO	no_combat_effect	Al'Akir the Sweetlord	no rules text
 TB_BaconShop_HERO_76_SKIN_E	HERO	no_combat_effect	Bulletstorm Al'Akir	no rules text
+TB_BaconShop_HERO_76_SKIN_F	HERO	no_combat_effect	Black Empire Al'Akir	no rules text
 TB_BaconShop_HERO_78	HERO	no_combat_effect	Chenvaala	no rules text
 TB_BaconShop_HERO_78_Buddy	MINION	no_combat_effect	Snow Elemental	recruit-only text
 TB_BaconShop_HERO_78_Buddy_G	MINION	no_combat_effect	Snow Elemental	recruit-only text
@@ -5488,6 +5872,7 @@ TB_BaconShop_HERO_92_SKIN_A	HERO	no_combat_effect	Maw of Y'Shaarj	no rules text
 TB_BaconShop_HERO_92_SKIN_B	HERO	no_combat_effect	Mur’shrrgj	no rules text
 TB_BaconShop_HERO_92_SKIN_C	HERO	no_combat_effect	Y'Shaarj the Corrupt	no rules text
 TB_BaconShop_HERO_92_SKIN_D	HERO	no_combat_effect	Undead Y'shaarj	no rules text
+TB_BaconShop_HERO_92_SKIN_E	HERO	no_combat_effect	Stormbringer Y'Shaarj	no rules text
 TB_BaconShop_HERO_93	HERO	no_combat_effect	N'Zoth	no rules text
 TB_BaconShop_HERO_93_Buddy	MINION	no_combat_effect	Baby N'Zoth	recruit-only text
 TB_BaconShop_HERO_93_Buddy_G	MINION	no_combat_effect	Baby N'Zoth	recruit-only text
@@ -5496,6 +5881,7 @@ TB_BaconShop_HERO_93_SKIN_B	HERO	no_combat_effect	Mixmaster N'Zoth	no rules text
 TB_BaconShop_HERO_93_SKIN_C	HERO	no_combat_effect	Oil Guzzler N'Zoth	no rules text
 TB_BaconShop_HERO_93_SKIN_D	HERO	no_combat_effect	Xel'naga N'Zoth	no rules text
 TB_BaconShop_HERO_93_SKIN_E	HERO	no_combat_effect	Aerial N'Zoth	no rules text
+TB_BaconShop_HERO_93_SKIN_F	HERO	no_combat_effect	Nautical N'Zoth	no rules text
 TB_BaconShop_HERO_94	HERO	no_combat_effect	Tickatus	no rules text
 TB_BaconShop_HERO_94_Buddy	MINION	no_combat_effect	Ticket Collector	recruit-only text
 TB_BaconShop_HERO_94_Buddy_G	MINION	no_combat_effect	Ticket Collector	recruit-only text
@@ -5551,7 +5937,7 @@ TB_BaconShop_HP_033t_SKIN_A	MINION	combat	Cuddlgam	venomous
 TB_BaconShop_HP_033t_SKIN_A_G	MINION	combat	Cuddlgam	venomous
 TB_BaconShop_HP_033t_SKIN_B	MINION	combat	Book-eating Amalgam	venomous
 TB_BaconShop_HP_033t_SKIN_B_G	MINION	combat	Book-eating Amalgam	venomous
-TB_BaconShop_HP_033t_SKIN_D	MINION	combat	Abominable Amalgam	venomous
+TB_BaconShop_HP_033t_SKIN_D	MINION	combat	Abominable Amalgam 	venomous
 TB_BaconShop_HP_033t_SKIN_D_G	MINION	combat	Abominable Amalgam	venomous
 TB_BaconShop_HP_035	HERO_POWER	no_combat_effect	All Patched Up	recruit-only text
 TB_BaconShop_HP_036	HERO_POWER	no_combat_effect	Bloodfury	counts damage; the portal opens in the Recruit phase
@@ -5694,7 +6080,7 @@ TB_BaconUps_077e	ENCHANTMENT	no_combat_effect	Kinetic Energy	stats and keywords 
 TB_BaconUps_079	MINION	no_combat_effect	Wrath Weaver	recruit-only text
 TB_BaconUps_082	MINION	no_combat_effect	Lightfang Enforcer	recruit-only text
 TB_BaconUps_084	MINION	no_combat_effect	Gentle Megasaur	recruit-only text
-TB_BaconUps_085	MINION	combat	Goldrinn, the Great Wolf	deathrattle: your beasts have +14/+14 until next turn.
+TB_BaconUps_085	MINION	combat	Goldrinn, the Great Wolf	deathrattle: your beasts have +10/+10 this game
 TB_BaconUps_086	MINION	combat	Pack Leader	whenever you summon a beast, give it +4 attack.
 TB_BaconUps_086e	ENCHANTMENT	no_combat_effect	Feral Calling	stats and keywords only (logged as tags)
 TB_BaconUps_087	MINION	combat	Kangor's Apprentice	deathrattle: summon plain copies of your first 4 mechs that died this combat.

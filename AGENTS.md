@@ -39,3 +39,19 @@ Any change touching startup, storage, UI rendering, asset loading, or background
 2. `cargo test --locked` passing on all touched crates.
 3. Guardrail check confirming `0` occurrences of `OpenProcess|ReadProcessMemory` in `bg-overlay-ui/src/`.
 4. Release build (`cargo build --release --locked -p bg-overlay-ui --bin cinder`) + cold-start timing & idle-CPU verification confirming **< 300 ms** target (**< 500 ms** hard ceiling) to `MainWindowHandle` / first interactive frame and low idle CPU. If a feature breaks these budgets, **reject or redesign it before finishing**.
+
+---
+
+## Workspace & Build Cache Hygiene
+
+Cargo never auto-prunes old incremental compilation sessions, superseded crate-hash `.rlib`/test binaries, or MSVC `.pdb` files, which can easily grow `target/` past 40+ GB.
+
+1. **Threshold:** Check `target/` periodically and prune stale build caches whenever `target/` exceeds **10 GB** or after completing a major feature/release cycle.
+2. **Safe Cleanup Actions:**
+   - Prune `target/debug/` (especially `target/debug/incremental/` and `target/debug/deps/`, or run `cargo clean --profile dev`) when debug artifacts grow large; they rebuild cleanly on demand.
+   - Remove unlocked stale backup/legacy binaries (`target/release/cinder.exe.bak.*`, legacy `tavern-trace-*` binaries/PDBs, `target/tmp*`) and superseded staging directories in `../artifacts/` (keep the latest released `.zip` and `.sha256`).
+   - If `target/release/deps/` grows large with stale hashes, prune with `cargo sweep` (if installed) or clean release deps while preserving the running binary.
+3. **Safety Guardrails:**
+   - When shipping or verifying a new release build, **always** gracefully close any running `cinder.exe`, replace `target/release/cinder.exe` via `cargo build --release --locked -p bg-overlay-ui --bin cinder`, and relaunch `target/release/cinder.exe`.
+   - For cache cleanup without a rebuild, skip any locked `.bak.*` files rather than deleting user data.
+   - **Never** delete `.git/`, user SQLite databases, tracked `assets/`, or active spec/plan documents.

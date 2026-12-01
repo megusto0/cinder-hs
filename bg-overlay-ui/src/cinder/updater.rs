@@ -16,7 +16,9 @@ use std::{
     time::Duration,
 };
 
+pub const REPO_PAGE_URL: &str = "https://github.com/megusto0/cinder-hs";
 pub const RELEASES_PAGE_URL: &str = "https://github.com/megusto0/cinder-hs/releases";
+pub const ISSUES_NEW_URL: &str = "https://github.com/megusto0/cinder-hs/issues/new";
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/megusto0/cinder-hs/releases?per_page=10";
 const MAX_API_BYTES: usize = 512 * 1024;
@@ -470,8 +472,60 @@ pub fn parse_https_url(url: &str) -> Result<(String, u16, String), String> {
     Ok((host, port, path))
 }
 
+pub fn is_allowed_external_url(url: &str) -> bool {
+    let safe_chars = !url
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '&' | '|' | '^' | '<' | '>' | '"' | ' '));
+    safe_chars
+        && (url == REPO_PAGE_URL || url.starts_with("https://github.com/megusto0/cinder-hs/"))
+}
+
+pub fn format_diagnostics(
+    app_version: &str,
+    git_sha: &str,
+    region: &str,
+    lang: crate::i18n::Language,
+    log_status: &str,
+    hs_build: Option<u32>,
+    games_logged: u32,
+) -> String {
+    let hs_build_str = hs_build.map_or_else(|| "unknown".to_owned(), |b| b.to_string());
+    format!(
+        "**Describe the issue / feedback:**\n\n\n---\n**Diagnostics:**\n- Cinder: v{app_version} ({git_sha})\n- OS: {os} ({arch})\n- Region: {region} | Language: {lang_code}\n- Power.log: {log_status}\n- Hearthstone build: {hs_build_str}\n- Games logged: {games_logged}\n",
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        lang_code = match lang {
+            crate::i18n::Language::En => "en",
+            crate::i18n::Language::Ru => "ru",
+        },
+    )
+}
+
+fn percent_encode_query_value(value: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(value.len() * 2);
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}
+
+pub fn build_feedback_issue_url(diagnostics: &str) -> String {
+    format!(
+        "{ISSUES_NEW_URL}?body={}",
+        percent_encode_query_value(diagnostics)
+    )
+}
+
 pub fn open_url_in_browser(url: &str) {
-    if !url.starts_with(RELEASES_PAGE_URL) {
+    if !is_allowed_external_url(url) {
         return;
     }
     #[cfg(windows)]
@@ -793,6 +847,18 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     )
 }
 
+pub(crate) fn post_json(url: &str, body: &[u8], token: Option<&str>) -> Result<u32, String> {
+    #[cfg(windows)]
+    {
+        winhttp::post_json(url, body, token)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (url, body, token);
+        Err("HTTPS POST is only supported on Windows".to_owned())
+    }
+}
+
 fn set_current_thread_below_normal() {
     #[cfg(windows)]
     {
@@ -910,11 +976,21 @@ mod winhttp {
         content_length: Option<u64>,
     }
 
-    fn open_get(url: &str, accept_github_json: bool) -> Result<OpenRequest, String> {
+    fn open_request(
+        method: &str,
+        url: &str,
+        extra_headers: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<(OpenRequest, u32), String> {
         let (host, port, path) = parse_https_url(url)?;
+        let body_len = match body {
+            Some(bytes) => u32::try_from(bytes.len())
+                .map_err(|_| "Request payload exceeds 4 GiB limit".to_owned())?,
+            None => 0,
+        };
         let agent_w = to_wide(&format!("cinder/{}", crate::APP_VERSION));
         let host_w = to_wide(&host);
-        let verb_w = to_wide("GET");
+        let verb_w = to_wide(method);
         let path_w = to_wide(&path);
 
         let mut session = unsafe {
@@ -967,20 +1043,30 @@ mod winhttp {
         }
         let req_guard = HandleGuard(req);
 
-        let headers_w = if accept_github_json {
-            Some(to_wide("Accept: application/vnd.github+json\r\n"))
-        } else {
-            None
-        };
+        let headers_w = extra_headers.map(to_wide);
         let (hdr_ptr, hdr_len) = match headers_w.as_ref() {
             Some(w) => (w.as_ptr(), (w.len() - 1) as u32),
             None => (null(), 0),
         };
-        if unsafe { WinHttpSendRequest(req_guard.0, hdr_ptr, hdr_len, null(), 0, 0, 0) } == 0 {
+        let body_ptr = body
+            .filter(|b| !b.is_empty())
+            .map_or(null(), |b| b.as_ptr().cast());
+        if unsafe {
+            WinHttpSendRequest(
+                req_guard.0,
+                hdr_ptr,
+                hdr_len,
+                body_ptr,
+                body_len,
+                body_len,
+                0,
+            )
+        } == 0
+        {
             return Err(last_err("Network request failed"));
         }
         if unsafe { WinHttpReceiveResponse(req_guard.0, null_mut()) } == 0 {
-            return Err(last_err("No response from GitHub"));
+            return Err(last_err("No response from server"));
         }
 
         let mut status: u32 = 0;
@@ -998,9 +1084,6 @@ mod winhttp {
         {
             return Err(last_err("Failed to read HTTP status"));
         }
-        if status != 200 {
-            return Err(format!("GitHub returned HTTP {status}"));
-        }
 
         let mut total_num: u32 = 0;
         let mut total_len = std::mem::size_of::<u32>() as u32;
@@ -1016,12 +1099,43 @@ mod winhttp {
         };
         let content_length = (content_length != 0 && total_num > 0).then_some(u64::from(total_num));
 
-        Ok(OpenRequest {
-            _session: session_guard,
-            _conn: conn_guard,
-            req: req_guard,
-            content_length,
-        })
+        Ok((
+            OpenRequest {
+                _session: session_guard,
+                _conn: conn_guard,
+                req: req_guard,
+                content_length,
+            },
+            status,
+        ))
+    }
+
+    fn open_get(url: &str, accept_github_json: bool) -> Result<OpenRequest, String> {
+        let extra = accept_github_json.then_some("Accept: application/vnd.github+json\r\n");
+        let (open, status) = open_request("GET", url, extra, None)?;
+        if status != 200 {
+            return Err(format!("GitHub returned HTTP {status}"));
+        }
+        Ok(open)
+    }
+
+    pub(crate) fn post_json(url: &str, body: &[u8], token: Option<&str>) -> Result<u32, String> {
+        let mut headers =
+            String::from("Content-Type: application/json\r\nAccept: application/json\r\n");
+        if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
+            if tok.contains(['\r', '\n']) {
+                return Err("Invalid token header characters".to_owned());
+            }
+            headers.push_str("X-Cinder-Token: ");
+            headers.push_str(tok);
+            headers.push_str("\r\n");
+        }
+        let (_open, status) = open_request("POST", url, Some(&headers), Some(body))?;
+        if (200..300).contains(&status) {
+            Ok(status)
+        } else {
+            Err(format!("Server returned HTTP {status}"))
+        }
     }
 
     pub fn get_bytes(
@@ -1204,5 +1318,45 @@ mod tests {
                 "/repos/megusto0/cinder-hs/releases".to_owned()
             )
         );
+    }
+
+    #[test]
+    fn external_url_allowlist_permits_repo_and_releases_only() {
+        assert!(is_allowed_external_url(REPO_PAGE_URL));
+        assert!(is_allowed_external_url(RELEASES_PAGE_URL));
+        assert!(is_allowed_external_url(
+            "https://github.com/megusto0/cinder-hs/releases/tag/v0.1.0-beta.2"
+        ));
+        assert!(!is_allowed_external_url(
+            "https://github.com/megusto0/cinder-hs-evil"
+        ));
+        assert!(!is_allowed_external_url("https://example.com"));
+        assert!(!is_allowed_external_url(
+            "https://github.com/megusto0/cinder-hs&calc.exe"
+        ));
+        assert!(!is_allowed_external_url(
+            "https://github.com/megusto0/cinder-hs foo"
+        ));
+    }
+
+    #[test]
+    fn feedback_issue_url_percent_encodes_diagnostics_and_passes_allowlist() {
+        let diag = format_diagnostics(
+            "0.1.0",
+            "abc1234",
+            "EU",
+            crate::i18n::Language::Ru,
+            "Active match & \"quoted\" | test^line\nnext",
+            Some(236_603),
+            12,
+        );
+        let url = build_feedback_issue_url(&diag);
+        assert!(url.starts_with(ISSUES_NEW_URL));
+        assert!(is_allowed_external_url(&url));
+        assert!(url.contains("%26"));
+        assert!(url.contains("%7C"));
+        assert!(url.contains("%5E"));
+        assert!(url.contains("%22"));
+        assert!(url.contains("236603"));
     }
 }

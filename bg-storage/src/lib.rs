@@ -1103,7 +1103,7 @@ pub(crate) fn extract_final_board_and_mods(
     };
     let final_board = v7::minions_to_display_board(final_raw);
     let mut seen_mods = HashSet::new();
-    let friendly_mods: Vec<String> = snapshot
+    let mut friendly_mods: Vec<String> = snapshot
         .modifiers
         .iter()
         .filter(|m| m.side == CombatSide::Friendly)
@@ -1111,6 +1111,22 @@ pub(crate) fn extract_final_board_and_mods(
         .filter(|m| seen_mods.insert(m.card_id.clone()))
         .map(|m| m.card_id.clone())
         .collect();
+    for decision in &snapshot.decisions {
+        if !matches!(
+            decision.kind,
+            DecisionKind::TimewarpMinor | DecisionKind::TimewarpMajor
+        ) {
+            continue;
+        }
+        for card_id in &decision.chosen {
+            if !card_id.is_empty()
+                && !v7::is_placeholder_modifier_id(card_id)
+                && seen_mods.insert(card_id.clone())
+            {
+                friendly_mods.push(card_id.clone());
+            }
+        }
+    }
     (final_board, friendly_mods)
 }
 
@@ -1929,6 +1945,7 @@ mod tests {
                 })),
                 combat_resolved: true,
                 lookahead_revision: 0,
+                estimated_combat_secs: None,
             }],
             triples: Vec::new(),
             upgrades: Vec::new(),
@@ -2108,6 +2125,7 @@ mod tests {
                     })),
                     combat_resolved: true,
                     lookahead_revision: 0,
+                    estimated_combat_secs: None,
                 }
             })
             .collect();
@@ -2600,6 +2618,104 @@ mod tests {
             |r| r.get(0),
         )?;
         assert_eq!(stored_rd3.as_deref(), Some("HP_F_SWAP"));
+
+        drop(store);
+        let _ = fs::remove_file(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn timewarp_picks_populate_friendly_mods_and_backfill_summaries() -> Result<()> {
+        let path = temp_db_path("timewarp_mods");
+        let store = Store::open(&path)?;
+
+        let mut snap = make_test_v7_snapshot(1, 3);
+        snap.modifiers.clear();
+        snap.decisions = vec![
+            MatchDecision {
+                turn: 6,
+                kind: DecisionKind::TimewarpMinor,
+                currency: CurrencyKind::Chronum,
+                offered: vec![
+                    DecisionOption {
+                        card_id: "BG37_Giant_880".into(),
+                        cost: Some(1),
+                        is_golden: false,
+                    },
+                    DecisionOption {
+                        card_id: "BG34_HeroPowerSpell_009".into(),
+                        cost: Some(1),
+                        is_golden: false,
+                    },
+                ],
+                chosen: vec!["BG34_HeroPowerSpell_009".into(), "BG37_Giant_880".into()],
+            },
+            MatchDecision {
+                turn: 9,
+                kind: DecisionKind::TimewarpMajor,
+                currency: CurrencyKind::Chronum,
+                offered: vec![DecisionOption {
+                    card_id: "BG34_Giant_042".into(),
+                    cost: Some(2),
+                    is_golden: false,
+                }],
+                chosen: vec!["BG34_Giant_042".into()],
+            },
+        ];
+
+        let log_path = PathBuf::from("Hearthstone_2026_12_01/Power.log");
+        let match_id = store.save(&log_path, &snap)?;
+
+        let summaries = store.load_summaries()?;
+        assert_eq!(
+            summaries[0].friendly_mods,
+            vec![
+                "BG34_HeroPowerSpell_009",
+                "BG37_Giant_880",
+                "BG34_Giant_042"
+            ]
+        );
+
+        // Simulate a previously saved Season 15 match whose friendly_mods_json was empty [].
+        store.connection.execute(
+            "UPDATE matches SET friendly_mods_json = '[]' WHERE id = ?1",
+            params![match_id],
+        )?;
+        let hydrated = store.load_summaries()?;
+        assert_eq!(
+            hydrated[0].friendly_mods,
+            vec![
+                "BG34_HeroPowerSpell_009",
+                "BG37_Giant_880",
+                "BG34_Giant_042"
+            ]
+        );
+        assert_eq!(
+            hydrated[0].timewarp_tiers,
+            vec![
+                (
+                    "BG34_HeroPowerSpell_009".to_owned(),
+                    bg_state_engine::TimewarpTier::Minor
+                ),
+                (
+                    "BG37_Giant_880".to_owned(),
+                    bg_state_engine::TimewarpTier::Minor
+                ),
+                (
+                    "BG34_Giant_042".to_owned(),
+                    bg_state_engine::TimewarpTier::Major
+                ),
+            ]
+        );
+        let single = store.load_summary(match_id)?.expect("summary exists");
+        assert_eq!(
+            single.friendly_mods,
+            vec![
+                "BG34_HeroPowerSpell_009",
+                "BG37_Giant_880",
+                "BG34_Giant_042"
+            ]
+        );
 
         drop(store);
         let _ = fs::remove_file(&path);

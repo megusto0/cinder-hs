@@ -85,9 +85,6 @@ pub(crate) fn apply_combat_effects(
         .tavern_spell_extra_casts
         .saturating_add(count_side_card(side, TEMPORAL_TAMPERING).min(8) as u8);
 
-    if count_card(&snapshot.anomalies, ELEVENTH_HOUR) > 0 {
-        effects.prevents_lethal = true;
-    }
     if count_card(&snapshot.anomalies, INCUBATION_MUTATION) > 0 {
         effects.all_tribes_for_typeless = true;
     }

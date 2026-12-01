@@ -1,11 +1,17 @@
 param(
     [switch]$UseExistingBuild,
-    [string]$Version = '0.1.0-beta.2'
+    [ValidatePattern('\A[0-9][0-9A-Za-z.+-]*\z')]
+    [string]$Version = '0.1.0-beta.3',
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $source = $PSScriptRoot
-$output = Join-Path (Split-Path -Parent $source) 'artifacts'
+$output = if ($OutputDirectory) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+} else {
+    Join-Path (Split-Path -Parent $source) 'artifacts'
+}
 $folderName = "cinder-v$Version-win64"
 $stage = Join-Path $output $folderName
 $zip = Join-Path $output "$folderName.zip"

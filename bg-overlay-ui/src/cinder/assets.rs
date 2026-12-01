@@ -176,23 +176,21 @@ enum DecodeReq {
     Portrait {
         key: String,
         candidates: Vec<String>,
-        source: Option<PortraitSource>,
+        name: String,
     },
     UnityCard {
         key: String,
         candidates: Vec<String>,
-        local_bgs_range: Option<[u64; 2]>,
-        overlay_bgs_range: Option<[u64; 2]>,
+        allow_local: bool,
     },
     ModifierCard {
         key: String,
         candidates: Vec<String>,
-        range: Option<[u64; 2]>,
+        allow_local: bool,
     },
     SquareTile {
         key: String,
         candidates: Vec<String>,
-        range: Option<[u64; 2]>,
     },
     HeroPortrait {
         key: String,
@@ -230,6 +228,7 @@ enum FetchFailKind {
 }
 
 enum DecodedAsset {
+    TokenEntries(Arc<HashMap<String, TokenPortraitEntry>>),
     UiLayer(UiLayer, ColorImage),
     Portrait(String, Option<ColorImage>, Option<(String, FetchFailKind)>),
     UnityCard(String, Option<ColorImage>, Option<(String, FetchFailKind)>),
@@ -266,14 +265,7 @@ pub struct SharedAssets {
     card_texts: Arc<HashMap<String, String>>,
     card_index: HashMap<String, usize>,
     dbf_index: HashMap<u32, usize>,
-    token_entries: HashMap<String, TokenPortraitEntry>,
-    token_by_name: HashMap<String, [u64; 2]>,
-    hires_ranges: HashMap<String, [u64; 2]>,
-    overlay_portrait_ranges: HashMap<String, [u64; 2]>,
-    bgs_ranges: HashMap<String, [u64; 2]>,
-    overlay_bgs_ranges: HashMap<String, [u64; 2]>,
-    modifier_tile_ranges: HashMap<String, [u64; 2]>,
-    modifier_card_ranges: HashMap<String, [u64; 2]>,
+    token_entries: Arc<HashMap<String, TokenPortraitEntry>>,
     locale: Arc<AtomicU8>,
     requests: SyncSender<DecodeReq>,
     decoded: Receiver<DecodedAsset>,
@@ -305,7 +297,6 @@ impl SharedAssets {
         card_texts: Arc<HashMap<String, String>>,
     ) -> Self {
         let overlay = OverlayAssets::new(ctx.clone());
-        let assets_dir = resolve_assets_dir();
 
         let mut card_index = HashMap::with_capacity(cards.len());
         let mut dbf_index = HashMap::with_capacity(cards.len());
@@ -316,49 +307,10 @@ impl SharedAssets {
             }
         }
 
-        let token_entries: HashMap<String, TokenPortraitEntry> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("tokens/portraits.json")))
-            .unwrap_or_default();
-        let mut token_by_name = HashMap::new();
-        let mut sorted_tokens: Vec<_> = token_entries.iter().collect();
-        sorted_tokens.sort_by_key(|(a, _)| *a);
-        for (_id, entry) in sorted_tokens {
-            if let Some(range) = entry.portrait {
-                token_by_name.entry(entry.name.clone()).or_insert(range);
-            }
-        }
-
-        let hires_ranges: HashMap<String, [u64; 2]> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("cards/card_portraits.json")))
-            .unwrap_or_default();
-        let overlay_portrait_ranges: HashMap<String, [u64; 2]> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("overlay/portraits.json")))
-            .unwrap_or_default();
-        let bgs_ranges: HashMap<String, [u64; 2]> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("cards/bgs_renders.json")))
-            .unwrap_or_default();
-        let overlay_bgs_ranges: HashMap<String, [u64; 2]> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("overlay/bgs_cards.json")))
-            .unwrap_or_default();
-        let modifier_tile_ranges: HashMap<String, [u64; 2]> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("cards/modifier_tiles.json")))
-            .unwrap_or_default();
-        let modifier_card_ranges: HashMap<String, [u64; 2]> = assets_dir
-            .as_deref()
-            .and_then(|d| read_json_index(&d.join("cards/modifier_cards.json")))
-            .unwrap_or_default();
-
         let (requests, incoming) = sync_channel::<DecodeReq>(REQUEST_CHANNEL_CAP);
         let (ready, decoded) = sync_channel::<DecodedAsset>(DECODED_CHANNEL_CAP);
         let (net_tx, net_rx) = sync_channel::<NetFetchReq>(REQUEST_CHANNEL_CAP);
         let net_rx = Arc::new(Mutex::new(net_rx));
-        let worker_assets_dir = assets_dir;
         let worker_cache_dir = resolve_bgs_cache_dir();
         let locale = Arc::new(AtomicU8::new(current_lang().to_u8()));
 
@@ -445,7 +397,34 @@ impl SharedAssets {
                 sent
             };
 
-            if let Some(ref root) = worker_assets_dir {
+            let worker_assets_dir = resolve_assets_dir();
+            let root = worker_assets_dir.as_deref();
+            let token_entries = Arc::new(load_asset_index::<TokenPortraitEntry>(
+                root,
+                "tokens/portraits.json",
+            ));
+            let mut token_by_name = HashMap::new();
+            let mut sorted_tokens: Vec<_> = token_entries.iter().collect();
+            sorted_tokens.sort_unstable_by_key(|(id, _)| *id);
+            for (_, entry) in sorted_tokens {
+                if let Some(range) = entry.portrait {
+                    token_by_name.entry(entry.name.as_str()).or_insert(range);
+                }
+            }
+            if !publish(DecodedAsset::TokenEntries(Arc::clone(&token_entries)), true) {
+                return;
+            }
+            let hires_ranges = load_asset_index::<[u64; 2]>(root, "cards/card_portraits.json");
+            let overlay_portrait_ranges =
+                load_asset_index::<[u64; 2]>(root, "overlay/portraits.json");
+            let bgs_ranges = load_asset_index::<[u64; 2]>(root, "cards/bgs_renders.json");
+            let overlay_bgs_ranges = load_asset_index::<[u64; 2]>(root, "overlay/bgs_cards.json");
+            let modifier_tile_ranges =
+                load_asset_index::<[u64; 2]>(root, "cards/modifier_tiles.json");
+            let modifier_card_ranges =
+                load_asset_index::<[u64; 2]>(root, "cards/modifier_cards.json");
+
+            if let Some(root) = root {
                 for &(layer, rel) in UI_LAYER_FILES {
                     if let Ok(bytes) = fs::read(root.join(rel))
                         && let Some(ci) = decode_png_rgba(&bytes, false)
@@ -484,8 +463,27 @@ impl SharedAssets {
                     DecodeReq::Portrait {
                         key,
                         candidates,
-                        source,
+                        name,
                     } => {
+                        let source = candidates
+                            .iter()
+                            .find_map(|id| hires_ranges.get(id).copied())
+                            .map(PortraitSource::HighRes)
+                            .or_else(|| {
+                                candidates
+                                    .iter()
+                                    .find_map(|id| overlay_portrait_ranges.get(id).copied())
+                                    .map(PortraitSource::Overlay)
+                            })
+                            .or_else(|| {
+                                candidates
+                                    .iter()
+                                    .find_map(|id| {
+                                        token_entries.get(id).and_then(|entry| entry.portrait)
+                                    })
+                                    .or_else(|| token_by_name.get(name.as_str()).copied())
+                                    .map(PortraitSource::TokenFallback)
+                            });
                         let img = source
                             .and_then(|src| match src {
                                 PortraitSource::HighRes([s, e]) => hires_file
@@ -526,16 +524,26 @@ impl SharedAssets {
                     DecodeReq::UnityCard {
                         key,
                         candidates,
-                        local_bgs_range,
-                        overlay_bgs_range,
+                        allow_local,
                     } => {
-                        let img = overlay_bgs_range
+                        let img = allow_local
+                            .then(|| {
+                                candidates
+                                    .iter()
+                                    .find_map(|id| overlay_bgs_ranges.get(id).copied())
+                            })
+                            .flatten()
                             .and_then(|[s, e]| {
                                 overlay_bgs_file.as_mut().and_then(|f| read_range(f, s, e))
                             })
                             .and_then(|b| decode_card_render_png(&b))
                             .or_else(|| {
-                                let [s, e] = local_bgs_range?;
+                                if !allow_local {
+                                    return None;
+                                }
+                                let [s, e] = candidates
+                                    .iter()
+                                    .find_map(|id| bgs_ranges.get(id).copied())?;
                                 let bytes = bgs_file.as_mut().and_then(|f| read_range(f, s, e))?;
                                 decode_card_render_png(&bytes)
                             })
@@ -565,9 +573,15 @@ impl SharedAssets {
                     DecodeReq::ModifierCard {
                         key,
                         candidates,
-                        range,
+                        allow_local,
                     } => {
-                        let img = range
+                        let img = allow_local
+                            .then(|| {
+                                candidates
+                                    .iter()
+                                    .find_map(|id| modifier_card_ranges.get(id).copied())
+                            })
+                            .flatten()
                             .and_then(|[s, e]| {
                                 mod_card_file.as_mut().and_then(|f| read_range(f, s, e))
                             })
@@ -595,12 +609,10 @@ impl SharedAssets {
                             return;
                         }
                     }
-                    DecodeReq::SquareTile {
-                        key,
-                        candidates,
-                        range,
-                    } => {
-                        let img = range
+                    DecodeReq::SquareTile { key, candidates } => {
+                        let img = candidates
+                            .iter()
+                            .find_map(|id| modifier_tile_ranges.get(id).copied())
                             .and_then(|[s, e]| {
                                 mod_tile_file.as_mut().and_then(|f| read_range(f, s, e))
                             })
@@ -655,14 +667,7 @@ impl SharedAssets {
             card_texts,
             card_index,
             dbf_index,
-            token_entries,
-            token_by_name,
-            hires_ranges,
-            overlay_portrait_ranges,
-            bgs_ranges,
-            overlay_bgs_ranges,
-            modifier_tile_ranges,
-            modifier_card_ranges,
+            token_entries: Arc::default(),
             locale,
             requests,
             decoded,
@@ -713,6 +718,7 @@ impl SharedAssets {
         self.overlay.poll(ctx);
         while let Ok(item) = self.decoded.try_recv() {
             match item {
+                DecodedAsset::TokenEntries(entries) => self.token_entries = entries,
                 DecodedAsset::UiLayer(layer, ci) => {
                     self.ui_layers.insert(
                         layer,
@@ -861,13 +867,9 @@ impl SharedAssets {
     }
 
     pub fn trim_companion_textures(&mut self) {
-        self.portraits.clear();
+        // Only drop ephemeral hover tooltips on minimize; keep LRU-bounded portraits,
+        // hero portraits, and modifier tiles warm so unminimizing never reloads card art.
         self.hover_cards.clear();
-        self.square_tiles.clear();
-        self.hero_portraits.clear();
-        self.warm_heroes.clear();
-        self.warm_portraits.clear();
-        self.warm_tiles.clear();
     }
 
     pub fn trim_overlay_textures(&mut self) {
@@ -1271,16 +1273,30 @@ impl SharedAssets {
     }
 
     pub fn card_name(&self, card_id: &str) -> String {
+        let lang = self.current_lang();
         if card_id.is_empty() {
-            return t("Unknown", "Неизвестно").to_owned();
+            return match lang {
+                Language::En => "Unknown",
+                Language::Ru => "Неизвестно",
+            }
+            .to_owned();
+        }
+        if super::models::is_placeholder_hero(card_id) {
+            return super::models::placeholder_hero_label_for(lang).to_owned();
         }
         if let Some(card) = self.lookup_card(card_id)
             && !card.name.is_empty()
         {
+            if super::models::is_placeholder_hero(&card.name) {
+                return super::models::placeholder_hero_label_for(lang).to_owned();
+            }
             return card.name.clone();
         }
         for cand in self.candidate_card_ids_with_catalog(card_id) {
             if let Some(entry) = self.token_entries.get(cand.as_str()) {
+                if super::models::is_placeholder_hero(&entry.name) {
+                    return super::models::placeholder_hero_label_for(lang).to_owned();
+                }
                 return entry.name.clone();
             }
         }
@@ -1576,6 +1592,10 @@ impl SharedAssets {
                 radius - Vec2::splat(1.5),
                 Stroke::new(1.2, Color32::from_rgba_unmultiplied(180, 170, 220, 170)),
             ));
+        }
+
+        if has("RESILIENT") {
+            crate::hdt_overlay::assets::paint_resilient_badge(painter, rect);
         }
 
         #[derive(Clone, Copy)]
@@ -2111,6 +2131,64 @@ impl SharedAssets {
                 rect.width() * 0.38,
                 cost,
                 coin_num_color,
+            );
+        }
+    }
+
+    pub fn paint_timewarp_token(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        card_id: &str,
+        tier: bg_state_engine::TimewarpTier,
+        hover_ring: Option<Color32>,
+        pal: Palette,
+    ) {
+        self.mark_card_visible(card_id);
+        let is_light = pal.bg.r() > 128;
+        let (frame_tint, accent_ring) = match tier {
+            bg_state_engine::TimewarpTier::Minor => (
+                Color32::from_rgb(175, 228, 255),
+                if is_light {
+                    Color32::from_rgb(14, 122, 168)
+                } else {
+                    Color32::from_rgb(90, 200, 250)
+                },
+            ),
+            bg_state_engine::TimewarpTier::Major => (
+                Color32::from_rgb(255, 228, 165),
+                if is_light {
+                    Color32::from_rgb(168, 108, 0)
+                } else {
+                    Color32::from_rgb(245, 183, 59)
+                },
+            ),
+        };
+        if let Some(frame_tex) = self.layer(UiLayer::TrinketFrame) {
+            let art_center = Pos2::new(rect.center().x, rect.top() + rect.height() * 0.54);
+            let art_r = rect.width() * 0.34;
+            ui.painter()
+                .circle_filled(art_center, art_r, pal.tonal_fill);
+            self.paint_clipped_circle_art(ui, art_center, art_r, card_id, pal);
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            ui.painter().image(frame_tex, rect, uv, frame_tint);
+            ui.painter().circle_stroke(
+                art_center,
+                rect.width() * 0.39,
+                Stroke::new(
+                    if hover_ring.is_some() { 2.0 } else { 1.5 },
+                    hover_ring.unwrap_or(accent_ring),
+                ),
+            );
+        } else {
+            self.paint_circular_medallion(
+                ui,
+                rect.center(),
+                rect.width() * 0.44,
+                card_id,
+                hover_ring.unwrap_or(accent_ring),
+                if hover_ring.is_some() { 2.0 } else { 1.5 },
+                pal,
             );
         }
     }
@@ -2764,35 +2842,12 @@ impl SharedAssets {
             return false;
         }
         let candidates = self.candidate_card_ids_with_catalog(card_id);
-        let source = candidates
-            .iter()
-            .find_map(|c| {
-                self.hires_ranges
-                    .get(c)
-                    .copied()
-                    .map(PortraitSource::HighRes)
-            })
-            .or_else(|| {
-                candidates.iter().find_map(|c| {
-                    self.overlay_portrait_ranges
-                        .get(c)
-                        .copied()
-                        .map(PortraitSource::Overlay)
-                })
-            })
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .find_map(|c| self.token_entries.get(c).and_then(|e| e.portrait))
-                    .or_else(|| self.token_by_name.get(name).copied())
-                    .map(PortraitSource::TokenFallback)
-            });
         if self
             .requests
             .try_send(DecodeReq::Portrait {
                 key: key.clone(),
                 candidates,
-                source,
+                name: name.to_owned(),
             })
             .is_ok()
         {
@@ -2829,23 +2884,10 @@ impl SharedAssets {
             entry.last_used = now;
             return entry.texture.as_ref().map(|t| (t.id(), t.size_vec2()));
         }
-        let lang = self.current_lang();
-        let (candidates, overlay_bgs_range, local_bgs_range) = if golden {
-            (self.golden_render_candidates(card_id), None, None)
+        let candidates = if golden {
+            self.golden_render_candidates(card_id)
         } else {
-            let base = base_card_id(card_id);
-            let cands = self.candidate_card_ids_with_catalog(base);
-            let (ov, loc) = if lang == Language::En {
-                (
-                    cands
-                        .iter()
-                        .find_map(|c| self.overlay_bgs_ranges.get(c).copied()),
-                    cands.iter().find_map(|c| self.bgs_ranges.get(c).copied()),
-                )
-            } else {
-                (None, None)
-            };
-            (cands, ov, loc)
+            self.candidate_card_ids_with_catalog(base_card_id(card_id))
         };
         if !self.unity_pending.contains(&art_key)
             && self.unity_pending.len() < 8
@@ -2854,8 +2896,7 @@ impl SharedAssets {
                 .try_send(DecodeReq::UnityCard {
                     key: art_key.clone(),
                     candidates,
-                    local_bgs_range,
-                    overlay_bgs_range,
+                    allow_local: !golden && self.current_lang() == Language::En,
                 })
                 .is_ok()
         {
@@ -2877,13 +2918,6 @@ impl SharedAssets {
             return entry.texture.as_ref().map(|t| (t.id(), t.size_vec2()));
         }
         let candidates = self.candidate_card_ids_with_catalog(card_id);
-        let range = if self.current_lang() == Language::En {
-            candidates
-                .iter()
-                .find_map(|c| self.modifier_card_ranges.get(c).copied())
-        } else {
-            None
-        };
         if !self.modifier_card_pending.contains(&art_key)
             && self.modifier_card_pending.len() < 8
             && self
@@ -2891,7 +2925,7 @@ impl SharedAssets {
                 .try_send(DecodeReq::ModifierCard {
                     key: art_key.clone(),
                     candidates,
-                    range,
+                    allow_local: self.current_lang() == Language::En,
                 })
                 .is_ok()
         {
@@ -2913,15 +2947,11 @@ impl SharedAssets {
             return false;
         }
         let candidates = self.candidate_card_ids_with_catalog(card_id);
-        let range = candidates
-            .iter()
-            .find_map(|c| self.modifier_tile_ranges.get(c).copied());
         if self
             .requests
             .try_send(DecodeReq::SquareTile {
                 key: art_key.clone(),
                 candidates,
-                range,
             })
             .is_ok()
         {
@@ -3671,9 +3701,17 @@ fn resolve_bgs_cache_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
+fn load_asset_index<T: serde::de::DeserializeOwned>(
+    root: Option<&Path>,
+    relative: &str,
+) -> HashMap<String, T> {
+    root.and_then(|root| read_json_index(&root.join(relative)))
+        .unwrap_or_default()
+}
+
 fn read_json_index<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let raw = fs::read(path).ok()?;
+    serde_json::from_slice(&raw).ok()
 }
 
 fn read_range(file: &mut File, start: u64, end: u64) -> Option<Vec<u8>> {
@@ -4488,9 +4526,23 @@ fn pretty_keyword(kw: &str) -> String {
     let up = kw.trim().to_ascii_uppercase();
     match up.as_str() {
         "CLEAVE" => tr(current_lang(), "Cleave", "Удар по соседям").to_owned(),
-        "RALLY" | "BACON_RALLY" | "TAUNT" | "DIVINE_SHIELD" | "POISONOUS" | "VENOMOUS"
-        | "WINDFURY" | "REBORN" | "DEATHRATTLE" | "BATTLECRY" | "MAGNETIC" | "AVENGE"
-        | "STEALTH" => keyword_label(&up, current_lang()).to_owned(),
+        "RALLY"
+        | "BACON_RALLY"
+        | "TAUNT"
+        | "DIVINE_SHIELD"
+        | "POISONOUS"
+        | "VENOMOUS"
+        | "WINDFURY"
+        | "REBORN"
+        | "DEATHRATTLE"
+        | "BATTLECRY"
+        | "MAGNETIC"
+        | "AVENGE"
+        | "STEALTH"
+        | "RESILIENT"
+        | "MISSION"
+        | "ACTIVATE"
+        | "ELEMENTAL_INVOCATION" => keyword_label(&up, current_lang()).to_owned(),
         other => other.to_owned(),
     }
 }
@@ -5205,6 +5257,39 @@ mod tests {
         assert!(overlay_portraits.contains_key("BG36_360"));
         assert!(overlay_portraits.contains_key("BG36_200"));
         assert!(overlay_portraits.contains_key("BG36_110"));
+    }
+
+    #[test]
+    fn first_asset_requests_resolve_after_worker_loads_indexes() {
+        let ctx = egui::Context::default();
+        let mut assets =
+            SharedAssets::new(ctx.clone(), Arc::new(Vec::new()), Arc::new(HashMap::new()));
+        let minion_id = "BG19_010";
+        let tile_id = "BG36_MagicItem_200";
+        assert_eq!(assets.card_name(minion_id), minion_id);
+        assert!(assets.enqueue_portrait_art(minion_id, "Sewer Rat", 1));
+        assert!(assets.enqueue_square_tile(tile_id, 1));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !assets.portrait_pending.is_empty() || !assets.tile_pending.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "startup asset requests did not finish"
+            );
+            assets.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(assets.card_name(minion_id), "Sewer Rat");
+        assert!(
+            assets.portraits[&canonical_art_key(minion_id)]
+                .texture
+                .is_some()
+        );
+        assert!(
+            assets.square_tiles[&canonical_art_key(tile_id)]
+                .texture
+                .is_some()
+        );
     }
 
     #[test]
@@ -6312,5 +6397,95 @@ mod tests {
             Some("https://hearthstone.blizzard.com/ru-ru/battlegrounds/94123")
         );
         assert_eq!(assets.card_blizzard_url(""), None);
+    }
+
+    #[test]
+    fn placeholder_hero_card_name_uses_localized_choosing_label() {
+        let card = bg_card_db::Card {
+            id: super::super::models::PLACEHOLDER_HERO_ID.to_owned(),
+            dbf_id: 99999,
+            name: "BaconPHhero".to_owned(),
+            kind: "HERO".to_owned(),
+            tier: None,
+            attack: None,
+            health: Some(30),
+            cost: None,
+            pool_minion: false,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: Vec::new(),
+            mechanics: Vec::new(),
+        };
+        let mut assets = SharedAssets::new(
+            egui::Context::default(),
+            Arc::new(vec![card]),
+            Arc::new(HashMap::new()),
+        );
+        assets.set_language(crate::i18n::Language::En);
+        assert_eq!(
+            assets.card_name(super::super::models::PLACEHOLDER_HERO_ID),
+            "Choosing hero…"
+        );
+        assert_eq!(assets.card_name("BaconPHhero"), "Choosing hero…");
+
+        assets.set_language(crate::i18n::Language::Ru);
+        assert_eq!(
+            assets.card_name(super::super::models::PLACEHOLDER_HERO_ID),
+            "Выбор героя…"
+        );
+        assert_eq!(assets.card_name("BaconPHhero"), "Выбор героя…");
+    }
+
+    #[test]
+    fn trim_companion_textures_drops_hover_cards_while_preserving_portraits_and_tiles() {
+        let ctx = egui::Context::default();
+        let mut assets =
+            SharedAssets::new(ctx.clone(), Arc::new(Vec::new()), Arc::new(HashMap::new()));
+        let mk_tex = |name: &str| {
+            ctx.load_texture(
+                name,
+                egui::ColorImage::filled([2, 2], egui::Color32::WHITE),
+                egui::TextureOptions::LINEAR,
+            )
+        };
+        assets.portraits.insert(
+            "BG21_015".to_owned(),
+            CachedTex {
+                texture: Some(mk_tex("p")),
+                last_used: 1,
+            },
+        );
+        assets.hero_portraits.insert(
+            "TB_BaconShop_HERO_18".to_owned(),
+            CachedTex {
+                texture: Some(mk_tex("h")),
+                last_used: 2,
+            },
+        );
+        assets.square_tiles.insert(
+            "BG30_MagicItem_930".to_owned(),
+            CachedTex {
+                texture: Some(mk_tex("t")),
+                last_used: 3,
+            },
+        );
+        assets.hover_cards.insert(
+            "BG21_015".to_owned(),
+            CachedTex {
+                texture: Some(mk_tex("hv")),
+                last_used: 4,
+            },
+        );
+
+        assets.trim_companion_textures();
+
+        assert!(assets.hover_cards.is_empty());
+        assert!(assets.portraits.contains_key("BG21_015"));
+        assert!(assets.hero_portraits.contains_key("TB_BaconShop_HERO_18"));
+        assert!(assets.square_tiles.contains_key("BG30_MagicItem_930"));
     }
 }

@@ -1,3 +1,4 @@
+pub use crate::hdt_overlay::odds_bar::OddsDisplayMode;
 use crate::i18n::Language;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,25 @@ impl ThemeMode {
     }
 }
 
+pub const GITHUB_STAR_MIN_GAMES: u32 = 3;
+
+pub const DEFAULT_REPORT_ENDPOINT_URL: &str = match option_env!("CINDER_REPORT_URL") {
+    Some(url) => url,
+    None => "https://cinder-report-worker.ohawiwuxe224.workers.dev/report",
+};
+
+#[cfg_attr(test, allow(dead_code))]
+pub const DEFAULT_REPORT_TOKEN: &str = match option_env!("CINDER_REPORT_TOKEN") {
+    Some(tok) => tok,
+    None => "",
+};
+
+pub const WINDOW_SIZE_PRESETS: [(&str, &str, u16, u16); 3] = [
+    ("Compact", "Компакт", 960, 620),
+    ("Standard", "Стандарт", 1280, 720),
+    ("Wide", "Широкий", 1440, 860),
+];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CinderConfig {
@@ -41,6 +61,11 @@ pub struct CinderConfig {
     pub overlay_enabled: bool,
     pub overlay_opacity_pct: u8,
     pub overlay_compact: bool,
+    pub overlay_show_turn_counter: bool,
+    pub overlay_show_combat_timer: bool,
+    pub overlay_odds_mode: OddsDisplayMode,
+    pub window_width: u16,
+    pub window_height: u16,
     pub hotkey_pin: String,
     pub hotkey_lobby: String,
     pub hotkey_companion: String,
@@ -48,6 +73,9 @@ pub struct CinderConfig {
     pub language: Language,
     pub battletag: String,
     pub region: String,
+    pub active_games_logged: u32,
+    pub github_star_prompt_shown: bool,
+    pub auto_report_unexpected_outcomes: bool,
 }
 
 impl Default for CinderConfig {
@@ -59,6 +87,11 @@ impl Default for CinderConfig {
             overlay_enabled: true,
             overlay_opacity_pct: 92,
             overlay_compact: false,
+            overlay_show_turn_counter: true,
+            overlay_show_combat_timer: true,
+            overlay_odds_mode: OddsDisplayMode::Always,
+            window_width: 1280,
+            window_height: 720,
             hotkey_pin: "Alt+Shift".to_owned(),
             hotkey_lobby: "Tab".to_owned(),
             hotkey_companion: "F9".to_owned(),
@@ -66,6 +99,9 @@ impl Default for CinderConfig {
             language: Language::En,
             battletag: String::new(),
             region: "US".to_owned(),
+            active_games_logged: 0,
+            github_star_prompt_shown: false,
+            auto_report_unexpected_outcomes: true,
         }
     }
 }
@@ -109,6 +145,11 @@ impl CinderConfig {
         Self::app_data_dir().join("live_sim_bench.jsonl")
     }
 
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn unexpected_outcomes_path() -> PathBuf {
+        Self::app_data_dir().join("unexpected_outcomes.jsonl")
+    }
+
     pub fn default_cards_path_for(lang: Language) -> Option<PathBuf> {
         let mut filenames = Vec::new();
         if lang == Language::Ru {
@@ -138,6 +179,8 @@ impl CinderConfig {
     pub fn normalized(&self) -> Self {
         let mut next = self.clone();
         next.overlay_opacity_pct = next.overlay_opacity_pct.clamp(30, 100);
+        next.window_width = next.window_width.clamp(860, 3840);
+        next.window_height = next.window_height.clamp(560, 2160);
         if !Self::REGIONS.contains(&next.region.as_str()) {
             next.region = "US".to_owned();
         }
@@ -281,15 +324,62 @@ mod tests {
         let cfg = CinderConfig {
             overlay_opacity_pct: 12,
             region: "INVALID".to_owned(),
+            window_width: 200,
+            window_height: 9999,
             ..Default::default()
         }
         .normalized();
         assert_eq!(cfg.overlay_opacity_pct, 30);
         assert_eq!(cfg.region, "US");
+        assert_eq!(cfg.window_width, 860);
+        assert_eq!(cfg.window_height, 2160);
     }
 
     #[test]
     fn default_close_exits_instead_of_minimizing_to_tray() {
         assert!(!CinderConfig::default().minimize_to_tray);
+    }
+
+    #[test]
+    fn legacy_json_defaults_star_prompt_fields_and_round_trips() {
+        let legacy: CinderConfig =
+            serde_json::from_str(r#"{"region":"EU","overlay_opacity_pct":80}"#).unwrap();
+        assert_eq!(legacy.region, "EU");
+        assert_eq!(legacy.active_games_logged, 0);
+        assert!(!legacy.github_star_prompt_shown);
+        assert!(legacy.auto_report_unexpected_outcomes);
+        assert!(legacy.overlay_show_turn_counter);
+        assert!(legacy.overlay_show_combat_timer);
+        assert_eq!(legacy.overlay_odds_mode, OddsDisplayMode::Always);
+        assert_eq!(legacy.window_width, 1280);
+        assert_eq!(legacy.window_height, 720);
+
+        for mode in [
+            OddsDisplayMode::ShopOnly,
+            OddsDisplayMode::HoverOnly,
+            OddsDisplayMode::Off,
+        ] {
+            let updated = CinderConfig {
+                active_games_logged: GITHUB_STAR_MIN_GAMES + 2,
+                github_star_prompt_shown: true,
+                overlay_show_turn_counter: false,
+                overlay_show_combat_timer: false,
+                overlay_odds_mode: mode,
+                window_width: 1440,
+                window_height: 860,
+                auto_report_unexpected_outcomes: false,
+                ..legacy.clone()
+            };
+            let raw = serde_json::to_string(&updated).unwrap();
+            let decoded: CinderConfig = serde_json::from_str(&raw).unwrap();
+            assert_eq!(decoded.active_games_logged, GITHUB_STAR_MIN_GAMES + 2);
+            assert!(decoded.github_star_prompt_shown);
+            assert!(!decoded.overlay_show_turn_counter);
+            assert!(!decoded.overlay_show_combat_timer);
+            assert_eq!(decoded.overlay_odds_mode, mode);
+            assert_eq!(decoded.window_width, 1440);
+            assert_eq!(decoded.window_height, 860);
+            assert!(!decoded.auto_report_unexpected_outcomes);
+        }
     }
 }

@@ -30,9 +30,11 @@ pub const EMBER_FILL_OPAQUE: Color32 = Color32::from_rgb(0x28, 0x1C, 0x17);
 
 // Semantic odds & Hearthstone gold/triple highlight colors
 pub const WIN_GREEN: Color32 = Color32::from_rgb(0x6B, 0xBF, 0x73);
+#[allow(dead_code)]
 pub const WIN_MUTED: Color32 = Color32::from_rgb(0x3B, 0x63, 0x42);
 pub const TIE_GRAY: Color32 = Color32::from_rgb(0xC8, 0xCC, 0xD0);
 pub const LOSS_RED: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x6C);
+#[allow(dead_code)]
 pub const LOSS_MUTED: Color32 = Color32::from_rgb(0x6B, 0x3B, 0x3B);
 pub const GOLD_ACTIVE: Color32 = Color32::from_rgb(0xE2, 0xB7, 0x4B);
 

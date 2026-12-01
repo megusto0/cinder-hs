@@ -54,6 +54,11 @@ pub(super) mod hooks {
     pub(crate) const ETERNAL_KNIGHT: u32 = 1 << 23;
     pub(crate) const SCRAPSMITH: u32 = 1 << 24;
     pub(crate) const SANLAYN: u32 = 1 << 25;
+    pub(crate) const ATTACKED: u32 = 1 << 26;
+    pub(crate) const EXCESS_SUMMON: u32 = 1 << 27;
+    pub(crate) const SHIELD_PREVENTED_DAMAGE: u32 = 1 << 28;
+    pub(crate) const BONUS_KEYWORD_GAINED: u32 = 1 << 29;
+    pub(crate) const COMBAT_MISSION: u32 = 1 << 30;
 }
 
 #[derive(Clone, Copy, Default)]
@@ -70,8 +75,13 @@ pub(super) struct UnitTemplate {
     pub(super) on_reborn: Option<OnRebornEffect>,
     pub(super) on_summon: Option<OnSummonEffect>,
     pub(super) on_friendly_attack: Option<OnFriendlyAttackEffect>,
+    pub(super) on_attacked: Option<crate::OnAttackedEffect>,
+    pub(super) combat_mission: Option<crate::CombatMission>,
+    pub(super) on_bonus_keyword_gained: Option<crate::OnBonusKeywordGainedEffect>,
+    pub(super) on_excess_summon: Option<crate::OnExcessSummonEffect>,
     pub(super) on_friendly_death: Option<OnFriendlyDeathEffect>,
     pub(super) on_lose_shield: Option<OnLoseShieldEffect>,
+    pub(super) shield_prevented_attack_mult: u8,
     pub(super) on_take_damage: Option<OnTakeDamageEffect>,
     pub(super) on_friendly_kill: Option<OnFriendlyKillEffect>,
     pub(super) on_ally_stat_gain: Option<OnAllyStatGainEffect>,
@@ -123,6 +133,18 @@ impl UnitTemplate {
         if self.on_friendly_attack.is_some() {
             h |= hooks::FRIENDLY_ATTACK;
         }
+        if self.combat_mission.is_some() {
+            h |= hooks::COMBAT_MISSION;
+        }
+        if self.on_attacked.is_some() {
+            h |= hooks::ATTACKED;
+        }
+        if self.on_bonus_keyword_gained.is_some() {
+            h |= hooks::BONUS_KEYWORD_GAINED;
+        }
+        if self.on_excess_summon.is_some() {
+            h |= hooks::EXCESS_SUMMON;
+        }
         if self.on_friendly_death.is_some() {
             h |= hooks::FRIENDLY_DEATH;
         }
@@ -131,6 +153,9 @@ impl UnitTemplate {
         }
         if self.on_reborn.is_some() {
             h |= hooks::REBORN;
+        }
+        if self.shield_prevented_attack_mult > 0 {
+            h |= hooks::SHIELD_PREVENTED_DAMAGE;
         }
         if self.on_lose_shield.is_some() {
             h |= hooks::LOSE_SHIELD;
@@ -249,6 +274,12 @@ pub(super) fn default_granted_drs() -> Vec<GrantedDeathrattleKind> {
             attack: 2,
             health: 2,
         },
+        GrantedDeathrattleKind::SummonNightmare { golden: false },
+        GrantedDeathrattleKind::SummonNightmare { golden: true },
+        GrantedDeathrattleKind::GrantNightmare { golden: false },
+        GrantedDeathrattleKind::GrantNightmare { golden: true },
+        GrantedDeathrattleKind::Replicator { golden: false },
+        GrantedDeathrattleKind::Replicator { golden: true },
     ]
 }
 
@@ -279,6 +310,7 @@ pub(super) fn find_granted_dr_id(
 
 #[derive(Clone, Default)]
 pub(super) struct StaticEffects {
+    pub(super) season_15: bool,
     pub(super) combat_aura: CombatAura,
     pub(super) start_effects: [Option<SideStartEffect>; MAX_SIDE_START_EFFECTS],
     pub(super) start_effect_phases: [Option<StartPhase>; MAX_SIDE_START_EFFECTS],
@@ -348,6 +380,7 @@ pub(super) struct StaticEffects {
 impl StaticEffects {
     pub(super) fn from_combat_effects(effects: &CombatEffects) -> Self {
         Self {
+            season_15: effects.season_15,
             combat_aura: effects.combat_aura,
             start_effects: effects.start_effects,
             start_effect_phases: effects.start_effect_phases,
@@ -432,10 +465,8 @@ impl StaticEffects {
 }
 
 pub(super) mod ubits {
-    pub(crate) const FLAGS_MASK: u32 = 0x3FF; // bits 0..10
-    pub(crate) const INIT_SHIFT: u32 = 10; // bits 10..20
-    pub(crate) const SHIELD_HITS_SHIFT: u32 = 20; // bits 20..22
-    pub(crate) const SHIELD_HITS_MASK: u32 = 0x3 << SHIELD_HITS_SHIFT;
+    pub(crate) const FLAGS_MASK: u32 = 0x7FF; // bits 0..11
+    pub(crate) const INIT_SHIFT: u32 = 11; // bits 11..22
     pub(crate) const GOLDEN: u32 = 1 << 22;
     pub(crate) const LETHAL_HIT: u32 = 1 << 23;
     pub(crate) const SHIELD_LOST: u32 = 1 << 24;
@@ -470,10 +501,10 @@ pub(crate) struct Unit {
     pub(super) extra_rally_atk: u16,
     pub(super) granted_drs: [u8; 2],
     pub(super) salvage_slots: [u8; 2],
-    pub(super) tier: u8,
+    pub(super) tier_and_dr_len: u8,
     pub(super) deaths_since_avenge: u8,
     pub(super) took_damage_events: u8,
-    pub(super) dr_len: u8,
+    pub(super) shield_hits: u8,
     pub(super) dr_overflow_slot: u8,
     pub(super) meta_packed: u8,
     pub(super) leapfrogger_normal: u8,
@@ -502,10 +533,10 @@ impl Default for Unit {
             extra_rally_atk: 0,
             granted_drs: [0; 2],
             salvage_slots: [0; 2],
-            tier: 0,
+            tier_and_dr_len: 0,
             deaths_since_avenge: 0,
             took_damage_events: 0,
-            dr_len: 0,
+            shield_hits: 0,
             dr_overflow_slot: NO_SLOT,
             meta_packed: 0,
             leapfrogger_normal: 0,
@@ -527,12 +558,15 @@ impl Unit {
 
     #[inline(always)]
     pub(super) fn has_any_deathrattle(self) -> bool {
-        self.dr_len > 0
+        self.dr_len() > 0
             || self.granted_dr_len() > 0
             || self.leapfrogger_normal > 0
             || self.leapfrogger_golden > 0
             || self.bit(ubits::FRAGRANT_PHYLACTERY)
-            || matches!(self.deity(), Some((DeityKind::YShaarj, _)))
+            || matches!(
+                self.deity(),
+                Some((DeityKind::YShaarj | DeityKind::NZoth, _))
+            )
     }
 
     #[inline(always)]
@@ -595,14 +629,28 @@ impl Unit {
     }
 
     #[inline(always)]
+    pub(super) fn tier(&self) -> u8 {
+        self.tier_and_dr_len & 0x7
+    }
+
+    #[inline(always)]
+    pub(super) fn dr_len(&self) -> u8 {
+        self.tier_and_dr_len >> 3
+    }
+
+    #[inline(always)]
+    pub(super) fn set_dr_len(&mut self, len: u8) {
+        self.tier_and_dr_len = self.tier() | (len << 3);
+    }
+
+    #[inline(always)]
     pub(super) fn shield_hits(self) -> u8 {
-        ((self.bits & ubits::SHIELD_HITS_MASK) >> ubits::SHIELD_HITS_SHIFT) as u8
+        self.shield_hits
     }
 
     #[inline(always)]
     pub(super) fn set_shield_hits(&mut self, hits: u8) {
-        let clamped = u32::from(hits.min(3));
-        self.bits = (self.bits & !ubits::SHIELD_HITS_MASK) | (clamped << ubits::SHIELD_HITS_SHIFT);
+        self.shield_hits = hits;
     }
 
     #[inline(always)]
@@ -612,6 +660,8 @@ impl Unit {
             2 => Some((DeityKind::CThun, true)),
             3 => Some((DeityKind::YShaarj, false)),
             4 => Some((DeityKind::YShaarj, true)),
+            5 => Some((DeityKind::NZoth, false)),
+            6 => Some((DeityKind::NZoth, true)),
             _ => None,
         }
     }
@@ -624,6 +674,8 @@ impl Unit {
             Some((DeityKind::CThun, true)) => 2,
             Some((DeityKind::YShaarj, false)) => 3,
             Some((DeityKind::YShaarj, true)) => 4,
+            Some((DeityKind::NZoth, false)) => 5,
+            Some((DeityKind::NZoth, true)) => 6,
         };
         self.meta_packed = (self.meta_packed & !0x7) | code;
     }
@@ -688,25 +740,28 @@ impl Unit {
     }
 
     #[inline(always)]
-    pub(super) fn check_attack_threshold(&mut self) {
+    pub(super) fn check_attack_threshold(&mut self) -> bool {
         if self.bit(ubits::SHIELD_AT_6_ATTACK) && self.attack >= 6 {
             self.set_bit(ubits::SHIELD_AT_6_ATTACK, false);
+            let had_shield = self.flags() & Keyword::DivineShield.bit() != 0;
             self.grant_divine_shield();
+            return !had_shield;
         }
+        false
     }
 
     #[inline(always)]
-    pub(super) fn buff(&mut self, attack: u16, health: u16) {
+    pub(super) fn buff(&mut self, attack: u16, health: u16) -> bool {
         self.attack = self.attack.saturating_add(i32::from(attack));
         self.health = self.health.saturating_add(i32::from(health));
-        self.check_attack_threshold();
+        self.check_attack_threshold()
     }
 
     #[inline(always)]
-    pub(super) fn add_stats(&mut self, attack: i32, health: i32) {
+    pub(super) fn add_stats(&mut self, attack: i32, health: i32) -> bool {
         self.attack = self.attack.saturating_add(attack);
         self.health = self.health.saturating_add(health);
-        self.check_attack_threshold();
+        self.check_attack_threshold()
     }
 
     #[inline(always)]
@@ -726,7 +781,8 @@ impl Unit {
         if aura.undead_attack != 0 && self.is_tribe(Tribe::Undead) {
             self.add_stats(aura.undead_attack, 0);
         }
-        if (aura.tier3_or_lower_attack != 0 || aura.tier3_or_lower_health != 0) && self.tier <= 3 {
+        if (aura.tier3_or_lower_attack != 0 || aura.tier3_or_lower_health != 0) && self.tier() <= 3
+        {
             self.add_stats(aura.tier3_or_lower_attack, aura.tier3_or_lower_health);
         }
         if aura.sky_pirate_attack != 0 && self.tpl(templates).is_sky_pirate {
@@ -785,6 +841,32 @@ impl Unit {
             minion.attack >= 0 && minion.health > 0 && minion.tier <= 7,
             "Invalid minion attack, health, or tier"
         );
+        // Mission progress occupies mut_b; these effects already own that slot.
+        if minion.combat_mission.is_some() {
+            let counter_in_use =
+                matches!(minion.on_summon, Some(OnSummonEffect::StalwartKodo { .. }))
+                    || matches!(
+                        minion.on_friendly_attack,
+                        Some(OnFriendlyAttackEffect::Eclipsion { .. })
+                    )
+                    || matches!(
+                        minion.on_friendly_death,
+                        Some(OnFriendlyDeathEffect::ShadowyConstruct { .. })
+                    )
+                    || [minion.rally, minion.extra_rally]
+                        .into_iter()
+                        .flatten()
+                        .any(|rally| matches!(rally, RallyEffect::BuffEachTribeAndImprove { .. }))
+                    || (minion.on_lose_shield.is_some()
+                        && matches!(
+                            minion.start_of_combat,
+                            Some(StartOfCombat::BuffWarband { .. })
+                        ));
+            anyhow::ensure!(
+                !counter_in_use,
+                "Combat Mission conflicts with another per-minion counter"
+            );
+        }
         let permanent_flags = minion
             .keywords
             .iter()
@@ -847,8 +929,13 @@ impl Unit {
             on_reborn: minion.on_reborn,
             on_summon: minion.on_summon,
             on_friendly_attack: minion.on_friendly_attack,
+            on_attacked: minion.on_attacked,
+            combat_mission: minion.combat_mission,
+            on_bonus_keyword_gained: minion.on_bonus_keyword_gained,
+            on_excess_summon: minion.on_excess_summon,
             on_friendly_death: minion.on_friendly_death,
             on_lose_shield: minion.on_lose_shield,
+            shield_prevented_attack_mult: minion.shield_prevented_attack_mult,
             on_take_damage: minion.on_take_damage,
             on_friendly_kill: minion.on_friendly_kill,
             on_ally_stat_gain: minion.on_ally_stat_gain,
@@ -909,8 +996,7 @@ impl Unit {
             drs: [dr_ids[0], dr_ids[1]],
             template,
             tribes: minion.tribes.iter().fold(0, |m, t| m | t.bit()),
-            tier: minion.tier,
-            dr_len,
+            tier_and_dr_len: (dr_len << 3) | minion.tier,
             dr_overflow_slot: NO_SLOT,
             ..Self::default()
         };
@@ -992,6 +1078,9 @@ impl Unit {
             self.mut_a = i32::from(attack);
             self.mut_b = health;
         }
+        if let Some(mission) = tpl.combat_mission {
+            self.mut_b = mission.remaining;
+        }
     }
 }
 
@@ -1008,6 +1097,7 @@ pub(super) mod bbits {
     pub(crate) const FIRST_SOC_CONSUMED: u16 = 1 << 9;
     pub(crate) const HAS_FIRST_DEAD_MECH: u16 = 1 << 10;
     pub(crate) const HAS_FIRST_DEAD_DEMON: u16 = 1 << 11;
+    pub(crate) const DEFER_SPACE_SUMMONS: u16 = 1 << 12;
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1033,6 +1123,7 @@ pub(crate) struct Board {
     pub(super) beetle_health_bonus: u32,
     pub(super) beast_aura_attack: i32,
     pub(super) beast_aura_health: i32,
+    pub(super) beast_aura_in_hand: (i32, i32),
     pub(super) deity_attack: i32,
     pub(super) deity_health: i32,
     pub(super) knight_deaths: u32,
@@ -1042,6 +1133,7 @@ pub(crate) struct Board {
     pub(super) tavern_spells_cast_this_game: u32,
     pub(super) sanlayn_scribe_deaths: u32,
     pub(super) elementals_played: u32,
+    pub(super) discarded_this_game: u32,
     pub(super) volumizer_bonus: (i32, i32),
     pub(super) whelp_bonus: (i32, i32),
     pub(super) automaton_bonus_gained_in_combat: (i32, i32),
@@ -1072,6 +1164,7 @@ pub(crate) struct Board {
     pub(super) secrets_len: u8,
     pub(super) dr_overflow_len: u8,
     pub(super) granted_dr_overflow_len: u8,
+    pub(super) last_aberration_death_slot: u8,
     pub(super) deity_remaining: u8,
     pub(super) deity_packed: u8,
     pub(super) deathly_phylactery_charges: u8,
@@ -1090,7 +1183,7 @@ pub(crate) struct Board {
 
 impl Board {
     #[inline(always)]
-    pub(super) fn bbit(self, mask: u16) -> bool {
+    pub(super) fn bbit(&self, mask: u16) -> bool {
         self.state_bits & mask != 0
     }
 
@@ -1125,6 +1218,8 @@ impl Board {
             2 => (DeityKind::CThun, true),
             3 => (DeityKind::YShaarj, false),
             4 => (DeityKind::YShaarj, true),
+            5 => (DeityKind::NZoth, false),
+            6 => (DeityKind::NZoth, true),
             _ => return None,
         };
         Some(Deity {
@@ -1150,6 +1245,8 @@ impl Board {
                     (DeityKind::CThun, true) => 2,
                     (DeityKind::YShaarj, false) => 3,
                     (DeityKind::YShaarj, true) => 4,
+                    (DeityKind::NZoth, false) => 5,
+                    (DeityKind::NZoth, true) => 6,
                 };
                 self.deity_remaining = d.remaining;
                 self.deity_attack = d.attack;
@@ -1217,13 +1314,13 @@ impl Board {
     }
 
     pub(super) fn push_unit_dr(&mut self, unit: &mut Unit, dr_id: u16) {
-        let len = usize::from(unit.dr_len);
+        let len = usize::from(unit.dr_len());
         if len >= MAX_UNIT_DEATHRATTLES {
             return;
         }
         if len < 2 {
             unit.drs[len] = dr_id;
-            unit.dr_len += 1;
+            unit.set_dr_len(unit.dr_len() + 1);
             return;
         }
         let mut bucket = usize::from(unit.dr_overflow_slot & 0x0F);
@@ -1239,12 +1336,12 @@ impl Board {
         let offset = len - 2;
         if offset < self.dr_overflow[bucket].len() {
             self.dr_overflow[bucket][offset] = dr_id;
-            unit.dr_len += 1;
+            unit.set_dr_len(unit.dr_len() + 1);
         }
     }
 
     pub(super) fn unit_dr_at(&self, unit: &Unit, index: usize) -> Option<NonZeroUsize> {
-        if index >= usize::from(unit.dr_len) {
+        if index >= usize::from(unit.dr_len()) {
             return None;
         }
         let raw = if index < 2 {

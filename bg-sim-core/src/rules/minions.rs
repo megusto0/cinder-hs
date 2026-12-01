@@ -252,6 +252,20 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
             attack: 4,
             health: 2,
         }),
+        "BG26_160" => Some(ImproveBloodGems {
+            attack: 1,
+            health: 0,
+        }),
+        "BG26_160_G" => Some(ImproveBloodGems {
+            attack: 2,
+            health: 0,
+        }),
+        "BG26_867" => Some(PlayBloodGemsOnQuilboars {
+            gems: NonZeroU8::new(3).unwrap(),
+        }),
+        "BG26_867_G" => Some(PlayBloodGemsOnQuilboars {
+            gems: NonZeroU8::new(6).unwrap(),
+        }),
         "BG36_202" => Some(TastyLobster { golden: false }),
         "BG36_202_G" => Some(TastyLobster { golden: true }),
         "BG31_801" | "BG31_803" | "BG36_209" => Some(SummonBeetles {
@@ -285,6 +299,14 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         "TB_BaconUps_085" => Some(BuffBeastsThisCombat {
             attack: 14,
             health: 14,
+        }),
+        "BG34_Giant_362" => Some(BuffBeastsThisCombat {
+            attack: 4,
+            health: 4,
+        }),
+        "BG34_Giant_362_G" => Some(BuffBeastsThisCombat {
+            attack: 8,
+            health: 8,
         }),
         "BG31_835" | "BG31_835_G" => Some(SummonStrikerHand),
         "BGS_008" => Some(SummonRandomDeathrattle {
@@ -360,9 +382,10 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         "BG26_801" => Some(TriggerAdjacentBattlecry {
             both_neighbors: false,
         }),
-        "BG26_801_G" => Some(TriggerAdjacentBattlecry {
+        "BG26_801_G" | "BG37_Giant_300" => Some(TriggerAdjacentBattlecry {
             both_neighbors: true,
         }),
+        "BG37_Giant_300_G" => Some(TriggerAdjacentBattlecryTwice),
         "BG32_824" => Some(BuffOtherTribe {
             tribe: Tribe::Dragon,
             attack: 10,
@@ -405,12 +428,33 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
             damage: 1,
             repeats: NonZeroU8::new(2).unwrap(),
         }),
-        "BG36_854" | "BG32_820" | "BG36_103" | "BG36_760" => Some(GainHandCards {
+        "BG36_854" | "BG32_820" | "BG36_103" | "BG36_760" | "BG37_Giant_302" | "BG37_304"
+        | "BG37_514" | "BG37_Giant_230" | "BG37_Giant_400" | "BG37_Giant_535"
+        | "BG37_Giant_816" | "BG37_Giant_830" => Some(GainHandCards {
             count: NonZeroU8::new(1).unwrap(),
         }),
-        "BG36_854_G" | "BG32_820_G" | "BG36_103_G" | "BG36_760_G" => Some(GainHandCards {
-            count: NonZeroU8::new(2).unwrap(),
+        "BG36_854_G" | "BG32_820_G" | "BG36_103_G" | "BG36_760_G" | "BG37_Giant_302_G"
+        | "BG37_304_G" | "BG37_514_G" | "BG37_Giant_230_G" | "BG37_Giant_400_G"
+        | "BG37_Giant_535_G" | "BG37_Giant_816_G" | "BG37_Giant_830_G" | "BG37_326" => {
+            Some(GainHandCards {
+                count: NonZeroU8::new(2).unwrap(),
+            })
+        }
+        "BG37_326_G" => Some(GainHandCards {
+            count: NonZeroU8::new(4).unwrap(),
         }),
+        "BG37_Giant_820" => Some(BuffOtherMinions {
+            attack: 0,
+            health: 3,
+        }),
+        "BG37_Giant_820_G" => Some(BuffOtherMinions {
+            attack: 0,
+            health: 6,
+        }),
+        "BG37_Giant_822" => Some(GrantUndeadNightmare { golden: false }),
+        "BG37_Giant_822_G" => Some(GrantUndeadNightmare { golden: true }),
+        "BG37_515" => Some(DiscardTwoSummonReplicator { golden: false }),
+        "BG37_515_G" => Some(DiscardTwoSummonReplicator { golden: true }),
         "BG34_171" => Some(GainRandomVolumizer {
             count: NonZeroU8::new(1).unwrap(),
         }),
@@ -512,6 +556,8 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
     let (count, attack, health, tribe, keyword, friendly_attack_buff) = match card_id {
         "BG25_010" => (1, 2, 1, Tribe::Undead, Some(Keyword::Reborn), 0),
         "BG25_010_G" => (2, 2, 1, Tribe::Undead, Some(Keyword::Reborn), 0),
+        "BG26_RLK_833" => (1, 3, 3, Tribe::Undead, None, 0),
+        "BG26_RLK_833_G" => (1, 6, 6, Tribe::Undead, None, 0),
         "BG36_116" => (1, 0, 2, Tribe::Aberration, Some(Keyword::Taunt), 1),
         "BG36_116_G" => (2, 0, 2, Tribe::Aberration, Some(Keyword::Taunt), 2),
         "BG28_300" => (2, 1, 1, Tribe::Undead, None, 0),
@@ -528,6 +574,15 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         "BG35_604_G" => return Some(rats(true)),
         "BG34_630" => return Some(attacking_summon(3, 3, 1, Tribe::Dragon)),
         "BG34_630_G" => return Some(attacking_summon(3, 3, 2, Tribe::Dragon)),
+        "BG37_Giant_900" | "BG37_Giant_900_G" => {
+            return Some(Deathrattle {
+                attack: 1,
+                health: 1,
+                tier: 1,
+                count: if card_id.ends_with("_G") { 4 } else { 2 },
+                ..Deathrattle::default()
+            });
+        }
         _ => return None,
     };
     Some(Deathrattle {
@@ -732,7 +787,13 @@ pub(crate) fn avenge(card_id: &str) -> Option<Avenge> {
 pub(crate) fn trigger_after_combat_only(card_id: &str) -> bool {
     matches!(
         card_id,
-        "BG29_813" | "BG29_813_G" | "BG34_Giant_314" | "BGFYM_000" | "BGFYM_000_G"
+        "BG29_813"
+            | "BG29_813_G"
+            | "BG34_175"
+            | "BG34_175_G"
+            | "BG34_Giant_314"
+            | "BGFYM_000"
+            | "BGFYM_000_G"
     )
 }
 
@@ -758,6 +819,12 @@ pub(crate) fn on_reborn(card_id: &str) -> Option<OnRebornEffect> {
 }
 
 pub(crate) fn on_summon(card_id: &str, script_num_2: Option<i64>) -> Option<OnSummonEffect> {
+    if card_id == "BGS_071" {
+        return Some(OnSummonEffect::DeflectOBot { attack: 2 });
+    }
+    if card_id == "TB_BaconUps_123" {
+        return Some(OnSummonEffect::DeflectOBot { attack: 4 });
+    }
     let golden = card_id.ends_with("_G");
     Some(match card_id.strip_suffix("_G").unwrap_or(card_id) {
         "BG26_802" => OnSummonEffect::BananaSlamma {

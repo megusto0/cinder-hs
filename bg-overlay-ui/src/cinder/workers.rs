@@ -1,18 +1,20 @@
-use super::config::CinderConfig;
+use super::config::{CinderConfig, OddsDisplayMode};
 use super::models::{
-    AuditJob, LiveFriendlyState, LiveMatchState, LogStatus, MatchDetailEntry, MatchRecord,
-    MatchSummaryEntry, OptimizeOutcome, SimJob, SimOutput, SimSummary, SlotDelta, StorageReply,
-    StorageReq, TechSuggestion, build_dbf_name_map, build_live_sim_payload, evaluate_bg_counters,
+    AuditJob, GameMode, LiveFriendlyState, LiveMatchState, LogStatus, MatchDetailEntry,
+    MatchRecord, MatchSummaryEntry, OptimizeOutcome, SimJob, SimOutput, SimSummary, SlotDelta,
+    StorageReply, StorageReq, TechSuggestion, build_dbf_name_map, build_live_sim_payload,
+    empty_overlay_state, evaluate_bg_counters, find_card, has_last_opponent_card_visible,
     local_utc_offset_secs, normalize_match_key, snapshot_to_live_record_with_session,
     snapshot_to_overlay_state,
 };
+use super::report::{ReportJob, detect_unexpected_outcome};
 use crate::hdt_overlay::{
     assets::{
         request_repaint_registered_overlay, request_repaint_registered_overlays,
         request_repaint_root_companion, set_root_companion_occluded,
     },
     counters::hs_popout_overlaps_counters,
-    leaderboard::leaderboard_slot_rects,
+    leaderboard::hovered_opponent_index,
     pool::{CombatBarPhase, CombatOdds, OverlayPhase},
     right_rail::RightRailState,
 };
@@ -24,7 +26,8 @@ use bg_card_db::Card;
 use bg_log_watcher::{LatestUpdate, MatchSpan};
 use bg_sim_core::{
     Keyword, PermEval, Settings, Simulation, StartMode, compile_scenario_with_mode,
-    eval_scenarios_par, observed, replay_combat_steps, simulate_with_mode,
+    eval_scenarios_low_priority_cancellable, eval_scenarios_par, observed, replay_combat_steps,
+    simulate_with_mode,
 };
 use bg_state_engine::{
     Change, Combat, LiveBgCounterState, Phase, Snapshot, Tracker, parse_build_info,
@@ -130,6 +133,7 @@ pub struct SharedRuntime {
     pub logs_dir: RwLock<Option<PathBuf>>,
     pub db_path: PathBuf,
     pub cards: RwLock<Arc<Vec<Card>>>,
+    pub last_opp_card_ids: RwLock<Arc<HashSet<String>>>,
     pub storage_error: Mutex<Option<String>>,
     pub power_log_configured: AtomicBool,
     #[allow(dead_code)]
@@ -142,10 +146,14 @@ pub struct SharedRuntime {
     pub live_match_active: AtomicBool,
     pub has_counters: AtomicBool,
     pub has_partial_details: AtomicBool,
+    pub odds_hover_reveal: AtomicBool,
     pub popover_open: AtomicBool,
     pub sim_busy: AtomicBool,
+    pub live_completed_matches: AtomicU64,
     pub root_hwnd: AtomicIsize,
     pub shutdown: AtomicBool,
+    pub report_enabled: AtomicBool,
+    pub report_tx: Mutex<Option<Sender<ReportJob>>>,
 }
 
 impl SharedRuntime {
@@ -182,6 +190,7 @@ impl SharedRuntime {
             logs_dir: RwLock::new(dir),
             db_path,
             cards: RwLock::new(cards),
+            last_opp_card_ids: RwLock::new(Arc::new(HashSet::new())),
             storage_error: Mutex::new(None),
             power_log_configured: AtomicBool::new(true),
             mmr: Mutex::new(MmrLookupState {
@@ -195,10 +204,16 @@ impl SharedRuntime {
             live_match_active: AtomicBool::new(false),
             has_counters: AtomicBool::new(false),
             has_partial_details: AtomicBool::new(false),
+            odds_hover_reveal: AtomicBool::new(
+                config.overlay_odds_mode == OddsDisplayMode::HoverOnly,
+            ),
             popover_open: AtomicBool::new(false),
             sim_busy: AtomicBool::new(false),
+            live_completed_matches: AtomicU64::new(0),
             root_hwnd: AtomicIsize::new(0),
             shutdown: AtomicBool::new(false),
+            report_enabled: AtomicBool::new(config.auto_report_unexpected_outcomes),
+            report_tx: Mutex::new(None),
         }
     }
 
@@ -210,12 +225,36 @@ impl SharedRuntime {
         *self.cards.write().unwrap() = cards;
     }
 
+    pub fn last_opp_cards_snapshot(&self) -> Arc<HashSet<String>> {
+        Arc::clone(&self.last_opp_card_ids.read().unwrap())
+    }
+
+    pub fn set_last_opp_cards(&self, ids: Arc<HashSet<String>>) {
+        *self.last_opp_card_ids.write().unwrap() = ids;
+    }
+
     pub fn set_storage_error(&self, msg: String) {
         *self.storage_error.lock().unwrap() = Some(msg);
     }
 
     pub fn clear_storage_error(&self) {
         *self.storage_error.lock().unwrap() = None;
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn set_report_tx(&self, tx: Sender<ReportJob>) {
+        *self.report_tx.lock().unwrap() = Some(tx);
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn set_report_enabled(&self, enabled: bool) {
+        self.report_enabled.store(enabled, Ordering::Release);
+    }
+
+    pub fn send_report_candidate(&self, job: ReportJob) {
+        if let Some(tx) = self.report_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(job);
+        }
     }
 
     pub fn refresh_power_log_configured(&self) -> bool {
@@ -450,6 +489,14 @@ pub fn spawn_sim_worker(
                     }
                     #[cfg(test)]
                     let _ = clock;
+                    if teammate.is_none() && detect_unexpected_outcome(&combat, &est).is_some() {
+                        shared.send_report_candidate(ReportJob::Candidate {
+                            match_number,
+                            round,
+                            clock: clock.clone(),
+                            combat,
+                        });
+                    }
                     if let Some(match_id) = resolved_match_id {
                         if store.is_none() {
                             store = Store::open(&shared.db_path).ok();
@@ -571,6 +618,7 @@ pub fn spawn_sim_worker(
                     target_idx,
                     baseline_win_pct,
                     seed,
+                    low_priority,
                 } => {
                     if shared.sim_gen.load(Ordering::Acquire) != generation {
                         let _ = tx.send(SimOutput::TechScanCancelled { generation });
@@ -578,14 +626,21 @@ pub fn spawn_sim_worker(
                         continue;
                     }
                     let cards = shared.cards_snapshot();
-                    let suggestions = run_tech_scan(
+                    let Some(suggestions) = run_tech_scan(
                         &scenario,
                         start_mode,
                         target_idx,
                         baseline_win_pct,
                         seed,
                         &cards,
-                    );
+                        low_priority,
+                        &shared.sim_gen,
+                        generation,
+                    ) else {
+                        let _ = tx.send(SimOutput::TechScanCancelled { generation });
+                        ctx.request_repaint_of(ViewportId::ROOT);
+                        continue;
+                    };
                     if shared.sim_gen.load(Ordering::Acquire) != generation {
                         let _ = tx.send(SimOutput::TechScanCancelled { generation });
                         ctx.request_repaint_of(ViewportId::ROOT);
@@ -841,6 +896,7 @@ fn build_tech_minion(
             "POISONOUS" => Some(Keyword::Poisonous),
             "WINDFURY" => Some(Keyword::Windfury),
             "STEALTH" => Some(Keyword::Stealth),
+            "RESILIENT" => Some(Keyword::Resilient),
             "CLEAVE" => Some(Keyword::Cleave),
             _ => None,
         })
@@ -932,6 +988,7 @@ fn compute_paired_slot_deltas(evals: &[PermEval], src_idx: usize) -> Vec<SlotDel
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_tech_scan(
     scenario: &bg_sim_core::Scenario,
     start_mode: StartMode,
@@ -939,10 +996,13 @@ fn run_tech_scan(
     baseline_win_pct: f32,
     seed: u64,
     cards: &[Card],
-) -> Vec<TechSuggestion> {
+    low_priority: bool,
+    sim_gen: &AtomicU64,
+    expected_gen: u64,
+) -> Option<Vec<TechSuggestion>> {
     let n = scenario.friendly.minions.len();
     if target_idx >= n || scenario.opponent.minions.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
 
     struct TechSpec {
@@ -952,40 +1012,54 @@ fn run_tech_scan(
         attack: i32,
         health: i32,
         keywords: &'static [&'static str],
+        season_15_only: bool,
     }
 
     const TECH_POOL: &[TechSpec] = &[
         TechSpec {
             label: "Leeroy the Reckless",
             card_id: "BG23_318",
-            tier: 6,
-            attack: 2,
-            health: 5,
+            tier: 5,
+            attack: 6,
+            health: 2,
             keywords: &["DEATHRATTLE"],
+            season_15_only: false,
         },
         TechSpec {
             label: "Deadly Spore",
             card_id: "BGS_131",
-            tier: 1,
+            tier: 3,
             attack: 1,
-            health: 3,
+            health: 1,
             keywords: &["VENOMOUS"],
+            season_15_only: false,
         },
         TechSpec {
             label: "Sin'dorei Straight Shot",
             card_id: "BG25_016",
-            tier: 3,
-            attack: 4,
+            tier: 4,
+            attack: 3,
             health: 4,
             keywords: &["DIVINE_SHIELD", "WINDFURY", "BACON_RALLY"],
+            season_15_only: false,
         },
         TechSpec {
             label: "Boom-in-a-Box",
             card_id: "BG36_620",
-            tier: 5,
-            attack: 10,
-            health: 4,
+            tier: 4,
+            attack: 5,
+            health: 10,
             keywords: &["TAUNT"],
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Mantid Queen",
+            card_id: "BG22_402",
+            tier: 6,
+            attack: 5,
+            health: 5,
+            keywords: &["VENOMOUS"],
+            season_15_only: true,
         },
     ];
 
@@ -1006,16 +1080,39 @@ fn run_tech_scan(
         slots.push(last_slot);
     }
 
+    // Only suggest tech obtainable on the current tier or by leveling / tripling next turn.
+    let max_tech_tier = scenario.friendly.tavern_tier.saturating_add(1).min(6);
+
     let mut candidates = Vec::new();
     for spec in TECH_POOL {
-        let tech_minion = build_tech_minion(
-            spec.card_id,
-            spec.tier,
-            spec.attack,
-            spec.health,
-            spec.keywords,
-            cards,
-        );
+        let season_15 = scenario.friendly.effects.season_15;
+        if (spec.season_15_only && !season_15)
+            || (season_15 && bg_sim_core::season_15::rotates_out(spec.card_id))
+        {
+            continue;
+        }
+        let live_card = find_card(cards, spec.card_id);
+        if live_card.is_some_and(|card| !card.pool_minion) {
+            continue;
+        }
+        let tier = live_card.and_then(|card| card.tier).unwrap_or(spec.tier);
+        if tier > max_tech_tier {
+            continue;
+        }
+        let attack = live_card
+            .and_then(|card| card.attack)
+            .unwrap_or(spec.attack);
+        let health = live_card
+            .and_then(|card| card.health)
+            .unwrap_or(spec.health);
+        let mut tech_minion =
+            build_tech_minion(spec.card_id, tier, attack, health, spec.keywords, cards);
+        if season_15 {
+            let changes = bg_sim_core::season_15::card_changes(spec.card_id, false);
+            tech_minion.attack = changes.attack.unwrap_or(tech_minion.attack);
+            tech_minion.health = changes.health.unwrap_or(tech_minion.health);
+            bg_sim_core::apply_season_15_card_rules(spec.card_id, &mut tech_minion);
+        }
         for &slot in &slots {
             let mut next = scenario.clone();
             next.friendly.minions.remove(target_idx);
@@ -1045,7 +1142,7 @@ fn run_tech_scan(
             scenario: next,
         });
     }
-    if !target_kws.contains(&Keyword::DivineShield) {
+    if max_tech_tier >= 4 && !target_kws.contains(&Keyword::DivineShield) {
         let mut next = scenario.clone();
         next.friendly.minions[target_idx]
             .keywords
@@ -1058,6 +1155,9 @@ fn run_tech_scan(
             scenario: next,
         });
     }
+    if candidates.is_empty() {
+        return Some(Vec::new());
+    }
 
     // Include the unmodified baseline scenario at index 0 so every tech candidate
     // is compared against a paired Common Random Numbers (CRN) baseline under the same seed.
@@ -1069,7 +1169,18 @@ fn run_tech_scan(
                     .map(|cand| (cand.scenario.clone(), start_mode)),
             )
             .collect();
-    let evals = eval_scenarios_par(&pairs, 1_000, seed);
+    let evals = if low_priority {
+        eval_scenarios_low_priority_cancellable(&pairs, 1_000, seed, sim_gen, expected_gen)?
+    } else {
+        if sim_gen.load(Ordering::Acquire) != expected_gen {
+            return None;
+        }
+        let res = eval_scenarios_par(&pairs, 1_000, seed);
+        if sim_gen.load(Ordering::Acquire) != expected_gen {
+            return None;
+        }
+        res
+    };
     let paired_base_win = evals
         .first()
         .filter(|e| e.completed > 0)
@@ -1111,7 +1222,7 @@ fn run_tech_scan(
             .then_with(|| a.label.cmp(&b.label))
     });
     out.truncate(3);
-    out
+    Some(out)
 }
 
 pub fn spawn_post_match_worker(
@@ -1146,6 +1257,14 @@ pub fn spawn_post_match_worker(
             }
             if store.is_none() {
                 store = Store::open(&shared.db_path).ok();
+            }
+            if job.teammate.is_some()
+                || store
+                    .as_ref()
+                    .and_then(|db| db.load_summary(job.db_match_id).ok().flatten())
+                    .is_some_and(|row| GameMode::from_mode_str(&row.mode) == GameMode::Duos)
+            {
+                continue;
             }
 
             let mut odds_by_round: HashMap<u32, RoundOddsRow> = store
@@ -1528,8 +1647,7 @@ fn run_live_combat_estimate(
 
 fn estimate_to_overlay_odds(est: &observed::Estimate, is_current: bool) -> CombatOdds {
     let sim = &est.simulation;
-    let valid = sim.completed.saturating_sub(sim.indeterminate).max(1) as f32;
-    let pct = |n: u32| (n as f32 / valid) * 100.0;
+    let pct = |n: u32| sim.resolved_pct(n);
     let (avg_dealt, avg_taken) = directional_avg_damage(sim);
     let (avg_dmg_dealt, avg_dmg_taken) = directional_damage_range(sim);
 
@@ -1559,8 +1677,7 @@ fn estimate_to_round_odds_row(
     est: &observed::Estimate,
 ) -> RoundOddsRow {
     let sim = &est.simulation;
-    let valid = sim.completed.saturating_sub(sim.indeterminate).max(1) as f32;
-    let pct = |n: u32| (n as f32 / valid) * 100.0;
+    let pct = |n: u32| sim.resolved_pct(n);
     let (avg_dmg_dealt, avg_dmg_taken) = directional_avg_damage(sim);
     let mut omitted = Vec::with_capacity(est.unsupported_effects.len());
     for eff in &est.unsupported_effects {
@@ -2194,6 +2311,7 @@ fn spawn_completed_match_backfill(
                     continue;
                 }
                 if let Some(snapshot) = replay_tracker.snapshot()
+                    && !is_duos_snapshot(&snapshot)
                     && snapshot.phase == Phase::GameOver
                     && let Ok(match_id) = store.save(&log_path, &snapshot)
                 {
@@ -2264,6 +2382,10 @@ fn sync_snapshot_to_state(
     );
 }
 
+fn is_duos_snapshot(snapshot: &Snapshot) -> bool {
+    GameMode::from_mode_str(&snapshot.mode) == GameMode::Duos || snapshot.teammate.is_some()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_snapshot_to_state_with_live_friendly(
     ctx: &egui::Context,
@@ -2285,6 +2407,46 @@ fn sync_snapshot_to_state_with_live_friendly(
     saved_game_over: &mut bool,
     active_db_match_id: &mut Option<i64>,
 ) {
+    if is_duos_snapshot(snapshot) {
+        *active_db_match_id = None;
+        *saved_rounds = 0;
+        *saved_game_over = false;
+        shared.live_match_active.store(false, Ordering::Release);
+        shared.has_counters.store(false, Ordering::Release);
+        shared.has_partial_details.store(false, Ordering::Release);
+        shared.refresh_audit_yield();
+        let mut changed = false;
+        {
+            let idle_overlay = empty_overlay_state();
+            let mut live = shared.live.write().unwrap();
+            let was_active = live.snapshot.is_some()
+                || live.active_match_record.is_some()
+                || live.live_sim.is_some()
+                || *live.overlay_state != idle_overlay
+                || live.db_match_id.is_some();
+            if was_active {
+                live.snapshot = None;
+                live.active_match_record = None;
+                live.live_sim = None;
+                live.overlay_state = Arc::new(idle_overlay);
+                live.live_odds_round = None;
+                live.live_odds_gen = live.live_odds_gen.wrapping_add(1);
+                live.db_match_id = None;
+                live.state_revision += 1;
+                changed = true;
+            }
+            live.log_connected = true;
+            live.log_status = shared.compute_log_status(true, live.hs_running, false);
+            live.active_log_path = log_path.map(Path::to_path_buf);
+        }
+        if changed {
+            request_repaint_root_companion(ctx);
+            request_repaint_registered_overlay(ctx, overlay_hud_viewport_id());
+            request_repaint_registered_overlay(ctx, overlay_rail_viewport_id());
+        }
+        return;
+    }
+
     #[cfg(windows)]
     let hs_running = shared.live.read().unwrap().hs_running;
     #[cfg(not(windows))]
@@ -2303,6 +2465,10 @@ fn sync_snapshot_to_state_with_live_friendly(
         && snapshot.phase != Phase::GameOver
         && snapshot.phase != Phase::Lobby
         && live_counters.is_some_and(|raw| raw.choice_open);
+    let last_opp_ids = shared.last_opp_cards_snapshot();
+    let next_highlight_last_opp = hs_running
+        && snapshot.phase == Phase::Recruit
+        && live_counters.is_some_and(|raw| has_last_opponent_card_visible(raw, &last_opp_ids));
     let live_sim =
         if hs_running && snapshot.phase != Phase::GameOver && snapshot.phase != Phase::Lobby {
             build_live_sim_payload(snapshot, live_friendly, &cards)
@@ -2317,8 +2483,11 @@ fn sync_snapshot_to_state_with_live_friendly(
             let mut live = shared.live.write().unwrap();
             let live_sim_changed = live.live_sim.as_ref().map(|p| p.signature)
                 != live_sim.as_ref().map(|p| p.signature);
+            let highlight_vis_changed =
+                live.overlay_state.highlight_last_opponent != next_highlight_last_opp;
             let counters_changed = live.overlay_state.counters != next_counters
-                || live.overlay_state.choice_open != next_choice_open;
+                || live.overlay_state.choice_open != next_choice_open
+                || highlight_vis_changed;
             let counters_vis_changed =
                 live.overlay_state.counters.is_empty() != next_counters.is_empty();
             if live_sim_changed || counters_changed {
@@ -2333,8 +2502,9 @@ fn sync_snapshot_to_state_with_live_friendly(
                     let ov = Arc::make_mut(&mut live.overlay_state);
                     ov.counters = next_counters;
                     ov.choice_open = next_choice_open;
+                    ov.highlight_last_opponent = next_highlight_last_opp;
                     overlay_changed = true;
-                    if counters_vis_changed {
+                    if counters_vis_changed || highlight_vis_changed {
                         changed = true;
                     }
                 }
@@ -2516,6 +2686,11 @@ fn sync_snapshot_to_state_with_live_friendly(
 
         if mask_live_game_over {
             overlay_state.phase = OverlayPhase::Combat;
+            overlay_state.combat_est_secs = snapshot
+                .fights
+                .last()
+                .filter(|f| f.combat_resolved)
+                .and_then(|f| f.estimated_combat_secs);
             if same_match
                 && !live.overlay_state.leaderboard.is_empty()
                 && snapshot
@@ -2530,6 +2705,7 @@ fn sync_snapshot_to_state_with_live_friendly(
         overlay_state.partial_details = next_partial_details;
         overlay_state.counters = next_counters;
         overlay_state.choice_open = next_choice_open;
+        overlay_state.highlight_last_opponent = next_highlight_last_opp;
         let in_match = live_record.is_some();
         live.snapshot =
             if !matches!(snapshot.phase, Phase::Lobby | Phase::GameOver) || mask_live_game_over {
@@ -2543,6 +2719,8 @@ fn sync_snapshot_to_state_with_live_friendly(
             || live.overlay_state.turn != overlay_state.turn
             || live.overlay_state.odds != overlay_state.odds
             || live.overlay_state.partial_details != overlay_state.partial_details
+            || live.overlay_state.highlight_last_opponent != overlay_state.highlight_last_opponent
+            || live.overlay_state.combat_est_secs != overlay_state.combat_est_secs
             || (has_hovered_slot && live.overlay_state.leaderboard != overlay_state.leaderboard);
         rail_changed = live.overlay_state.phase != overlay_state.phase
             || live.overlay_state.turn != overlay_state.turn
@@ -2657,6 +2835,10 @@ fn sync_snapshot_to_state_with_live_friendly(
                 });
             }
             if let Some(match_id) = completed_match_id {
+                if live_event && !historical {
+                    shared.live_completed_matches.fetch_add(1, Ordering::AcqRel);
+                    request_repaint_root_companion(ctx);
+                }
                 enqueue_post_match_audit(db, audit_tx, path, match_id, snapshot);
             }
         }
@@ -2670,6 +2852,9 @@ fn enqueue_post_match_audit(
     db_match_id: i64,
     snapshot: &Snapshot,
 ) {
+    if is_duos_snapshot(snapshot) {
+        return;
+    }
     let odds_by_round: HashMap<u32, RoundOddsRow> = db
         .load_round_odds(db_match_id)
         .unwrap_or_default()
@@ -2959,173 +3144,181 @@ pub fn spawn_window_tracker(ctx: egui::Context, shared: Arc<SharedRuntime>) {
         (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
     }
 
-    let _ = thread::Builder::new()
-        .name("cinder-window-tracker".to_owned())
-        .spawn(move || {
-            let original_dpi_ctx =
-                unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-            let hud_vp = overlay_hud_viewport_id();
-            let rail_vp = overlay_rail_viewport_id();
-            let popover_vp = overlay_popover_viewport_id();
-            let mut msg: MSG = unsafe { std::mem::zeroed() };
-            unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE) };
-            let tid = unsafe { GetCurrentThreadId() };
-            TRACKER_WAKE.with(|cell| cell.set((tid, false, false)));
-            WATCHED_HS_HWND.with(|cell| cell.set(0));
-
-            let fg_hook = unsafe {
-                SetWinEventHook(
-                    EVENT_SYSTEM_FOREGROUND,
-                    EVENT_SYSTEM_FOREGROUND,
-                    std::ptr::null_mut(),
-                    Some(win_event_proc),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                )
-            };
-            let mut hs_hooks: [HWINEVENTHOOK; 2] = [std::ptr::null_mut(); 2];
-            let mut hooked_hs_pid: u32 = 0;
-            let own_pid = std::process::id();
-
-            let mut active_timer_ms = window_tracker_timer_ms(false, false);
-            let timer_id = unsafe { SetTimer(std::ptr::null_mut(), 0, active_timer_ms, None) };
-            let mut last_hs_hwnd: HWND = std::ptr::null_mut();
-            let mut last_hs_pid: u32 = 0;
-            let mut rail_hwnd: HWND = std::ptr::null_mut();
-            let mut popover_hwnd: HWND = std::ptr::null_mut();
-            let mut prev_tab = false;
-            let mut prev_pin = false;
-            let mut prev_mouse_down = false;
-            let mut cached_pids: Vec<u32> = Vec::new();
-            let mut last_pid_scan: Option<Instant> = None;
-            let mut pending_fg_wake = false;
-
-            loop {
-                if shared.shutdown.load(Ordering::Relaxed) {
-                    break;
-                }
-                let now = Instant::now();
-                if std::mem::take(&mut pending_fg_wake)
-                    && cached_pids.is_empty()
-                    && last_pid_scan
-                        .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(1))
-                {
-                    last_pid_scan = None;
-                }
-                if last_pid_scan.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
-                    cached_pids = hearthstone_pids();
-                    last_pid_scan = Some(now);
-                }
-                let pids = &cached_pids;
-                let hs_now = !pids.is_empty();
-                let hs_changed = {
-                    let mut live = shared.live.write().unwrap();
-                    let next_hs = hs_now;
-                    let next_in_match = if next_hs {
-                        live.active_match_record.is_some()
-                    } else {
-                        false
-                    };
-                    let next_status =
-                        shared.compute_log_status(live.log_connected, next_hs, next_in_match);
-                    if live.hs_running != hs_now || live.log_status != next_status {
-                        live.hs_running = hs_now;
-                        live.log_status = next_status;
-                        if !hs_now {
-                            live.active_match_record = None;
-                            live.snapshot = None;
-                            live.live_sim = None;
-                        }
-                        live.state_revision += 1;
-                        true
-                    } else {
-                        false
-                    }
+    let _ =
+        thread::Builder::new()
+            .name("cinder-window-tracker".to_owned())
+            .spawn(move || {
+                let original_dpi_ctx = unsafe {
+                    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
                 };
-                if hs_changed {
-                    shared.hs_running.store(hs_now, Ordering::Release);
-                    if !hs_now {
-                        shared.live_match_active.store(false, Ordering::Release);
-                        shared.refresh_audit_yield();
+                let hud_vp = overlay_hud_viewport_id();
+                let rail_vp = overlay_rail_viewport_id();
+                let popover_vp = overlay_popover_viewport_id();
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE) };
+                let tid = unsafe { GetCurrentThreadId() };
+                TRACKER_WAKE.with(|cell| cell.set((tid, false, false)));
+                WATCHED_HS_HWND.with(|cell| cell.set(0));
+
+                let fg_hook = unsafe {
+                    SetWinEventHook(
+                        EVENT_SYSTEM_FOREGROUND,
+                        EVENT_SYSTEM_FOREGROUND,
+                        std::ptr::null_mut(),
+                        Some(win_event_proc),
+                        0,
+                        0,
+                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                    )
+                };
+                let mut hs_hooks: [HWINEVENTHOOK; 2] = [std::ptr::null_mut(); 2];
+                let mut hooked_hs_pid: u32 = 0;
+                let own_pid = std::process::id();
+
+                let mut active_timer_ms = window_tracker_timer_ms(false, false);
+                let timer_id = unsafe { SetTimer(std::ptr::null_mut(), 0, active_timer_ms, None) };
+                let mut last_hs_hwnd: HWND = std::ptr::null_mut();
+                let mut last_hs_pid: u32 = 0;
+                let mut rail_hwnd: HWND = std::ptr::null_mut();
+                let mut popover_hwnd: HWND = std::ptr::null_mut();
+                let mut prev_tab = false;
+                let mut prev_pin = false;
+                let mut prev_mouse_down = false;
+                let mut cached_pids: Vec<u32> = Vec::new();
+                let mut last_pid_scan: Option<Instant> = None;
+                let mut pending_fg_wake = false;
+
+                loop {
+                    if shared.shutdown.load(Ordering::Relaxed) {
+                        break;
                     }
-                    ctx.request_repaint_of(ViewportId::ROOT);
-                }
-                let (loop_visible, active_hs_pid) = if pids.is_empty() {
-                    last_hs_hwnd = std::ptr::null_mut();
-                    last_hs_pid = 0;
-                    WATCHED_HS_HWND.with(|cell| cell.set(0));
-                    let changed = {
-                        let mut st = shared.overlay_win.lock().unwrap();
-                        let was_visible = st.visible || st.game_client.is_some();
-                        st.game_client = None;
-                        st.visible = false;
-                        st.cursor_logical = None;
-                        st.hovered_slot = None;
-                        was_visible
+                    let now = Instant::now();
+                    if std::mem::take(&mut pending_fg_wake)
+                        && cached_pids.is_empty()
+                        && last_pid_scan
+                            .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(1))
+                    {
+                        last_pid_scan = None;
+                    }
+                    if last_pid_scan.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1))
+                    {
+                        cached_pids = hearthstone_pids();
+                        last_pid_scan = Some(now);
+                    }
+                    let pids = &cached_pids;
+                    let hs_now = !pids.is_empty();
+                    let hs_changed = {
+                        let mut live = shared.live.write().unwrap();
+                        let next_hs = hs_now;
+                        let next_in_match = if next_hs {
+                            live.active_match_record.is_some()
+                        } else {
+                            false
+                        };
+                        let next_status =
+                            shared.compute_log_status(live.log_connected, next_hs, next_in_match);
+                        if live.hs_running != hs_now || live.log_status != next_status {
+                            live.hs_running = hs_now;
+                            live.log_status = next_status;
+                            if !hs_now {
+                                live.active_match_record = None;
+                                live.snapshot = None;
+                                live.live_sim = None;
+                            }
+                            live.state_revision += 1;
+                            true
+                        } else {
+                            false
+                        }
                     };
-                    if changed {
-                        for title in [
-                            "cinder-overlay-hud",
-                            "cinder-overlay-rail",
-                            "cinder-overlay-popover",
-                        ] {
-                            let _ =
-                                windows::sync_transparent_overlay_window(title, None, false, true);
+                    if hs_changed {
+                        shared.hs_running.store(hs_now, Ordering::Release);
+                        if !hs_now {
+                            shared.live_match_active.store(false, Ordering::Release);
+                            shared.refresh_audit_yield();
                         }
                         ctx.request_repaint_of(ViewportId::ROOT);
-                        request_repaint_live_overlays(&ctx);
                     }
-                    prev_tab = false;
-                    prev_pin = false;
-                    prev_mouse_down = false;
-                    (false, 0)
-                } else {
-                    let fg = unsafe { GetForegroundWindow() };
-                    let mut fg_pid = 0_u32;
-                    if !fg.is_null() {
-                        unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
-                    }
-                    if fg_pid == own_pid {
-                        if rail_hwnd.is_null() || unsafe { IsWindow(rail_hwnd) == 0 } {
-                            rail_hwnd =
-                                windows::find_own_window_by_title("cinder-overlay-rail") as HWND;
+                    let (loop_visible, active_hs_pid) = if pids.is_empty() {
+                        last_hs_hwnd = std::ptr::null_mut();
+                        last_hs_pid = 0;
+                        WATCHED_HS_HWND.with(|cell| cell.set(0));
+                        let changed = {
+                            let mut st = shared.overlay_win.lock().unwrap();
+                            let was_visible = st.visible || st.game_client.is_some();
+                            st.game_client = None;
+                            st.visible = false;
+                            st.cursor_logical = None;
+                            st.hovered_slot = None;
+                            was_visible
+                        };
+                        if changed {
+                            for title in [
+                                "cinder-overlay-hud",
+                                "cinder-overlay-rail",
+                                "cinder-overlay-popover",
+                            ] {
+                                let _ = windows::sync_transparent_overlay_window(
+                                    title, None, false, true,
+                                );
+                            }
+                            ctx.request_repaint_of(ViewportId::ROOT);
+                            request_repaint_live_overlays(&ctx);
                         }
-                        if popover_hwnd.is_null() || unsafe { IsWindow(popover_hwnd) == 0 } {
-                            popover_hwnd =
-                                windows::find_own_window_by_title("cinder-overlay-popover") as HWND;
-                        }
-                    }
-                    let own_overlay_fg = (!rail_hwnd.is_null() && fg == rail_hwnd)
-                        || (!popover_hwnd.is_null() && fg == popover_hwnd);
-                    let (visible, client, cur_hs_pid) = if !fg.is_null()
-                        && pids.contains(&fg_pid)
-                        && let Some(c) = window_client_rect(fg)
-                    {
-                        last_hs_hwnd = fg;
-                        last_hs_pid = fg_pid;
-                        (true, Some(c), fg_pid)
-                    } else if own_overlay_fg
-                        && !last_hs_hwnd.is_null()
-                        && let Some(c) = window_client_rect(last_hs_hwnd)
-                    {
-                        (true, Some(c), last_hs_pid)
+                        prev_tab = false;
+                        prev_pin = false;
+                        prev_mouse_down = false;
+                        (false, 0)
                     } else {
-                        (false, None, 0)
-                    };
-                    WATCHED_HS_HWND.with(|cell| {
-                        cell.set(if visible { last_hs_hwnd as usize } else { 0 });
-                    });
+                        let fg = unsafe { GetForegroundWindow() };
+                        let mut fg_pid = 0_u32;
+                        if !fg.is_null() {
+                            unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
+                        }
+                        if fg_pid == own_pid {
+                            if rail_hwnd.is_null() || unsafe { IsWindow(rail_hwnd) == 0 } {
+                                rail_hwnd = windows::find_own_window_by_title("cinder-overlay-rail")
+                                    as HWND;
+                            }
+                            if popover_hwnd.is_null() || unsafe { IsWindow(popover_hwnd) == 0 } {
+                                popover_hwnd =
+                                    windows::find_own_window_by_title("cinder-overlay-popover")
+                                        as HWND;
+                            }
+                        }
+                        let own_overlay_fg = (!rail_hwnd.is_null() && fg == rail_hwnd)
+                            || (!popover_hwnd.is_null() && fg == popover_hwnd);
+                        let (visible, client, cur_hs_pid) = if !fg.is_null()
+                            && pids.contains(&fg_pid)
+                            && let Some(c) = window_client_rect(fg)
+                        {
+                            last_hs_hwnd = fg;
+                            last_hs_pid = fg_pid;
+                            (true, Some(c), fg_pid)
+                        } else if own_overlay_fg
+                            && !last_hs_hwnd.is_null()
+                            && let Some(c) = window_client_rect(last_hs_hwnd)
+                        {
+                            (true, Some(c), last_hs_pid)
+                        } else {
+                            (false, None, 0)
+                        };
+                        WATCHED_HS_HWND.with(|cell| {
+                            cell.set(if visible { last_hs_hwnd as usize } else { 0 });
+                        });
 
-                    let tab = visible && key_down(VK_TAB);
-                    let pin_chord =
-                        visible && key_down(VK_MENU) && key_down(VK_SHIFT) && !key_down(VK_CONTROL);
-                    let tab_edge = tab && !prev_tab;
-                    let pin_edge = pin_chord && !prev_pin;
-                    prev_tab = tab;
-                    prev_pin = pin_chord;
-                    let click_outside_popover =
-                        if visible && shared.popover_open.load(Ordering::Relaxed) {
+                        let tab = visible && key_down(VK_TAB);
+                        let pin_chord = visible
+                            && key_down(VK_MENU)
+                            && key_down(VK_SHIFT)
+                            && !key_down(VK_CONTROL);
+                        let tab_edge = tab && !prev_tab;
+                        let pin_edge = pin_chord && !prev_pin;
+                        prev_tab = tab;
+                        prev_pin = pin_chord;
+                        let click_outside_popover = if visible
+                            && shared.popover_open.load(Ordering::Relaxed)
+                        {
                             let mouse_down = key_down(VK_LBUTTON) || key_down(VK_RBUTTON);
                             let clicked_edge = mouse_down && !prev_mouse_down;
                             prev_mouse_down = mouse_down;
@@ -3137,51 +3330,101 @@ pub fn spawn_window_tracker(ctx: egui::Context, shared: Arc<SharedRuntime>) {
                             false
                         };
 
-                    let (became_visible, hid_now, client_changed, hud_wake, rail_wake) = {
-                        let mut st = shared.overlay_win.lock().unwrap();
-                        let prev_client = st.game_client;
-                        let prev_visible = st.visible;
-                        let prev_cursor = st.cursor_logical;
-                        let prev_slot = st.hovered_slot;
-                        let prev_pinned = st.pinned;
-                        if let Some(c) = client
-                            && (!prev_visible || prev_client.is_none_or(|p| p.dpi != c.dpi))
-                        {
-                            st.pixels_per_point = (c.dpi as f32 / 96.0).max(0.5);
-                        }
-                        let ppp = st.pixels_per_point.max(0.5);
+                        // Read `live` before locking `overlay_win` to preserve lock ordering.
+                        let overlay_state = Arc::clone(&shared.live.read().unwrap().overlay_state);
 
-                        let cursor_logical = if visible {
-                            client
-                                .and_then(windows::cursor_in_client)
-                                .map(|(px, py)| Pos2::new(px / ppp, py / ppp))
-                        } else {
-                            None
-                        };
-                        let next_pinned = if !visible {
-                            false
-                        } else if pin_edge {
-                            !st.pinned
-                        } else {
-                            st.pinned
-                        };
-                        let logical_rect = client.map(|c| {
-                            centered_16_9(Vec2::new(c.width as f32 / ppp, c.height as f32 / ppp))
-                        });
-                        let next_slot = if visible {
-                            logical_rect.zip(cursor_logical).and_then(|(rect, pos)| {
-                                leaderboard_slot_rects(rect)
-                                    .iter()
-                                    .position(|r| r.expand(16.0).contains(pos))
-                            })
-                        } else {
-                            None
-                        };
-                        let (in_top_tip, in_counters_zone, in_counters_popout, in_rail_zone) =
-                            if visible {
-                                logical_rect.zip(cursor_logical).map_or(
+                        let (
+                            became_visible,
+                            hid_now,
+                            client_changed,
+                            hud_wake,
+                            rail_wake,
+                            slot_diff,
+                        ) = {
+                            let mut st = shared.overlay_win.lock().unwrap();
+                            let prev_client = st.game_client;
+                            let prev_visible = st.visible;
+                            let prev_cursor = st.cursor_logical;
+                            let prev_slot = st.hovered_slot;
+                            let prev_pinned = st.pinned;
+                            if let Some(c) = client
+                                && (!prev_visible || prev_client.is_none_or(|p| p.dpi != c.dpi))
+                            {
+                                st.pixels_per_point = (c.dpi as f32 / 96.0).max(0.5);
+                            }
+                            let ppp = st.pixels_per_point.max(0.5);
+
+                            let cursor_logical = if visible {
+                                client
+                                    .and_then(windows::cursor_in_client)
+                                    .map(|(px, py)| Pos2::new(px / ppp, py / ppp))
+                            } else {
+                                None
+                            };
+                            let next_pinned = if !visible {
+                                false
+                            } else if pin_edge {
+                                !st.pinned
+                            } else {
+                                st.pinned
+                            };
+                            let logical_rect = client.map(|c| {
+                                centered_16_9(Vec2::new(
+                                    c.width as f32 / ppp,
+                                    c.height as f32 / ppp,
+                                ))
+                            });
+                            let next_slot = if visible {
+                                logical_rect.zip(cursor_logical).and_then(|(rect, pos)| {
+                                    hovered_opponent_index(rect, &overlay_state, pos)
+                                })
+                            } else {
+                                None
+                            };
+                            let (in_top_tip, in_counters_zone, in_counters_popout, in_rail_zone) =
+                                if visible {
+                                    logical_rect.zip(cursor_logical).map_or(
+                                        (false, false, false, false),
+                                        |(rect, pos)| {
+                                            let top_zone = Rect::from_min_size(
+                                                Pos2::new(rect.center().x - 270.0, rect.top()),
+                                                Vec2::new(540.0, 96.0),
+                                            );
+                                            let counters_zone = Rect::from_min_max(
+                                                Pos2::new(
+                                                    rect.left() + rect.width() * 0.62,
+                                                    rect.top() + rect.height() * 0.64,
+                                                ),
+                                                rect.max,
+                                            );
+                                            let counters_popout =
+                                                hs_popout_overlaps_counters(rect, pos);
+                                            let rail_zone =
+                                                RightRailState::rail_proximity_rect(rect);
+                                            (
+                                                top_zone.contains(pos),
+                                                counters_zone.contains(pos),
+                                                counters_popout,
+                                                rail_zone.contains(pos),
+                                            )
+                                        },
+                                    )
+                                } else {
+                                    (false, false, false, false)
+                                };
+                            let (
+                                was_in_top_tip,
+                                was_in_counters_zone,
+                                was_in_counters_popout,
+                                was_in_rail_zone,
+                            ) = if prev_visible {
+                                prev_client.zip(prev_cursor).map_or(
                                     (false, false, false, false),
-                                    |(rect, pos)| {
+                                    |(c, pos)| {
+                                        let rect = centered_16_9(Vec2::new(
+                                            c.width as f32 / ppp,
+                                            c.height as f32 / ppp,
+                                        ));
                                         let top_zone = Rect::from_min_size(
                                             Pos2::new(rect.center().x - 270.0, rect.top()),
                                             Vec2::new(540.0, 96.0),
@@ -3207,209 +3450,185 @@ pub fn spawn_window_tracker(ctx: egui::Context, shared: Arc<SharedRuntime>) {
                             } else {
                                 (false, false, false, false)
                             };
-                        let (
-                            was_in_top_tip,
-                            was_in_counters_zone,
-                            was_in_counters_popout,
-                            was_in_rail_zone,
-                        ) = if prev_visible {
-                            prev_client.zip(prev_cursor).map_or(
-                                (false, false, false, false),
-                                |(c, pos)| {
-                                    let rect = centered_16_9(Vec2::new(
-                                        c.width as f32 / ppp,
-                                        c.height as f32 / ppp,
-                                    ));
-                                    let top_zone = Rect::from_min_size(
-                                        Pos2::new(rect.center().x - 270.0, rect.top()),
-                                        Vec2::new(540.0, 96.0),
-                                    );
-                                    let counters_zone = Rect::from_min_max(
-                                        Pos2::new(
-                                            rect.left() + rect.width() * 0.62,
-                                            rect.top() + rect.height() * 0.64,
-                                        ),
-                                        rect.max,
-                                    );
-                                    let counters_popout = hs_popout_overlaps_counters(rect, pos);
-                                    let rail_zone = RightRailState::rail_proximity_rect(rect);
-                                    (
-                                        top_zone.contains(pos),
-                                        counters_zone.contains(pos),
-                                        counters_popout,
-                                        rail_zone.contains(pos),
-                                    )
-                                },
+
+                            st.game_client = client;
+                            st.visible = visible;
+                            st.cursor_logical = cursor_logical;
+                            st.pinned = next_pinned;
+                            st.hovered_slot = next_slot;
+                            if tab_edge {
+                                st.lobby_toggle_seq += 1;
+                            }
+                            if click_outside_popover {
+                                st.close_popover_seq = st.close_popover_seq.wrapping_add(1);
+                            }
+
+                            let has_counters = shared.has_counters.load(Ordering::Relaxed);
+                            let has_partial = shared.has_partial_details.load(Ordering::Relaxed);
+                            let odds_hover_reveal =
+                                shared.odds_hover_reveal.load(Ordering::Relaxed);
+                            let client_diff = prev_client != client;
+                            let slot_diff = prev_slot != next_slot;
+                            let pin_diff = prev_pinned != next_pinned;
+                            let cursor_diff = prev_cursor != cursor_logical;
+                            let top_wake = client_diff
+                                || slot_diff
+                                || pin_diff
+                                || ((has_partial || odds_hover_reveal)
+                                    && cursor_diff
+                                    && (in_top_tip || was_in_top_tip));
+                            let rail_zone_edge = in_rail_zone != was_in_rail_zone;
+                            let rail_wake =
+                                client_diff || tab_edge || rail_zone_edge || click_outside_popover;
+                            let counters_wake = has_counters
+                                && cursor_diff
+                                && (in_counters_zone
+                                    || was_in_counters_zone
+                                    || in_counters_popout != was_in_counters_popout);
+                            let hud_wake = top_wake || counters_wake;
+                            let became_vis = !prev_visible && visible;
+                            let became_hidden = prev_visible && !visible;
+                            (
+                                became_vis,
+                                became_hidden,
+                                client_diff,
+                                hud_wake,
+                                rail_wake,
+                                slot_diff,
                             )
-                        } else {
-                            (false, false, false, false)
                         };
 
-                        st.game_client = client;
-                        st.visible = visible;
-                        st.cursor_logical = cursor_logical;
-                        st.pinned = next_pinned;
-                        st.hovered_slot = next_slot;
-                        if tab_edge {
-                            st.lobby_toggle_seq += 1;
-                        }
-                        if click_outside_popover {
-                            st.close_popover_seq = st.close_popover_seq.wrapping_add(1);
-                        }
-
-                        let has_counters = shared.has_counters.load(Ordering::Relaxed);
-                        let has_partial = shared.has_partial_details.load(Ordering::Relaxed);
-                        let client_diff = prev_client != client;
-                        let slot_diff = prev_slot != next_slot;
-                        let pin_diff = prev_pinned != next_pinned;
-                        let cursor_diff = prev_cursor != cursor_logical;
-                        let top_wake = client_diff
-                            || slot_diff
-                            || pin_diff
-                            || (has_partial && cursor_diff && (in_top_tip || was_in_top_tip));
-                        let rail_zone_edge = in_rail_zone != was_in_rail_zone;
-                        let rail_wake =
-                            client_diff || tab_edge || rail_zone_edge || click_outside_popover;
-                        let counters_wake = has_counters
-                            && cursor_diff
-                            && (in_counters_zone
-                                || was_in_counters_zone
-                                || in_counters_popout != was_in_counters_popout);
-                        let hud_wake = top_wake || counters_wake;
-                        let became_vis = !prev_visible && visible;
-                        let became_hidden = prev_visible && !visible;
-                        (became_vis, became_hidden, client_diff, hud_wake, rail_wake)
-                    };
-
-                    let occluded = visible
-                        && !last_hs_hwnd.is_null()
-                        && windows::is_window_occluded_by(
-                            shared.root_hwnd.load(Ordering::Relaxed),
-                            last_hs_hwnd as isize,
-                        );
-                    let was_occluded = set_root_companion_occluded(occluded);
-                    if was_occluded && !occluded {
-                        request_repaint_root_companion(&ctx);
-                    }
-
-                    if became_visible {
-                        ctx.request_repaint_of(ViewportId::ROOT);
-                        request_repaint_live_overlays(&ctx);
-                    } else if hid_now {
-                        for title in [
-                            "cinder-overlay-hud",
-                            "cinder-overlay-rail",
-                            "cinder-overlay-popover",
-                        ] {
-                            let _ =
-                                windows::sync_transparent_overlay_window(title, None, false, true);
-                        }
-                        ctx.request_repaint_of(ViewportId::ROOT);
-                        request_repaint_live_overlays(&ctx);
-                    } else {
-                        if visible && client_changed {
+                        let occluded = visible
+                            && !last_hs_hwnd.is_null()
+                            && windows::is_window_occluded_by(
+                                shared.root_hwnd.load(Ordering::Relaxed),
+                                last_hs_hwnd as isize,
+                            );
+                        let was_occluded = set_root_companion_occluded(occluded);
+                        if was_occluded && !occluded {
                             request_repaint_root_companion(&ctx);
                         }
-                        if hud_wake {
-                            request_repaint_registered_overlay(&ctx, hud_vp);
-                        }
-                        if rail_wake {
-                            request_repaint_registered_overlay(&ctx, rail_vp);
-                        }
-                        if tab_edge || click_outside_popover || (visible && client_changed) {
-                            request_repaint_registered_overlay(&ctx, popover_vp);
-                        }
-                    }
-                    (visible, cur_hs_pid)
-                };
 
-                let target_hook_pid = if loop_visible { active_hs_pid } else { 0 };
-                if target_hook_pid != hooked_hs_pid {
-                    for hook in &mut hs_hooks {
-                        if !hook.is_null() {
-                            unsafe {
-                                let _ = UnhookWinEvent(*hook);
+                        if became_visible {
+                            ctx.request_repaint_of(ViewportId::ROOT);
+                            request_repaint_live_overlays(&ctx);
+                        } else if hid_now {
+                            for title in [
+                                "cinder-overlay-hud",
+                                "cinder-overlay-rail",
+                                "cinder-overlay-popover",
+                            ] {
+                                let _ = windows::sync_transparent_overlay_window(
+                                    title, None, false, true,
+                                );
                             }
-                            *hook = std::ptr::null_mut();
+                            ctx.request_repaint_of(ViewportId::ROOT);
+                            request_repaint_live_overlays(&ctx);
+                        } else {
+                            if visible && (client_changed || slot_diff) {
+                                request_repaint_root_companion(&ctx);
+                            }
+                            if hud_wake {
+                                request_repaint_registered_overlay(&ctx, hud_vp);
+                            }
+                            if rail_wake {
+                                request_repaint_registered_overlay(&ctx, rail_vp);
+                            }
+                            if tab_edge || click_outside_popover || (visible && client_changed) {
+                                request_repaint_registered_overlay(&ctx, popover_vp);
+                            }
+                        }
+                        (visible, cur_hs_pid)
+                    };
+
+                    let target_hook_pid = if loop_visible { active_hs_pid } else { 0 };
+                    if target_hook_pid != hooked_hs_pid {
+                        for hook in &mut hs_hooks {
+                            if !hook.is_null() {
+                                unsafe {
+                                    let _ = UnhookWinEvent(*hook);
+                                }
+                                *hook = std::ptr::null_mut();
+                            }
+                        }
+                        hooked_hs_pid = target_hook_pid;
+                        if hooked_hs_pid != 0 {
+                            hs_hooks = unsafe {
+                                [
+                                    SetWinEventHook(
+                                        EVENT_SYSTEM_MINIMIZESTART,
+                                        EVENT_SYSTEM_MINIMIZEEND,
+                                        std::ptr::null_mut(),
+                                        Some(win_event_proc),
+                                        hooked_hs_pid,
+                                        0,
+                                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                                    ),
+                                    SetWinEventHook(
+                                        EVENT_OBJECT_LOCATIONCHANGE,
+                                        EVENT_OBJECT_LOCATIONCHANGE,
+                                        std::ptr::null_mut(),
+                                        Some(win_event_proc),
+                                        hooked_hs_pid,
+                                        0,
+                                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                                    ),
+                                ]
+                            };
                         }
                     }
-                    hooked_hs_pid = target_hook_pid;
-                    if hooked_hs_pid != 0 {
-                        hs_hooks = unsafe {
-                            [
-                                SetWinEventHook(
-                                    EVENT_SYSTEM_MINIMIZESTART,
-                                    EVENT_SYSTEM_MINIMIZEEND,
-                                    std::ptr::null_mut(),
-                                    Some(win_event_proc),
-                                    hooked_hs_pid,
-                                    0,
-                                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                                ),
-                                SetWinEventHook(
-                                    EVENT_OBJECT_LOCATIONCHANGE,
-                                    EVENT_OBJECT_LOCATIONCHANGE,
-                                    std::ptr::null_mut(),
-                                    Some(win_event_proc),
-                                    hooked_hs_pid,
-                                    0,
-                                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                                ),
-                            ]
-                        };
-                    }
-                }
 
-                let next_timer_ms = window_tracker_timer_ms(hs_now, loop_visible);
-                if timer_id != 0 && next_timer_ms != active_timer_ms {
-                    active_timer_ms = next_timer_ms;
-                    unsafe {
-                        let _ = SetTimer(std::ptr::null_mut(), timer_id, active_timer_ms, None);
-                    }
-                }
-                if unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } <= 0 {
-                    break;
-                }
-                let handle_msg = |m: &MSG| {
-                    if m.message != WM_TIMER && m.message != WM_TRACKER_WAKE {
+                    let next_timer_ms = window_tracker_timer_ms(hs_now, loop_visible);
+                    if timer_id != 0 && next_timer_ms != active_timer_ms {
+                        active_timer_ms = next_timer_ms;
                         unsafe {
-                            DispatchMessageW(m);
+                            let _ = SetTimer(std::ptr::null_mut(), timer_id, active_timer_ms, None);
                         }
                     }
-                };
-                handle_msg(&msg);
-                while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0
-                {
+                    if unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } <= 0 {
+                        break;
+                    }
+                    let handle_msg = |m: &MSG| {
+                        if m.message != WM_TIMER && m.message != WM_TRACKER_WAKE {
+                            unsafe {
+                                DispatchMessageW(m);
+                            }
+                        }
+                    };
                     handle_msg(&msg);
+                    while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) }
+                        != 0
+                    {
+                        handle_msg(&msg);
+                    }
+                    pending_fg_wake = TRACKER_WAKE.with(|c| {
+                        let (t, _, fg) = c.get();
+                        c.set((t, false, false));
+                        fg
+                    });
                 }
-                pending_fg_wake = TRACKER_WAKE.with(|c| {
-                    let (t, _, fg) = c.get();
-                    c.set((t, false, false));
-                    fg
-                });
-            }
 
-            if timer_id != 0 {
-                unsafe {
-                    let _ = KillTimer(std::ptr::null_mut(), timer_id);
+                if timer_id != 0 {
+                    unsafe {
+                        let _ = KillTimer(std::ptr::null_mut(), timer_id);
+                    }
                 }
-            }
-            for hook in std::iter::once(fg_hook)
-                .chain(hs_hooks)
-                .filter(|hook| !hook.is_null())
-            {
-                unsafe {
-                    let _ = UnhookWinEvent(hook);
+                for hook in std::iter::once(fg_hook)
+                    .chain(hs_hooks)
+                    .filter(|hook| !hook.is_null())
+                {
+                    unsafe {
+                        let _ = UnhookWinEvent(hook);
+                    }
                 }
-            }
-            TRACKER_WAKE.with(|c| c.set((0, false, false)));
-            WATCHED_HS_HWND.with(|c| c.set(0));
-            if !original_dpi_ctx.is_null() {
-                unsafe {
-                    let _ = SetThreadDpiAwarenessContext(original_dpi_ctx);
+                TRACKER_WAKE.with(|c| c.set((0, false, false)));
+                WATCHED_HS_HWND.with(|c| c.set(0));
+                if !original_dpi_ctx.is_null() {
+                    unsafe {
+                        let _ = SetThreadDpiAwarenessContext(original_dpi_ctx);
+                    }
                 }
-            }
-        });
+            });
 }
 
 #[cfg(not(windows))]
@@ -3975,6 +4194,7 @@ mod tests {
             start: None,
             combat_resolved: true,
             lookahead_revision,
+            estimated_combat_secs: None,
         }
     }
 
@@ -4633,7 +4853,7 @@ mod tests {
         assert_eq!(local.hp, 15);
 
         let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
-        let slot0 = leaderboard_slot_rects(game_rect)[0];
+        let slot0 = crate::hdt_overlay::leaderboard::leaderboard_slot_rects(game_rect)[0];
         let hovered = hovered_opponent(&ctx, game_rect, &live.overlay_state, Some(slot0.center()));
         assert!(
             hovered.is_some(),
@@ -4745,7 +4965,7 @@ mod tests {
         assert!(dummy_sim_rx.try_recv().is_err());
 
         let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
-        let slot0 = leaderboard_slot_rects(game_rect)[0];
+        let slot0 = crate::hdt_overlay::leaderboard::leaderboard_slot_rects(game_rect)[0];
         assert!(
             hovered_opponent(&ctx, game_rect, &live.overlay_state, Some(slot0.center())).is_none()
         );
@@ -5141,6 +5361,7 @@ mod tests {
             start: None,
             combat_resolved: false,
             lookahead_revision: 0,
+            estimated_combat_secs: None,
         };
         let sim = Simulation {
             completed: 9_996,
@@ -5201,5 +5422,469 @@ mod tests {
         assert!(parsed["win_pct"].as_f64().unwrap() > 73.0);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_completed_matches_increments_only_once_for_non_historical_live_game_over() {
+        let dir = std::env::temp_dir().join(format!(
+            "cinder_live_completed_match_count_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let db_path = dir.join("matches.sqlite3");
+        let log_path = dir.join("Power.log");
+        fs::write(&log_path, "").expect("touch log");
+
+        let shared = Arc::new(SharedRuntime::new(
+            &CinderConfig::default(),
+            db_path.clone(),
+            Arc::new(Vec::new()),
+        ));
+        let (sim_tx, _sim_rx) = std::sync::mpsc::channel();
+        let (audit_tx, _audit_rx) = std::sync::mpsc::channel();
+        let ctx = egui::Context::default();
+        let overlay_vp = overlay_viewport_id();
+        let mut store = Some(Store::open(&db_path).expect("open store"));
+        let mut seen_combats = HashMap::new();
+        let mut saved_rounds = 0_usize;
+
+        // 1. Historical replay of a finished match must NOT count as an active live game.
+        let mut saved_game_over = false;
+        let mut active_db_match_id = None;
+        let snap1 = test_snapshot_with_fights(1, Phase::GameOver, 10, None, Vec::new());
+        sync_snapshot_to_state(
+            &ctx,
+            overlay_vp,
+            &shared,
+            &sim_tx,
+            &audit_tx,
+            &mut store,
+            Some(&log_path),
+            &snap1,
+            true,
+            false,
+            true,
+            &mut seen_combats,
+            &mut saved_rounds,
+            &mut saved_game_over,
+            &mut active_db_match_id,
+        );
+        assert!(saved_game_over);
+        assert_eq!(shared.live_completed_matches.load(Ordering::Acquire), 0);
+
+        // 2. Startup catch-up (historical=false, live_event=false) must NOT count either.
+        saved_game_over = false;
+        active_db_match_id = None;
+        let snap2 = test_snapshot_with_fights(2, Phase::GameOver, 11, None, Vec::new());
+        sync_snapshot_to_state(
+            &ctx,
+            overlay_vp,
+            &shared,
+            &sim_tx,
+            &audit_tx,
+            &mut store,
+            Some(&log_path),
+            &snap2,
+            false,
+            false,
+            true,
+            &mut seen_combats,
+            &mut saved_rounds,
+            &mut saved_game_over,
+            &mut active_db_match_id,
+        );
+        assert!(saved_game_over);
+        assert_eq!(shared.live_completed_matches.load(Ordering::Acquire), 0);
+
+        // 3. Live completion (historical=false, live_event=true) increments once; repeat sync does not.
+        saved_game_over = false;
+        active_db_match_id = None;
+        let snap3 = test_snapshot_with_fights(3, Phase::GameOver, 12, None, Vec::new());
+        sync_snapshot_to_state(
+            &ctx,
+            overlay_vp,
+            &shared,
+            &sim_tx,
+            &audit_tx,
+            &mut store,
+            Some(&log_path),
+            &snap3,
+            false,
+            true,
+            true,
+            &mut seen_combats,
+            &mut saved_rounds,
+            &mut saved_game_over,
+            &mut active_db_match_id,
+        );
+        assert_eq!(shared.live_completed_matches.load(Ordering::Acquire), 1);
+
+        sync_snapshot_to_state(
+            &ctx,
+            overlay_vp,
+            &shared,
+            &sim_tx,
+            &audit_tx,
+            &mut store,
+            Some(&log_path),
+            &snap3,
+            false,
+            true,
+            true,
+            &mut seen_combats,
+            &mut saved_rounds,
+            &mut saved_game_over,
+            &mut active_db_match_id,
+        );
+        assert_eq!(shared.live_completed_matches.load(Ordering::Acquire), 1);
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tech_scan_filters_out_unobtainable_tiers_for_current_and_next_turn() {
+        use bg_sim_core::{Minion as SimCoreMinion, Scenario, Warband};
+
+        let mk_pool_card = |id: &str, name: &str, tier: u8, attack: i32, health: i32| Card {
+            dbf_id: 1,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: "MINION".to_owned(),
+            tier: Some(tier),
+            attack: Some(attack),
+            health: Some(health),
+            cost: None,
+            pool_minion: true,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: Vec::new(),
+            mechanics: Vec::new(),
+        };
+        let mut cards = vec![
+            mk_pool_card("BG23_318", "Leeroy the Reckless", 5, 6, 2),
+            mk_pool_card("BGS_131", "Deadly Spore", 3, 1, 1),
+            mk_pool_card("BG25_016", "Sin'dorei Straight Shot", 4, 3, 4),
+            mk_pool_card("BG36_620", "Boom-in-a-Box", 4, 5, 10),
+        ];
+        cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let scenario_at_tier = |tier: u8| Scenario {
+            friendly: Warband {
+                tavern_tier: tier,
+                hero_health: 30,
+                minions: vec![
+                    SimCoreMinion {
+                        attack: 2,
+                        health: 2,
+                        tier: 1,
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 4,
+                        health: 4,
+                        tier: 1,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            opponent: Warband {
+                tavern_tier: 3,
+                hero_health: 30,
+                minions: vec![SimCoreMinion {
+                    attack: 6,
+                    health: 20,
+                    tier: 3,
+                    keywords: vec![Keyword::Taunt],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+
+        let sim_gen = AtomicU64::new(1);
+
+        // Turn 1 (Tavern Tier 1 -> max reachable tier 2): cannot suggest T3-T5 cards or Divine Shield.
+        let t1 = run_tech_scan(
+            &scenario_at_tier(1),
+            StartMode::PreCombat,
+            0,
+            0.0,
+            7,
+            &cards,
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            t1.iter()
+                .all(|s| s.card_id.is_none() && s.add_keyword.as_deref() != Some("DIVINE_SHIELD")),
+            "Tier 1 scan must exclude T3+ tech and Divine Shield, got: {t1:?}"
+        );
+
+        // Tier 2 -> max reachable tier 3: Deadly Spore (T3) is allowed, T4/T5 still blocked.
+        let t2 = run_tech_scan(
+            &scenario_at_tier(2),
+            StartMode::PreCombat,
+            0,
+            0.0,
+            7,
+            &cards,
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            t2.iter().any(|s| s.card_id.as_deref() == Some("BGS_131")),
+            "Tier 2 scan should include next-turn T3 Deadly Spore, got: {t2:?}"
+        );
+        assert!(
+            t2.iter().all(|s| !matches!(
+                s.card_id.as_deref(),
+                Some("BG23_318" | "BG25_016" | "BG36_620")
+            )),
+            "Tier 2 scan must exclude T4/T5 tech, got: {t2:?}"
+        );
+
+        // Tier 4 -> max reachable tier 5: Leeroy (T5) is eligible and winning against 6/8.
+        let t4 = run_tech_scan(
+            &scenario_at_tier(4),
+            StartMode::PreCombat,
+            0,
+            0.0,
+            7,
+            &cards,
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            t4.iter().any(|s| s.card_id.as_deref() == Some("BG23_318")),
+            "Tier 4 scan should allow T5 Leeroy on next turn, got: {t4:?}"
+        );
+    }
+
+    #[test]
+    fn indeterminate_trials_are_not_double_subtracted_across_all_conversions() {
+        use bg_sim_core::{DamageBin, DamageSummary, Simulation, observed};
+
+        let make_sim = |completed, indeterminate, wins, ties, losses| Simulation {
+            completed,
+            indeterminate,
+            wins,
+            ties,
+            losses,
+            lethal: wins / 6,
+            death: 0,
+            exact: false,
+            budget_reached: false,
+            converged: false,
+            win_margin_95_percentage_points: None,
+            elapsed_ms: 1.0,
+            worst_loss_trial: None,
+            worst_loss_damage: None,
+            best_win_trial: None,
+            best_win_damage: None,
+            first_attacker: Default::default(),
+            second_attacker: Default::default(),
+            damage: DamageSummary {
+                mean: None,
+                minimum: None,
+                maximum: None,
+                p10: None,
+                p90: None,
+                distribution: vec![
+                    DamageBin {
+                        damage: 5,
+                        trials: wins,
+                    },
+                    DamageBin {
+                        damage: 0,
+                        trials: ties,
+                    },
+                    DamageBin {
+                        damage: -5,
+                        trials: losses,
+                    },
+                ],
+            },
+        };
+
+        let sim = make_sim(90, 10, 54, 18, 18);
+        let sum = SimSummary::from_simulation(&sim, 1, false, Vec::new());
+        assert!((sum.win_pct - 60.0).abs() < 1e-4);
+        assert!((sum.tie_pct - 20.0).abs() < 1e-4);
+        assert!((sum.loss_pct - 20.0).abs() < 1e-4);
+
+        let est = observed::Estimate {
+            simulation: sim,
+            cards_absent_from_catalog: 0,
+            minions_with_unmodeled_effects: 0,
+            coverage_warnings: Vec::new(),
+            unsupported_effects: Vec::new(),
+        };
+        let ov = estimate_to_overlay_odds(&est, true);
+        assert!((ov.win_pct - 60.0).abs() < 1e-4);
+        assert!((ov.tie_pct - 20.0).abs() < 1e-4);
+        assert!((ov.loss_pct - 20.0).abs() < 1e-4);
+
+        let row = estimate_to_round_odds_row(1, true, &est);
+        assert!((row.win_pct - 60.0).abs() < 1e-4);
+        assert!((row.tie_pct - 20.0).abs() < 1e-4);
+        assert!((row.loss_pct - 20.0).abs() < 1e-4);
+
+        let zero_resolved = observed::Estimate {
+            simulation: make_sim(0, 10, 0, 0, 0),
+            cards_absent_from_catalog: 0,
+            minions_with_unmodeled_effects: 0,
+            coverage_warnings: Vec::new(),
+            unsupported_effects: Vec::new(),
+        };
+        let ov0 = estimate_to_overlay_odds(&zero_resolved, true);
+        assert_eq!((ov0.win_pct, ov0.tie_pct, ov0.loss_pct), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn duos_live_snapshot_is_ignored_without_saving_or_dispatching_odds() {
+        let dir = std::env::temp_dir().join(format!(
+            "cinder_duos_disable_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("matches.sqlite3");
+        let log_path = dir.join("Power.log");
+        fs::write(&log_path, "").unwrap();
+
+        let ctx = egui::Context::default();
+        let shared = Arc::new(SharedRuntime::new(
+            &CinderConfig::default(),
+            db_path.clone(),
+            Arc::new(Vec::new()),
+        ));
+        let (sim_tx, sim_rx) = std::sync::mpsc::channel();
+        let (audit_tx, audit_rx) = std::sync::mpsc::channel();
+        let mut store = Some(Store::open(&db_path).unwrap());
+        let mut seen_combats = HashMap::new();
+        let mut saved_rounds = 0_usize;
+        let mut saved_game_over = false;
+        let mut active_db_match_id = None;
+
+        let f1 = test_combat(1, Vec::new(), Vec::new(), 15);
+        let mut snap = test_snapshot_with_fights(1, Phase::Combat, 4, None, vec![f1]);
+        snap.mode = "Duos".to_owned();
+        snap.teammate = Some(bg_state_engine::Teammate::default());
+
+        sync_snapshot_to_state(
+            &ctx,
+            overlay_viewport_id(),
+            &shared,
+            &sim_tx,
+            &audit_tx,
+            &mut store,
+            Some(&log_path),
+            &snap,
+            false,
+            true,
+            true,
+            &mut seen_combats,
+            &mut saved_rounds,
+            &mut saved_game_over,
+            &mut active_db_match_id,
+        );
+
+        assert!(
+            sim_rx.try_recv().is_err(),
+            "Duos must not dispatch LiveCombat"
+        );
+        assert!(audit_rx.try_recv().is_err(), "Duos must not enqueue audits");
+        assert!(active_db_match_id.is_none());
+        assert!(store.as_ref().unwrap().load_summaries().unwrap().is_empty());
+        let live = shared.live.read().unwrap();
+        assert!(live.active_match_record.is_none());
+        assert_eq!(*live.overlay_state, empty_overlay_state());
+
+        drop(live);
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_tech_scan_offers_mantid_queen_only_in_season_15() {
+        let base = |season_15| bg_sim_core::Scenario {
+            friendly: bg_sim_core::Warband {
+                tavern_tier: 6,
+                hero_health: 30,
+                minions: vec![bg_sim_core::Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                }],
+                effects: bg_sim_core::CombatEffects {
+                    season_15,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            opponent: bg_sim_core::Warband {
+                tavern_tier: 6,
+                hero_health: 30,
+                minions: vec![bg_sim_core::Minion {
+                    attack: 1,
+                    health: 30,
+                    tier: 6,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+        let sim_gen = AtomicU64::new(0);
+        let s14 = run_tech_scan(
+            &base(false),
+            StartMode::PreCombat,
+            0,
+            0.0,
+            1,
+            &[],
+            false,
+            &sim_gen,
+            0,
+        )
+        .expect("tech scan should complete");
+        assert!(
+            !s14.iter().any(|s| s.card_id.as_deref() == Some("BG22_402")),
+            "Mantid Queen should not be offered outside Season 15"
+        );
+
+        let s15 = run_tech_scan(
+            &base(true),
+            StartMode::PreCombat,
+            0,
+            0.0,
+            1,
+            &[],
+            false,
+            &sim_gen,
+            0,
+        )
+        .expect("tech scan should complete");
+        assert!(
+            s15.iter().any(|s| s.card_id.as_deref() == Some("BG22_402")),
+            "Mantid Queen should be suggested in Season 15: {s15:?}"
+        );
     }
 }

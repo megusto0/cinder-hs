@@ -3,6 +3,7 @@ mod fight;
 pub mod observed;
 pub mod relevance;
 mod rules;
+pub mod season_15;
 pub mod support;
 
 use anyhow::{Result, ensure};
@@ -31,6 +32,482 @@ pub enum Keyword {
     Cleave,
     TorethShield,
     ImmuneWhileAttacking,
+    Resilient,
+}
+
+const SEASON_15_BONUS_KEYWORDS: [Keyword; 6] = [
+    Keyword::Taunt,
+    Keyword::DivineShield,
+    Keyword::Reborn,
+    Keyword::Windfury,
+    Keyword::Venomous,
+    Keyword::Resilient,
+];
+
+/// Apply 37.2 rules and printed values while preserving current board stats.
+pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
+    let changes = season_15::card_changes(card_id, minion.golden);
+    if let Some(tier) = changes.tier {
+        minion.tier = tier;
+    }
+    if let Some(attack) = changes.attack {
+        if minion.reborn_attack.is_none() || minion.reborn_attack == minion.base_attack {
+            minion.reborn_attack = Some(attack);
+        }
+        minion.base_attack = Some(attack);
+    }
+    if let Some(health) = changes.health {
+        minion.base_health = Some(health);
+    }
+
+    let copies = if season_15::is_golden_card_id(card_id, minion.golden) {
+        NonZeroU8::new(2).unwrap()
+    } else {
+        NonZeroU8::MIN
+    };
+    match card_id {
+        "BG22_402" | "BG22_402_G" => {
+            minion.start_of_combat_rule = Some(StartOfCombatRule::MantidQueen {
+                rolls_per_tribe: copies,
+            });
+        }
+        "BG26_800" | "BG26_800_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                attack: 0,
+                health: i32::from(copies.get()),
+                tier: 1,
+                count: 2,
+                tribes: vec![Tribe::Beast],
+                keywords: vec![Keyword::Taunt],
+                ..Deathrattle::default()
+            });
+        }
+        "BGS_018" | "TB_BaconUps_085" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::BuffBeastsThisCombat {
+                    attack: 5 * u16::from(copies.get()),
+                    health: 5 * u16::from(copies.get()),
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG34_Giant_362" | "BG34_Giant_362_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::CastGoldrinnBlessing {
+                    count: NonZeroU8::new(2 * copies.get()).unwrap(),
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG33_884" | "BG33_884_G" => {
+            minion.on_friendly_attack = Some(OnFriendlyAttackEffect::RallyWarbandBloodGems {
+                gems: NonZeroU8::new(3 * copies.get()).unwrap(),
+            });
+        }
+        "BGS_121" | "TB_BaconUps_165" => {
+            minion.has_battlecry = false;
+            minion.battlecry_effect = None;
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::GainRandomElemental { count: copies }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG36_854" | "BG36_854_G" | "BG37_016" | "BG37_016_G" => {
+            minion.tier = 4;
+            minion.has_battlecry = true;
+            minion.battlecry_effect = Some(BattlecryEffect::GainHandCards { count: copies });
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::GainHandCards { count: copies }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG31_301" | "BG31_301_G" => {
+            minion.has_battlecry = false;
+            minion.battlecry_effect = None;
+        }
+        "BG33_826" | "BG33_826_G" => {
+            minion.on_tavern_spell_cast = Some(OnTavernSpellEffect::BuffPirates {
+                attack: 3 * u16::from(copies.get()),
+                health: 2 * u16::from(copies.get()),
+            });
+        }
+        "BG35_602" | "BG35_602_G" => {
+            let step = 2 * u16::from(copies.get());
+            let bonus = match minion.on_summon {
+                Some(OnSummonEffect::LurkingLeviathan {
+                    bonus,
+                    step: previous,
+                }) if bonus != i32::from(previous) => bonus,
+                _ => i32::from(step),
+            };
+            minion.on_summon = Some(OnSummonEffect::LurkingLeviathan { bonus, step });
+        }
+        "BG30_129" | "BG30_129_G" => {
+            let bonus = 2 * u16::from(copies.get());
+            minion.on_excess_summon = Some(OnExcessSummonEffect::BuffWarband {
+                attack: bonus,
+                health: bonus,
+            });
+        }
+        "BG30_124" | "BG30_124_G" => {
+            minion.on_summon = Some(OnSummonEffect::BuffSelfOnUndeadSummon { scale: copies });
+        }
+        "BG36_116" | "BG36_116_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                attack: 1,
+                health: 1,
+                tier: 1,
+                count: copies.get(),
+                tribes: vec![Tribe::Aberration],
+                friendly_attack_buff: i32::from(copies.get()),
+                ..Deathrattle::default()
+            });
+        }
+        "BG36_113" | "BG36_113_G" if !minion.keywords.contains(&Keyword::Taunt) => {
+            minion.keywords.push(Keyword::Taunt);
+        }
+        "BG37_005" | "BG37_005_G" | "BG37_006" | "BG37_006_G" | "BG37_Giant_532"
+        | "BG37_Giant_532_G" => {
+            if !minion.keywords.contains(&Keyword::Resilient) {
+                minion.keywords.push(Keyword::Resilient);
+            }
+            if matches!(card_id, "BG37_006" | "BG37_006_G") {
+                minion.on_attacked = Some(OnAttackedEffect::GainHandCards { count: copies });
+            }
+        }
+        "BG37_008" | "BG37_008_G" => {
+            if !minion.keywords.contains(&Keyword::Taunt) {
+                minion.keywords.push(Keyword::Taunt);
+            }
+            if !minion.keywords.contains(&Keyword::Resilient) {
+                minion.keywords.push(Keyword::Resilient);
+            }
+            if minion.combat_mission.is_none() {
+                minion.combat_mission = Some(CombatMission {
+                    event: CombatMissionEvent::Attacked,
+                    remaining: 5,
+                    reward: CombatMissionReward::GainHandCards { count: copies },
+                });
+            }
+        }
+        "BG37_180" | "BG37_180_G" => {
+            if !minion.keywords.contains(&Keyword::DivineShield) {
+                minion.keywords.push(Keyword::DivineShield);
+            }
+            if minion.combat_mission.is_none() {
+                minion.combat_mission = Some(CombatMission {
+                    event: CombatMissionEvent::FriendlyShieldLost,
+                    remaining: 5,
+                    reward: CombatMissionReward::GainHandCards {
+                        count: NonZeroU8::new(2 * copies.get()).unwrap(),
+                    },
+                });
+            }
+        }
+        "BG37_042" | "BG37_042_G" if minion.combat_mission.is_none() => {
+            minion.combat_mission = Some(CombatMission {
+                event: CombatMissionEvent::FriendlyDeath,
+                remaining: 18,
+                reward: CombatMissionReward::ImproveUndeadAttack {
+                    attack: 10 * u16::from(copies.get()),
+                },
+            });
+        }
+        "BG37_863" | "BG37_863_G" if minion.combat_mission.is_none() => {
+            minion.combat_mission = Some(CombatMission {
+                event: CombatMissionEvent::DamageTaken,
+                remaining: 20,
+                reward: CombatMissionReward::GainHandCards { count: copies },
+            });
+        }
+        "BG37_324" | "BG37_324_G" if minion.combat_mission.is_none() => {
+            minion.combat_mission = Some(CombatMission {
+                event: CombatMissionEvent::DamageDealt,
+                remaining: 60,
+                reward: CombatMissionReward::GainHandCards { count: copies },
+            });
+        }
+        "BG37_018" | "BG37_018_G" => {
+            minion.start_of_combat_rule = Some(StartOfCombatRule::PrototypeBuilder);
+        }
+        "BG37_Giant_172" | "BG37_Giant_172_G" => {
+            minion.start_of_combat_rule = Some(StartOfCombatRule::AdjacentMultiHitShields {
+                extra_hits: NonZeroU8::new(if copies.get() > 1 { 3 } else { 2 }).unwrap(),
+            });
+        }
+        "BG37_176" | "BG37_176_G" => {
+            if !minion.keywords.contains(&Keyword::DivineShield) {
+                minion.keywords.push(Keyword::DivineShield);
+            }
+            minion.shield_prevented_attack_mult = copies.get();
+        }
+        "BG37_014" | "BG37_014_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::BuffElementalsByPlayed {
+                    base: 2 * u16::from(copies.get()),
+                    per_elemental: u16::from(copies.get()),
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG37_330" | "BG37_330_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::SummonBeastByTavernSpells {
+                    base: 2 * u16::from(copies.get()),
+                    per_spell: 2 * u16::from(copies.get()),
+                    tier: 1,
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG37_049" | "BG37_049_G" => {
+            minion.on_summon = Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
+                base: 3 * u16::from(copies.get()),
+                per_discard: u16::from(copies.get()),
+            });
+        }
+        "BG37_Giant_528" | "BG37_Giant_528_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::BuffDeityByDiscards {
+                    base: 4 * u16::from(copies.get()),
+                    per_discard: u16::from(copies.get()),
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG37_050" | "BG37_050_G" => {
+            minion.on_summon = Some(OnSummonEffect::BuffSelfAndDeityOnAberration {
+                attack: 2 * u16::from(copies.get()),
+                health: u16::from(copies.get()),
+            });
+        }
+        "BG37_876" | "BG37_876_G" => {
+            minion.on_friendly_death =
+                Some(OnFriendlyDeathEffect::ImproveUndeadAttackOnDeathrattle {
+                    attack: 2 * u16::from(copies.get()),
+                });
+        }
+        "BG37_181" | "BG37_181_G" => {
+            if !minion.keywords.contains(&Keyword::DivineShield) {
+                minion.keywords.push(Keyword::DivineShield);
+            }
+            minion.on_lose_shield = Some(OnLoseShieldEffect::GainDivineShieldOnOther);
+        }
+        "BG37_019" | "BG37_019_G" => {
+            minion.on_lose_shield = Some(OnLoseShieldEffect::BuffWarband {
+                attack: u16::from(copies.get()),
+                health: u16::from(copies.get()),
+            });
+        }
+        "BG37_510" | "BG37_510_G" => {
+            minion.avenge = Some(Avenge {
+                deaths: NonZeroU8::new(4).unwrap(),
+                effect: AvengeEffect::DamageHighestHealthEnemyByAttack,
+            });
+        }
+        "BG37_054" | "BG37_054_G" => {
+            minion.avenge = Some(Avenge {
+                deaths: NonZeroU8::new(3).unwrap(),
+                effect: AvengeEffect::BuffDeity {
+                    attack: 7 * u16::from(copies.get()),
+                    health: 7 * u16::from(copies.get()),
+                },
+            });
+        }
+        "BG37_Giant_531" | "BG37_Giant_531_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::GiveMaxStatsToDeity {
+                    multiplier: copies,
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG37_051" | "BG37_051_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::SummonTentaclesWithOwnAttack {
+                    count: NonZeroU8::new(2 * copies.get()).unwrap(),
+                    attack_multiplier: NonZeroU8::MIN,
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG37_Giant_894" | "BG37_Giant_894_G" => {
+            minion.deathrattle = Some(Deathrattle {
+                count: 0,
+                friendly_effect: Some(FriendlyDeathrattle::BuffEachTribe {
+                    attack: 2 * u16::from(copies.get()),
+                    health: 2 * u16::from(copies.get()),
+                }),
+                ..Deathrattle::default()
+            });
+        }
+        "BG37_Giant_521" | "BG37_Giant_521_G" => {
+            minion.on_ally_stat_gain =
+                Some(OnAllyStatGainEffect::SelfStatsToDeity { multiplier: copies });
+        }
+        "BG37_Giant_534" | "BG37_Giant_534_G" => {
+            minion.start_of_combat_rule =
+                Some(StartOfCombatRule::GainDeityStats { multiplier: copies });
+        }
+        "BG37_182" | "BG37_182_G" => {
+            if !minion.keywords.contains(&Keyword::Taunt) {
+                minion.keywords.push(Keyword::Taunt);
+            }
+            minion.on_attacked = Some(OnAttackedEffect::ShieldOther { count: copies });
+        }
+        "BG37_Giant_303" | "BG37_Giant_303_G" => {
+            minion.on_friendly_attack =
+                Some(OnFriendlyAttackEffect::CastGoldrinnBlessing { count: copies });
+        }
+        "BG37_039" | "BG37_039_G" => {
+            let bonus = 10 * u16::from(copies.get());
+            minion.on_excess_summon = Some(OnExcessSummonEffect::BuffHighestHealthAlly {
+                attack: bonus,
+                health: bonus,
+            });
+        }
+        "BG37_034" | "BG37_034_G" => {
+            minion.on_bonus_keyword_gained =
+                Some(OnBonusKeywordGainedEffect::PlayWarbandBloodGems {
+                    count: NonZeroU8::new(2 * copies.get()).unwrap(),
+                });
+        }
+        "BG37_887" | "BG37_887_G" => {
+            minion.on_bonus_keyword_gained = Some(OnBonusKeywordGainedEffect::BuffSelf {
+                attack: 3 * u16::from(copies.get()),
+                health: 4 * u16::from(copies.get()),
+            });
+        }
+        "BG37_888" | "BG37_888_G" => {
+            minion.on_bonus_keyword_gained = Some(OnBonusKeywordGainedEffect::BuffWarband {
+                attack: 6 * u16::from(copies.get()),
+                health: 6 * u16::from(copies.get()),
+            });
+        }
+        "BG34_Giant_680" | "BG34_Giant_680_G" => {
+            minion.rally = Some(RallyEffect::GainDivineShieldIfGoldenCount {
+                min_golden: NonZeroU8::MIN,
+            });
+        }
+        _ => {}
+    }
+    if let Some(golden) = &mut minion.golden_upgrade {
+        let changes = season_15::card_changes(card_id, true);
+        golden.attack = changes.attack.unwrap_or(golden.attack);
+        golden.health = changes.health.unwrap_or(golden.health);
+        apply_season_15_card_rules(card_id, golden);
+    }
+}
+
+/// Returns `true` for Season 15 cards whose combat rules are implemented directly in
+/// `apply_season_15_card_rules`.
+pub fn has_season_15_combat_rule(card_id: &str) -> bool {
+    matches!(
+        card_id,
+        "BG22_402"
+            | "BG22_402_G"
+            | "BG26_800"
+            | "BG26_800_G"
+            | "BGS_018"
+            | "TB_BaconUps_085"
+            | "BG34_Giant_362"
+            | "BG34_Giant_362_G"
+            | "BG33_884"
+            | "BG33_884_G"
+            | "BGS_121"
+            | "TB_BaconUps_165"
+            | "BG36_854"
+            | "BG36_854_G"
+            | "BG37_016"
+            | "BG37_016_G"
+            | "BG33_826"
+            | "BG33_826_G"
+            | "BG35_602"
+            | "BG35_602_G"
+            | "BG30_129"
+            | "BG30_129_G"
+            | "BG30_124"
+            | "BG30_124_G"
+            | "BG36_116"
+            | "BG36_116_G"
+            | "BG37_005"
+            | "BG37_005_G"
+            | "BG37_006"
+            | "BG37_006_G"
+            | "BG37_008"
+            | "BG37_008_G"
+            | "BG37_180"
+            | "BG37_180_G"
+            | "BG37_034"
+            | "BG37_034_G"
+            | "BG37_039"
+            | "BG37_039_G"
+            | "BG37_042"
+            | "BG37_042_G"
+            | "BG37_863"
+            | "BG37_863_G"
+            | "BG37_324"
+            | "BG37_324_G"
+            | "BG37_018"
+            | "BG37_018_G"
+            | "BG37_Giant_172"
+            | "BG37_Giant_172_G"
+            | "BG37_176"
+            | "BG37_176_G"
+            | "BG37_014"
+            | "BG37_014_G"
+            | "BG37_330"
+            | "BG37_330_G"
+            | "BG37_049"
+            | "BG37_049_G"
+            | "BG37_Giant_528"
+            | "BG37_Giant_528_G"
+            | "BG37_050"
+            | "BG37_050_G"
+            | "BG37_876"
+            | "BG37_876_G"
+            | "BG37_887"
+            | "BG37_887_G"
+            | "BG37_888"
+            | "BG37_888_G"
+            | "BG37_181"
+            | "BG37_181_G"
+            | "BG37_182"
+            | "BG37_182_G"
+            | "BG37_Giant_303"
+            | "BG37_Giant_303_G"
+            | "BG37_510"
+            | "BG37_510_G"
+            | "BG37_054"
+            | "BG37_054_G"
+            | "BG37_Giant_531"
+            | "BG37_Giant_531_G"
+            | "BG37_051"
+            | "BG37_051_G"
+            | "BG37_Giant_521"
+            | "BG37_Giant_521_G"
+            | "BG37_Giant_534"
+            | "BG37_Giant_534_G"
+            | "BG37_Giant_532"
+            | "BG37_Giant_532_G"
+            | "BG34_Giant_680"
+            | "BG34_Giant_680_G"
+            | "BGFYM_000"
+            | "BGFYM_000_G"
+            | "BGFYM_009"
+            | "BGFYM_009_G"
+            | "BGFYM_011"
+            | "BGFYM_011_G"
+    )
 }
 
 impl Keyword {
@@ -93,9 +570,15 @@ pub struct Minion {
     pub on_summon: Option<OnSummonEffect>,
     #[serde(default)]
     pub on_friendly_attack: Option<OnFriendlyAttackEffect>,
+    pub on_attacked: Option<OnAttackedEffect>,
+    pub combat_mission: Option<CombatMission>,
+    pub on_bonus_keyword_gained: Option<OnBonusKeywordGainedEffect>,
+    pub on_excess_summon: Option<OnExcessSummonEffect>,
     #[serde(default)]
     pub on_friendly_death: Option<OnFriendlyDeathEffect>,
     pub on_lose_shield: Option<OnLoseShieldEffect>,
+    #[serde(default)]
+    pub shield_prevented_attack_mult: u8,
     #[serde(default)]
     pub on_take_damage: Option<OnTakeDamageEffect>,
     #[serde(default)]
@@ -222,6 +705,10 @@ pub enum CombatStatDoubler {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnTavernSpellEffect {
+    BuffPirates {
+        attack: u16,
+        health: u16,
+    },
     BuffWarband {
         attack: u16,
         health: u16,
@@ -323,18 +810,24 @@ pub enum OnRebornEffect {
 pub enum OnSummonEffect {
     BananaSlamma { multiplier: NonZeroU8 },
     LurkingLeviathan { bonus: i32, step: u16 },
+    BuffSummonedAberrationByDiscards { base: u16, per_discard: u16 },
+    BuffSelfAndDeityOnAberration { attack: u16, health: u16 },
     StalwartKodo { multiplier: NonZeroU8, charges: u8 },
     BabyYShaarj { attack: u16, health: u16 },
     ManyWhelps { attack: u16, health: u16 },
     Tamuzo { multiplier: NonZeroU8 },
+    BuffSelfOnUndeadSummon { scale: NonZeroU8 },
+    DeflectOBot { attack: u16 },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnFriendlyAttackEffect {
     ProdigiousTusker { gems: NonZeroU8 },
+    RallyWarbandBloodGems { gems: NonZeroU8 },
     RoaringRecruiter { attack: u16, health: u16 },
     CageGnawer { attack: u16, health: u16 },
+    CastGoldrinnBlessing { count: NonZeroU8 },
     RavagingScorpid { attack: u16, health: u16 },
     Deathstrider { repeats: NonZeroU8 },
     Devolitionist { multiplier: NonZeroU8 },
@@ -343,10 +836,61 @@ pub enum OnFriendlyAttackEffect {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum OnAttackedEffect {
+    ShieldOther { count: NonZeroU8 },
+    GainHandCards { count: NonZeroU8 },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CombatMission {
+    pub event: CombatMissionEvent,
+    /// Progress still needed when the scenario starts. Zero means already completed.
+    pub remaining: u16,
+    pub reward: CombatMissionReward,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CombatMissionEvent {
+    Attacked,
+    FriendlyShieldLost,
+    FriendlyDeath,
+    DamageTaken,
+    StrikeDamageDealt,
+    DamageDealt,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CombatMissionReward {
+    GainHandCards { count: NonZeroU8 },
+    ImproveUndeadAttack { attack: u16 },
+    GainDivineShield,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum OnBonusKeywordGainedEffect {
+    BuffWarband { attack: u16, health: u16 },
+    BuffSelf { attack: u16, health: u16 },
+    PlayWarbandBloodGems { count: NonZeroU8 },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum OnExcessSummonEffect {
+    BuffWarband { attack: u16, health: u16 },
+    BuffHighestHealthAlly { attack: u16, health: u16 },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnFriendlyDeathEffect {
     RotHideGnoll { attack: u16 },
     Monstrosity { multiplier: NonZeroU8 },
     ShadowyConstruct { charges: u8 },
+    ImproveUndeadAttackOnDeathrattle { attack: u16 },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -354,7 +898,15 @@ pub enum OnFriendlyDeathEffect {
 pub enum OnLoseShieldEffect {
     /// Hopebringer: permanently improves this minion's Start-of-Combat buff when a friendly
     /// minion loses Divine Shield (applies in the current fight only if SoC has not fired yet).
-    ImprovePendingStartOfCombat { attack: u16, health: u16 },
+    ImprovePendingStartOfCombat {
+        attack: u16,
+        health: u16,
+    },
+    GainDivineShieldOnOther,
+    BuffWarband {
+        attack: u16,
+        health: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -375,14 +927,26 @@ pub enum OnFriendlyKillEffect {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnAllyStatGainEffect {
+    SelfStatsToDeity {
+        multiplier: NonZeroU8,
+    },
     /// Sinestra: whenever a friendly minion gains Attack in combat, give it +health.
-    BuffAttackerHealthOnAttackGain { health: u16 },
+    BuffAttackerHealthOnAttackGain {
+        health: u16,
+    },
     /// Tentacle of C'Thun: after a different friendly minion gains stats, gain +attack/+health.
-    BuffSelfOnOtherStatGain { attack: u16, health: u16 },
+    BuffSelfOnOtherStatGain {
+        attack: u16,
+        health: u16,
+    },
     /// Mishmash: whenever your Amalgam gains stats, this gains them N times.
-    MirrorAmalgamStatGain { multiplier: NonZeroU8 },
+    MirrorAmalgamStatGain {
+        multiplier: NonZeroU8,
+    },
     /// Titanic Guardian: whenever a different minion in hand or board gains Health, gain N× it.
-    MirrorOtherHealthGain { multiplier: NonZeroU8 },
+    MirrorOtherHealthGain {
+        multiplier: NonZeroU8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -470,6 +1034,16 @@ pub enum StartOfCombat {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum StartOfCombatRule {
+    PrototypeBuilder,
+    MantidQueen {
+        rolls_per_tribe: NonZeroU8,
+    },
+    AdjacentMultiHitShields {
+        extra_hits: NonZeroU8,
+    },
+    GainDeityStats {
+        multiplier: NonZeroU8,
+    },
     BuffTribe {
         tribe: Tribe,
         attack: u16,
@@ -519,8 +1093,6 @@ pub enum StartOfCombatRule {
         other_only: bool,
         kind: GrantedDeathrattleKind,
     },
-    /// Worship: gain the stats of your Deity.
-    GainDeityStats,
     /// Jaws of Death: trigger this minion's Deathrattles.
     TriggerOwnDeathrattles,
     /// Admiration: gain the Attack of the minion to the left.
@@ -570,6 +1142,9 @@ pub enum GrantedDeathrattleKind {
     SummonScallywag { golden: bool },
     SkyPirate { golden: bool },
     Leapfrogger { attack: u16, health: u16 },
+    SummonNightmare { golden: bool },
+    GrantNightmare { golden: bool },
+    Replicator { golden: bool },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -582,6 +1157,7 @@ pub enum SpaceSummon {
     LockAndLoadSaved { saved_idx: u8 },
     SavedExactCopy { saved_idx: u8 },
     AncestralAutomaton { bonus: (i32, i32) },
+    PrototypeAutomaton { builder_serial: u16 },
     Amalgam5050,
 }
 
@@ -874,6 +1450,12 @@ pub enum AvengeEffect {
     GainHandCards {
         count: NonZeroU8,
     },
+    /// Deathrattle: deal 1 damage 3 times; any enemy surviving with >= 3 dmg takes extra hits.
+    DamageHighestHealthEnemyByAttack,
+    BuffDeity {
+        attack: u16,
+        health: u16,
+    },
     /// Lichling Hoarder: add `count` plain copy of a starting warband minion to hand.
     GainStartingCopy {
         count: NonZeroU8,
@@ -960,6 +1542,30 @@ impl Default for Deathrattle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FriendlyDeathrattle {
+    BuffDeityByDiscards {
+        base: u16,
+        per_discard: u16,
+    },
+    GiveMaxStatsToDeity {
+        multiplier: NonZeroU8,
+    },
+    SummonTentaclesWithOwnAttack {
+        count: NonZeroU8,
+        attack_multiplier: NonZeroU8,
+    },
+    BuffEachTribe {
+        attack: u16,
+        health: u16,
+    },
+    BuffElementalsByPlayed {
+        base: u16,
+        per_elemental: u16,
+    },
+    SummonBeastByTavernSpells {
+        base: u16,
+        per_spell: u16,
+        tier: u8,
+    },
     ImproveUndeadAttack {
         attack: u16,
     },
@@ -998,6 +1604,9 @@ pub enum FriendlyDeathrattle {
     BuffBeastsThisCombat {
         attack: u16,
         health: u16,
+    },
+    CastGoldrinnBlessing {
+        count: NonZeroU8,
     },
     /// Tasty Lobster: give a random friendly Beast +(2/4)*(level+1)/+(1/2)*(level+1) and improve future lobsters.
     TastyLobster {
@@ -1124,6 +1733,10 @@ pub enum FriendlyDeathrattle {
     GainRandomTier6 {
         count: NonZeroU8,
     },
+    /// Gentle Djinni: add random Elementals from the combat shop pool.
+    GainRandomElemental {
+        count: NonZeroU8,
+    },
     /// Draconic Warden: add `count` random Chromadrakes to hand.
     GainRandomChromadrake {
         count: NonZeroU8,
@@ -1158,9 +1771,23 @@ pub enum FriendlyDeathrattle {
     SummonDeadAberrations {
         count: NonZeroU8,
     },
-    /// Rylak Metalhead: trigger Battlecry of an adjacent minion (or both adjacent when golden).
+    /// Rylak Metalhead / Timewarped Rylak: trigger Battlecry of an adjacent minion (or both adjacent).
     TriggerAdjacentBattlecry {
         both_neighbors: bool,
+    },
+    /// Golden Timewarped Rylak: trigger Battlecries of adjacent minions twice.
+    TriggerAdjacentBattlecryTwice,
+    /// Three Lil' Quilboar: play Blood Gems on all friendly Quilboar.
+    PlayBloodGemsOnQuilboars {
+        gems: NonZeroU8,
+    },
+    /// Timewarped Nightmare: give a different friendly Undead "Deathrattle: Summon a Timewarped Nightmare."
+    GrantUndeadNightmare {
+        golden: bool,
+    },
+    /// Timewarped Replicator: discard your 2 right-most hand cards to summon a Timewarped Replicator.
+    DiscardTwoSummonReplicator {
+        golden: bool,
     },
     /// Shifty Snake / Grave Narrator: teammate hand add (no direct effect on this board).
     TeammateGainCard,
@@ -1177,10 +1804,21 @@ pub enum DeityKind {
     /// Deathrattle: summon the first 2 (golden: 4) Aberrations that died this combat with their
     /// maximum stats, Deities excepted.
     YShaarj,
+    /// Awakening threshold is known from the 37.2 preview. Combat ability requires the live card.
+    NZoth,
+}
+
+impl DeityKind {
+    pub const fn awakening_threshold(self) -> u8 {
+        match self {
+            Self::CThun | Self::YShaarj => 4,
+            Self::NZoth => 3,
+        }
+    }
 }
 
 /// Secret Deity: after `remaining` more friendly Aberrations die this combat, the Deity
-/// awakens with the stored stats at the right end of the board.
+/// awakens with the stored stats at the position specified by the combat rules.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deity {
@@ -1198,6 +1836,8 @@ pub const MAX_SIDE_START_EFFECTS: usize = 12;
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CombatEffects {
+    /// Explicit opt-in for preview rules until the live 37.2 build has been verified.
+    pub season_15: bool,
     /// Blessed or Blighted? for a warband supplied before opening effects.
     pub blessed_or_blighted: bool,
     /// Anomalous Twin for a warband supplied before opening effects.
@@ -1365,6 +2005,9 @@ pub struct CombatEffects {
     /// Active Combat Secrets.
     pub secrets: [Option<CombatSecret>; 5],
     pub secrets_len: u8,
+    /// Set when any fixed-capacity side effect array drops an excess item.
+    #[serde(default)]
+    pub overflowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -1424,6 +2067,8 @@ impl CombatEffects {
             self.start_effects[idx] = Some(effect);
             self.start_effect_phases[idx] = Some(phase);
             self.start_effects_len += 1;
+        } else {
+            self.overflowed = true;
         }
     }
 
@@ -1447,6 +2092,8 @@ impl CombatEffects {
         if idx < self.side_avenges.len() {
             self.side_avenges[idx] = Some(avenge);
             self.side_avenge_len += 1;
+        } else {
+            self.overflowed = true;
         }
     }
 
@@ -1455,6 +2102,8 @@ impl CombatEffects {
         if idx < self.secrets.len() {
             self.secrets[idx] = Some(secret);
             self.secrets_len += 1;
+        } else {
+            self.overflowed = true;
         }
     }
 }
@@ -1613,6 +2262,8 @@ pub struct ReplayUnit {
     pub golden: bool,
     pub keywords: Vec<Keyword>,
     pub is_summon: bool,
+    #[serde(default)]
+    pub shield_hits: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1655,6 +2306,32 @@ pub struct Simulation {
     #[serde(default)]
     pub second_attacker: CoinflipStats,
     pub damage: DamageSummary,
+}
+
+impl Simulation {
+    /// Number of trials that resolved to a win, tie, or loss.
+    pub fn resolved_trials(&self) -> u32 {
+        self.completed
+    }
+
+    /// Percentage of resolved trials represented by `count`, or `0.0` if none resolved.
+    pub fn resolved_pct(&self, count: u32) -> f32 {
+        if self.completed == 0 {
+            0.0
+        } else {
+            (count as f32 / self.completed as f32) * 100.0
+        }
+    }
+
+    /// Percentage of all attempted trials (`completed + indeterminate`) that were unresolved.
+    pub fn unresolved_pct(&self) -> f32 {
+        let total = self.completed.saturating_add(self.indeterminate);
+        if total == 0 {
+            0.0
+        } else {
+            (self.indeterminate as f32 / total as f32) * 100.0
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -1815,6 +2492,43 @@ fn live_priority_pool() -> &'static rayon::ThreadPool {
 /// frame pacing is not starved across all logical cores.
 pub fn run_in_live_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     live_priority_pool().install(f)
+}
+
+/// Evaluates `scenarios` in the bounded 2-thread below-normal-priority pool, cancelling cleanly
+/// and returning `None` if `cancel_gen` diverges from `expected_gen`.
+pub fn eval_scenarios_low_priority_cancellable(
+    scenarios: &[(Scenario, StartMode)],
+    iterations: u32,
+    seed: u64,
+    cancel_gen: &std::sync::atomic::AtomicU64,
+    expected_gen: u64,
+) -> Option<Vec<PermEval>> {
+    use std::sync::atomic::Ordering;
+    if cancel_gen.load(Ordering::Acquire) != expected_gen {
+        return None;
+    }
+    let out: Option<Vec<PermEval>> = low_priority_pool().install(|| {
+        scenarios
+            .par_iter()
+            .map(|(scenario, start_mode)| {
+                if cancel_gen.load(Ordering::Acquire) != expected_gen {
+                    return None;
+                }
+                let eval = match compile_scenario_with_mode(scenario, *start_mode) {
+                    Ok(compiled) => {
+                        let order: Vec<usize> = (0..scenario.friendly.minions.len()).collect();
+                        compiled.eval_friendly_permutation(&order, iterations, seed)
+                    }
+                    Err(_) => PermEval::default(),
+                };
+                Some(eval)
+            })
+            .collect()
+    });
+    if cancel_gen.load(Ordering::Acquire) != expected_gen {
+        return None;
+    }
+    out
 }
 
 impl CompiledScenario {
@@ -2765,5 +3479,47 @@ mod precision_tests {
             assert_eq!(live_pool_thread_count(cores), expected, "cores={cores}");
         }
         assert_eq!(run_in_live_pool(|| 42), 42);
+    }
+
+    #[test]
+    fn eval_scenarios_low_priority_cancellable_respects_generation() {
+        let scenario = Scenario {
+            friendly: Warband {
+                tavern_tier: 2,
+                hero_health: 20,
+                minions: vec![Minion {
+                    attack: 3,
+                    health: 3,
+                    tier: 1,
+                    ..Minion::default()
+                }],
+                ..Default::default()
+            },
+            opponent: Warband {
+                tavern_tier: 2,
+                hero_health: 20,
+                minions: vec![Minion {
+                    attack: 2,
+                    health: 2,
+                    tier: 1,
+                    ..Minion::default()
+                }],
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+        let scenarios = vec![
+            (scenario.clone(), StartMode::PreCombat),
+            (scenario, StartMode::PreCombat),
+        ];
+        let cancel_gen = std::sync::atomic::AtomicU64::new(7);
+        assert!(
+            eval_scenarios_low_priority_cancellable(&scenarios, 20, 1, &cancel_gen, 6).is_none(),
+            "mismatched expected_gen must cancel immediately"
+        );
+        let evals = eval_scenarios_low_priority_cancellable(&scenarios, 20, 1, &cancel_gen, 7)
+            .expect("matching expected_gen should complete");
+        assert_eq!(evals.len(), 2);
+        assert!(evals.iter().all(|e| e.completed >= 1));
     }
 }

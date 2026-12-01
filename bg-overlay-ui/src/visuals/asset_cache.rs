@@ -7,7 +7,10 @@ use std::{
     io::BufReader,
     path::Path,
     path::PathBuf,
-    sync::mpsc::{Receiver, SyncSender, sync_channel},
+    sync::{
+        OnceLock,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
     thread,
 };
 
@@ -53,10 +56,44 @@ pub struct Entry {
     portrait: Option<[usize; 2]>,
 }
 
+struct PortraitIndex {
+    entries: HashMap<String, Entry>,
+    by_name: HashMap<String, [usize; 2]>,
+}
+
+static BUNDLED_INDEX: OnceLock<PortraitIndex> = OnceLock::new();
+
+impl PortraitIndex {
+    // Called by the decode workers. Metadata readers use OnceLock::get.
+    fn bundled() -> &'static Self {
+        BUNDLED_INDEX.get_or_init(|| {
+            let entries: HashMap<String, Entry> =
+                serde_json::from_str(PORTRAIT_INDEX).expect("bundled portrait index");
+            let mut by_name = HashMap::new();
+            // In the event of a collision, use the first regular variant consistently.
+            let mut variants: Vec<_> = entries.iter().collect();
+            variants.sort_unstable_by_key(|(id, _)| (is_golden(id), *id));
+            for (_, entry) in variants {
+                if let Some(range) = entry.portrait {
+                    by_name.entry(normalized_name(&entry.name)).or_insert(range);
+                }
+            }
+            Self { entries, by_name }
+        })
+    }
+
+    fn range(&self, id: &str, base: &str) -> Option<[usize; 2]> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.portrait)
+            .or_else(|| self.entries.get(base).and_then(|entry| entry.portrait))
+    }
+}
+
 struct Request {
     id: String,
     base_id: String,
-    range: Option<[usize; 2]>,
+    name: String,
 }
 
 enum Decoded {
@@ -71,8 +108,6 @@ struct Portrait {
 }
 
 pub struct AssetCache {
-    entries: HashMap<String, Entry>,
-    by_name: HashMap<String, [usize; 2]>,
     requests: SyncSender<Request>,
     decoded: Receiver<Decoded>,
     pending: HashSet<String>,
@@ -83,17 +118,6 @@ pub struct AssetCache {
 
 impl AssetCache {
     pub fn new(ctx: Context, local_art: Option<PathBuf>) -> Self {
-        let entries: HashMap<String, Entry> =
-            serde_json::from_str(PORTRAIT_INDEX).expect("bundled portrait index");
-        let mut by_name = HashMap::new();
-        // In the event of a collision, use the first regular variant consistently.
-        let mut variants: Vec<_> = entries.iter().collect();
-        variants.sort_unstable_by_key(|(id, _)| (is_golden(id), *id));
-        for (_, entry) in variants {
-            if let Some(range) = entry.portrait {
-                by_name.entry(normalized_name(&entry.name)).or_insert(range);
-            }
-        }
         let (requests, incoming) = sync_channel::<Request>(MAX_PENDING);
         let (ready, decoded) = sync_channel(MAX_PENDING);
         thread::spawn(move || {
@@ -104,6 +128,8 @@ impl AssetCache {
                 }
                 sent
             };
+            let index = PortraitIndex::bundled();
+            ctx.request_repaint();
             for &(layer, bytes) in LAYERS {
                 if let Ok(image) =
                     image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
@@ -117,7 +143,10 @@ impl AssetCache {
                     .as_deref()
                     .and_then(|root| local_portrait(root, &request.id, &request.base_id))
                     .or_else(|| {
-                        let [start, end] = request.range?;
+                        let [start, end] =
+                            index.range(&request.id, &request.base_id).or_else(|| {
+                                index.by_name.get(&normalized_name(&request.name)).copied()
+                            })?;
                         let bytes = PORTRAIT_BYTES.get(start..end)?;
                         image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).ok()
                     })
@@ -134,8 +163,6 @@ impl AssetCache {
             }
         });
         Self {
-            entries,
-            by_name,
             requests,
             decoded,
             pending: HashSet::new(),
@@ -146,9 +173,10 @@ impl AssetCache {
     }
 
     pub fn metadata(&self, id: &str) -> Option<&Entry> {
-        self.entries
+        let entries = &BUNDLED_INDEX.get()?.entries;
+        entries
             .get(id)
-            .or_else(|| self.entries.get(base_id(id).as_ref()))
+            .or_else(|| entries.get(base_id(id).as_ref()))
     }
 
     pub fn poll(&mut self, ctx: &Context) {
@@ -200,50 +228,32 @@ impl AssetCache {
             value.last_used = self.clock;
             return value.texture.as_ref().map(TextureHandle::id);
         }
-        if self.pending.len() < MAX_PENDING && valid_card_id(id) && !self.pending.contains(id) {
-            let base = base_id(id);
-            let range = self
-                .entries
-                .get(id)
-                .and_then(|entry| entry.portrait)
-                .or_else(|| {
-                    self.entries
-                        .get(base.as_ref())
-                        .and_then(|entry| entry.portrait)
-                })
-                .or_else(|| self.by_name.get(&normalized_name(name)).copied());
-            if self
+        if self.pending.len() < MAX_PENDING
+            && valid_card_id(id)
+            && !self.pending.contains(id)
+            && self
                 .requests
                 .try_send(Request {
                     id: id.into(),
-                    base_id: base.into_owned(),
-                    range,
+                    base_id: base_id(id).into_owned(),
+                    name: name.to_owned(),
                 })
                 .is_ok()
-            {
-                self.pending.insert(id.into());
-            }
+        {
+            self.pending.insert(id.into());
         }
         None
     }
+}
 
-    #[allow(dead_code)]
-    pub fn bundled_portrait_bytes(&self, id: &str) -> Option<&'static [u8]> {
-        if !valid_card_id(id) {
-            return None;
-        }
-        let base = base_id(id);
-        let [start, end] = self
-            .entries
-            .get(id)
-            .and_then(|entry| entry.portrait)
-            .or_else(|| {
-                self.entries
-                    .get(base.as_ref())
-                    .and_then(|entry| entry.portrait)
-            })?;
-        PORTRAIT_BYTES.get(start..end)
+// Used by the overlay decoder for local fallback before network fetches.
+#[allow(dead_code)]
+pub fn bundled_portrait_bytes(id: &str) -> Option<&'static [u8]> {
+    if !valid_card_id(id) {
+        return None;
     }
+    let [start, end] = PortraitIndex::bundled().range(id, base_id(id).as_ref())?;
+    PORTRAIT_BYTES.get(start..end)
 }
 
 pub fn is_golden(id: &str) -> bool {

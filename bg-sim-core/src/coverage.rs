@@ -23,23 +23,33 @@ pub fn mechanic_status_by_id(card_id: &str, mechanic: &str) -> Status {
     let card = IdOnly { id: card_id };
     match mechanic {
         "TAUNT" | "DIVINE_SHIELD" | "REBORN" | "VENOMOUS" | "POISONOUS" | "WINDFURY"
-        | "STEALTH" | "CLEAVE" => Supported,
-        "DEATHRATTLE" => match rules::deathrattle(card.id) {
-            Some(_) => Supported,
-            None => Unsupported,
-        },
+        | "STEALTH" | "CLEAVE" | "RESILIENT" | "KEYWORD_RESILIENT" | "BACON_RESILIENT" => Supported,
+        "DEATHRATTLE" => {
+            if rules::deathrattle(card.id).is_some() || crate::has_season_15_combat_rule(card.id) {
+                Supported
+            } else {
+                Unsupported
+            }
+        }
         "BACON_RALLY" => match rules::rally(card.id) {
             Some(_) => Supported,
             None => Unsupported,
         },
         "START_OF_COMBAT"
             if rules::has_start_of_combat(card.id)
+                || crate::has_season_15_combat_rule(card.id)
                 || matches!(card.id, "BG34_Giant_680" | "BG34_Giant_680_G") =>
         {
             Supported
         }
+        "BACON_MISSION"
+            if crate::has_season_15_combat_rule(card.id) || rules::shield_at_6_attack(card.id) =>
+        {
+            Supported
+        }
         "TRIGGER_VISUAL"
-            if rules::trigger_after_combat_only(card.id)
+            if crate::has_season_15_combat_rule(card.id)
+                || rules::trigger_after_combat_only(card.id)
                 || rules::immune_while_attacking(card.id)
                 || rules::shield_at_6_attack(card.id)
                 || rules::has_start_of_combat(card.id)
@@ -80,7 +90,8 @@ pub fn mechanic_status_by_id(card_id: &str, mechanic: &str) -> Status {
             Supported
         }
         "AVENGE"
-            if rules::avenge(card.id).is_some()
+            if crate::has_season_15_combat_rule(card.id)
+                || rules::avenge(card.id).is_some()
                 || rules::eternal_tycoon(card.id, 0, 0).is_some() =>
         {
             Supported
@@ -93,6 +104,7 @@ pub fn mechanic_status_by_id(card_id: &str, mechanic: &str) -> Status {
                 || rules::battlecry_extra_triggers(card.id) > 0
                 || rules::spell_extra_casts(card.id) > 0
                 || rules::eternal_knight(card.id, 0, 0).is_some()
+                || rules::is_automaton(card.id)
                 || rules::sanlayn_scribe(card.id, 0).is_some()
                 || rules::tavern_spell_aura(card.id) != (0, 0)
                 || rules::targeted_spell_extra_casts(card.id) > 0
@@ -108,10 +120,14 @@ pub fn is_recruit_mechanic(mechanic: &str) -> bool {
     matches!(
         mechanic,
         "BATTLECRY"
+            | "END_OF_TURN"
             | "END_OF_TURN_TRIGGER"
             | "BACON_SPELLCRAFT_ID"
             | "MAGNETIC"
             | "CHOOSE_ONE"
             | "DISCOVER"
+            | "HAS_ACTIVATE_POWER"
+            | "BACON_ELEMENTAL_INVOCATION"
+            | "BACON_TIMEWARPED"
     )
 }

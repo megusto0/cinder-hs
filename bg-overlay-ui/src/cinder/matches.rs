@@ -9,13 +9,14 @@ use super::models::{
 #[cfg(test)]
 use super::models::{format_compact_match_date, format_compact_match_date_with_offset};
 use super::patch_notes::{
-    PatchNotesState, historical_card_for_build, historical_trinket_cost_for_build,
+    PatchBannerInfo, PatchId, PatchNotesState, historical_card_for_build,
+    historical_trinket_cost_for_build, is_patch_37_2_match, patch_37_2_banner,
     patch_label_for_build, show_patch_notes,
 };
 use super::simulator::SimulatorView;
 use super::theme::{
     PAGE_PAD_X, PAGE_PAD_Y, Palette, TYPE_BODY, TYPE_CARD, TYPE_EYEBROW, TYPE_SECTION, h_hairline,
-    hairline_action, mono, nav_link, sans, sans_bold,
+    hairline_action, mono, sans, sans_bold,
 };
 use crate::hdt_overlay::pool::PoolCard;
 use crate::i18n::{Language, current_lang, ru_plural, t};
@@ -32,6 +33,7 @@ use std::{
 pub enum ModeFilter {
     #[default]
     Solo,
+    #[allow(dead_code)]
     Duos,
 }
 
@@ -69,10 +71,11 @@ struct FilterCacheKey {
     mode: ModeFilter,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RowSource {
     Live,
     History(usize),
+    PatchNote(PatchId),
 }
 
 #[derive(Default)]
@@ -87,9 +90,8 @@ pub struct MatchesView {
     sandbox_drawer_open: bool,
     cache_key: Option<FilterCacheKey>,
     cached_rows: Vec<(String, RowSource)>,
+    cached_match_count: usize,
     cached_show_mmr: bool,
-    cached_solo_count: usize,
-    cached_duos_count: usize,
     pub(crate) cache_rebuilds: u64,
     pub(crate) last_laid_out_rows: usize,
 }
@@ -379,49 +381,20 @@ impl MatchesView {
                             );
                         });
 
-                    for (mode, label, count) in [
-                        (ModeFilter::Solo, t("Solo", "Соло"), self.cached_solo_count),
-                        (ModeFilter::Duos, t("Duos", "Дуэты"), self.cached_duos_count),
-                    ] {
-                        if count == 0 && self.mode != mode {
-                            let muted = Color32::from_rgba_unmultiplied(
-                                pal.text_muted.r(),
-                                pal.text_muted.g(),
-                                pal.text_muted.b(),
-                                128,
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(label)
-                                        .font(sans(TYPE_BODY))
-                                        .color(muted),
-                                )
-                                .selectable(false),
-                            )
-                            .on_hover_text(format!(
-                                "{} {label}",
-                                t("No recorded matches in mode:", "Нет матчей в режиме:")
-                            ));
-                        } else if nav_link(ui, label, self.mode == mode, sans(TYPE_BODY)).clicked()
-                        {
-                            self.mode = mode;
-                        }
-                    }
-
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if hairline_action(ui, t("Sandbox", "Песочница"), false, true).clicked() {
                             enter_sandbox = true;
                         }
                         let match_noun = match current_lang() {
                             Language::En => {
-                                if self.cached_rows.len() == 1 {
+                                if self.cached_match_count == 1 {
                                     "match"
                                 } else {
                                     "matches"
                                 }
                             }
                             Language::Ru => ru_plural(
-                                self.cached_rows.len() as u64,
+                                self.cached_match_count as u64,
                                 "матч",
                                 "матча",
                                 "матчей",
@@ -430,7 +403,7 @@ impl MatchesView {
                         ui.label(
                             egui::RichText::new(format!(
                                 "{} {match_noun}",
-                                self.cached_rows.len()
+                                self.cached_match_count
                             ))
                             .font(mono(TYPE_BODY))
                             .color(pal.text_muted),
@@ -583,6 +556,7 @@ impl MatchesView {
                 }
 
                 let mut clicked_overview: Option<(String, Option<i64>, bool)> = None;
+                let mut clicked_patch: Option<PatchId> = None;
                 let scroll_out = scroll_area.show_rows(
                     ui,
                     row_h,
@@ -596,6 +570,14 @@ impl MatchesView {
                             let m_opt = match *src {
                                 RowSource::Live => live_summary,
                                 RowSource::History(idx) => entries.get(idx).map(Arc::as_ref),
+                                RowSource::PatchNote(patch_id) => {
+                                    let _ = patch_id;
+                                    let banner = patch_37_2_banner(row_idx == 0);
+                                    if paint_patch_note_row(ui, avail_w, row_h, &cols, banner, pal) {
+                                        clicked_patch = Some(patch_id);
+                                    }
+                                    continue;
+                                }
                             };
                             let Some(m) = m_opt else {
                                 continue;
@@ -608,7 +590,12 @@ impl MatchesView {
                 );
                 self.list_scroll_offset = scroll_out.state.offset.y;
 
-                if let Some((key, db_id_opt, is_live)) = clicked_overview {
+                if let Some(patch_id) = clicked_patch {
+                    self.patch_notes = Some(match patch_id {
+                        PatchId::Patch37_2 => PatchNotesState::new_37_2(),
+                        PatchId::Patch36_6_3 => PatchNotesState::new_36_6_3(),
+                    });
+                } else if let Some((key, db_id_opt, is_live)) = clicked_overview {
                     self.overview = Some(OverviewState::new(key));
                     if !is_live
                         && let Some(db_id) = db_id_opt
@@ -638,11 +625,7 @@ impl MatchesView {
         self.cache_rebuilds += 1;
         let query = key.search.as_str();
         let matches_filter = |m: &MatchSummaryEntry| -> bool {
-            let mode_ok = match key.mode {
-                ModeFilter::Solo => m.mode == GameMode::Solo,
-                ModeFilter::Duos => m.mode == GameMode::Duos,
-            };
-            if !mode_ok {
+            if m.mode != GameMode::Solo {
                 return false;
             }
             query.is_empty() || m.search_haystack.contains(query)
@@ -658,14 +641,8 @@ impl MatchesView {
         let mut live_rows: Vec<(String, RowSource)> = Vec::new();
         let mut hist_rows: Vec<(usize, String, RowSource, i64, i64)> = Vec::new();
         let mut show_mmr = false;
-        let mut solo_count = 0_usize;
-        let mut duos_count = 0_usize;
 
         for (idx, m) in deduped.into_iter().enumerate() {
-            match m.mode {
-                GameMode::Solo => solo_count += 1,
-                GameMode::Duos => duos_count += 1,
-            }
             if !matches_filter(m) {
                 continue;
             }
@@ -693,26 +670,44 @@ impl MatchesView {
                 .then_with(|| a.0.cmp(&b.0))
         });
 
+        self.cached_match_count = live_rows.len() + hist_rows.len();
         self.cached_rows.clear();
-        self.cached_rows.reserve(live_rows.len() + hist_rows.len());
+        self.cached_rows.reserve(self.cached_match_count + 1);
         self.cached_rows.extend(live_rows);
         self.cached_rows
             .extend(hist_rows.into_iter().map(|(_, k, src, _, _)| (k, src)));
+        if query.is_empty() && !self.cached_rows.is_empty() {
+            let first_pre_37_2 = self.cached_rows.iter().position(|(_, src)| match *src {
+                RowSource::Live => live_summary.is_some_and(|m| !is_patch_37_2_match(m)),
+                RowSource::History(idx) => {
+                    entries.get(idx).is_some_and(|m| !is_patch_37_2_match(m))
+                }
+                RowSource::PatchNote(_) => false,
+            });
+            if let Some(pos) = first_pre_37_2 {
+                self.cached_rows.insert(
+                    pos,
+                    (
+                        "patch:37.2".to_owned(),
+                        RowSource::PatchNote(PatchId::Patch37_2),
+                    ),
+                );
+            }
+        }
         self.cached_show_mmr = show_mmr;
-        self.cached_solo_count = solo_count;
-        self.cached_duos_count = duos_count;
         self.cache_key = Some(key);
     }
 }
 
-/// Retained Matches-list divider pattern for rendering real Battlegrounds patch-release
-/// rows between matches (gated by `hs_build` transitions) when a real patch note ships.
-#[allow(dead_code)]
+/// Renders a Battlegrounds patch-release banner/divider row in the Matches list.
+/// Sits above all matches until the first match in the new patch is recorded, then
+/// sits at the `hs_build` transition boundary below newer matches.
 fn paint_patch_note_row(
     ui: &mut egui::Ui,
     avail_w: f32,
     row_h: f32,
     cols: &TableCols,
+    banner: PatchBannerInfo,
     pal: Palette,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::click());
@@ -733,7 +728,7 @@ fn paint_patch_note_row(
     p.text(
         Pos2::new(rect.left() + cols.place_w * 0.5, rect.center().y),
         Align2::CENTER_CENTER,
-        "36.6.3",
+        banner.version,
         mono(TYPE_BODY),
         pal.accent_coral,
     );
@@ -762,44 +757,42 @@ fn paint_patch_note_row(
     p.text(
         badge_rect.center(),
         Align2::CENTER_CENTER,
-        t("PATCH NOTES", "ОБНОВЛЕНИЕ"),
+        banner.badge,
         mono(TYPE_EYEBROW),
         pal.accent_coral,
     );
 
+    let cta_lbl = t("Open patch notes →", "Открыть описание →");
+    let cta_color = if response.hovered() {
+        pal.text_primary
+    } else {
+        pal.accent_coral
+    };
+    let cta_g = p.layout_no_wrap(cta_lbl.to_owned(), sans_bold(TYPE_BODY), cta_color);
+    let cta_left = rect.right() - 16.0 - cta_g.size().x;
+    p.galley(
+        Pos2::new(cta_left, rect.center().y - cta_g.size().y * 0.5),
+        cta_g,
+        cta_color,
+    );
+
     let text_x = badge_rect.right() + 14.0;
+    let max_text_w = (cta_left - 16.0 - text_x).max(120.0);
+    let title_disp = truncate_with_ellipsis(p, banner.title, sans_bold(TYPE_CARD), max_text_w);
+    let sub_disp = truncate_with_ellipsis(p, banner.subtitle, mono(TYPE_EYEBROW), max_text_w);
     p.text(
         Pos2::new(text_x, rect.center().y - 10.0),
         Align2::LEFT_CENTER,
-        t(
-            "Battlegrounds Balance Update 36.6.3",
-            "Балансное обновление Полей сражений 36.6.3",
-        ),
+        title_disp,
         sans_bold(TYPE_CARD),
         pal.text_primary,
     );
     p.text(
         Pos2::new(text_x, rect.center().y + 10.0),
         Align2::LEFT_CENTER,
-        t(
-            "Oct 1, 2026 · 29 Minions, 2 Deities, 4 Tavern Spells, 63 Trinkets (Test Preview)",
-            "1 окт 2026 · 29 существ, 2 божества, 4 заклинания таверны, 63 безделушки",
-        ),
+        sub_disp,
         mono(TYPE_EYEBROW),
         pal.text_muted,
-    );
-
-    let cta_color = if response.hovered() {
-        pal.text_primary
-    } else {
-        pal.accent_coral
-    };
-    p.text(
-        Pos2::new(rect.right() - 16.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        t("Open patch notes →", "Открыть описание →"),
-        sans_bold(TYPE_BODY),
-        cta_color,
     );
 
     response
@@ -1084,8 +1077,18 @@ fn paint_summary_row(
             }
         }
 
-        let picked_mods: Vec<&str> = m.friendly_mods.iter().take(4).map(String::as_str).collect();
-        if picked_mods.is_empty() {
+        let mut minor_tw: Vec<&str> = Vec::new();
+        let mut major_tw: Vec<&str> = Vec::new();
+        let mut standard_mods: Vec<&str> = Vec::new();
+        for cid in &m.friendly_mods {
+            match m.timewarp_tier_for(cid, assets.cards()) {
+                Some(bg_state_engine::TimewarpTier::Minor) => minor_tw.push(cid.as_str()),
+                Some(bg_state_engine::TimewarpTier::Major) => major_tw.push(cid.as_str()),
+                None => standard_mods.push(cid.as_str()),
+            }
+        }
+        let has_timewarps = !minor_tw.is_empty() || !major_tw.is_empty();
+        if m.friendly_mods.is_empty() {
             ui.painter().text(
                 Pos2::new(bx + cols.mods_x, cy),
                 Align2::LEFT_CENTER,
@@ -1093,19 +1096,139 @@ fn paint_summary_row(
                 mono(TYPE_BODY),
                 pal.text_muted,
             );
-        } else {
-            let mod_gap = 4.0_f32;
-            let grid_cols = if picked_mods.len() <= 3 {
-                picked_mods.len()
+        } else if has_timewarps {
+            let is_light = pal.bg.r() > 128;
+            let minor_lbl_color = if is_light {
+                Color32::from_rgb(14, 122, 168)
             } else {
-                2
+                Color32::from_rgb(90, 200, 250)
             };
-            let grid_rows = picked_mods.len().div_ceil(grid_cols);
+            let major_lbl_color = if is_light {
+                Color32::from_rgb(168, 108, 0)
+            } else {
+                Color32::from_rgb(245, 183, 59)
+            };
+            let mut groups: Vec<(
+                bg_state_engine::TimewarpTier,
+                &'static str,
+                Color32,
+                &[&str],
+            )> = Vec::with_capacity(2);
+            if !minor_tw.is_empty() {
+                groups.push((
+                    bg_state_engine::TimewarpTier::Minor,
+                    "T6",
+                    minor_lbl_color,
+                    &minor_tw,
+                ));
+            }
+            if !major_tw.is_empty() {
+                groups.push((
+                    bg_state_engine::TimewarpTier::Major,
+                    "T9",
+                    major_lbl_color,
+                    &major_tw,
+                ));
+            }
+            let mod_gap = 4.0_f32;
+            let label_w = 18.0_f32;
+            let grid_rows = groups.len();
+            let max_slots_in_row = groups
+                .iter()
+                .map(|(_, _, _, items)| items.len().min(3))
+                .max()
+                .unwrap_or(1);
+            let max_by_h =
+                (row_h - 10.0 - mod_gap * (grid_rows.saturating_sub(1)) as f32) / grid_rows as f32;
+            let avail_tiles_w = (cols.mods_w - label_w - 4.0).max(48.0);
+            let max_by_w = (avail_tiles_w - mod_gap * (max_slots_in_row.saturating_sub(1)) as f32)
+                / max_slots_in_row as f32;
+            let mod_sz = max_by_h.min(max_by_w).clamp(24.0, 44.0);
+            let cluster_h =
+                grid_rows as f32 * mod_sz + (grid_rows.saturating_sub(1)) as f32 * mod_gap;
+            let grid_top = cy - cluster_h * 0.5;
+            let row_label_x = bx + cols.mods_x;
+            let tiles_start_x = row_label_x + label_w + 4.0;
+            for (row_i, (tier, row_tag, tag_color, items)) in groups.into_iter().enumerate() {
+                let sy = grid_top + row_i as f32 * (mod_sz + mod_gap);
+                ui.painter().text(
+                    Pos2::new(row_label_x, sy + mod_sz * 0.5),
+                    Align2::LEFT_CENTER,
+                    row_tag,
+                    mono(9.5),
+                    tag_color,
+                );
+                let row_overflow = if items.len() > 3 { items.len() - 2 } else { 0 };
+                let row_visible = if row_overflow > 0 { 2 } else { items.len() };
+                for (col, &card_id) in items.iter().take(row_visible).enumerate() {
+                    let sx = tiles_start_x + col as f32 * (mod_sz + mod_gap);
+                    let tile_rect = Rect::from_min_size(Pos2::new(sx, sy), Vec2::splat(mod_sz));
+                    let hover_ring = ui
+                        .rect_contains_pointer(tile_rect)
+                        .then_some(pal.accent_coral);
+                    assets.paint_timewarp_token(ui, tile_rect, card_id, tier, hover_ring, pal);
+                    if ui.rect_contains_pointer(tile_rect) {
+                        link_card = Some((card_id, false));
+                        assets.show_tile_card_preview(
+                            ui.ctx(),
+                            tile_rect,
+                            card_id,
+                            Some(m.hs_build),
+                        );
+                    }
+                }
+                if row_overflow > 0 {
+                    let sx = tiles_start_x + row_visible as f32 * (mod_sz + mod_gap);
+                    let overflow_rect = Rect::from_min_size(Pos2::new(sx, sy), Vec2::splat(mod_sz));
+                    let hovered_ov = ui.rect_contains_pointer(overflow_rect);
+                    let center = overflow_rect.center();
+                    ui.painter().circle(
+                        center,
+                        mod_sz * 0.42,
+                        pal.tonal_fill,
+                        Stroke::new(
+                            1.5,
+                            if hovered_ov {
+                                pal.accent_coral
+                            } else {
+                                tag_color
+                            },
+                        ),
+                    );
+                    ui.painter().text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        format!("+{row_overflow}"),
+                        mono((mod_sz * 0.34).clamp(10.0, 14.0)),
+                        pal.text_primary,
+                    );
+                    if hovered_ov {
+                        let extra_names: Vec<String> = items[row_visible..]
+                            .iter()
+                            .map(|cid| assets.card_name(cid))
+                            .collect();
+                        row_resp = row_resp.on_hover_text(extra_names.join("\n"));
+                    }
+                }
+            }
+        } else {
+            let total_mods = standard_mods.len();
+            let overflow_count = if total_mods > 6 { total_mods - 5 } else { 0 };
+            let visible_tiles = if overflow_count > 0 { 5 } else { total_mods };
+            let picked_mods = &standard_mods[..visible_tiles];
+            let slot_count = visible_tiles + usize::from(overflow_count > 0);
+            let mod_gap = 4.0_f32;
+            let grid_cols = match slot_count {
+                0..=3 => slot_count,
+                4 => 2,
+                _ => 3,
+            };
+            let grid_rows = slot_count.div_ceil(grid_cols);
             let max_by_h =
                 (row_h - 10.0 - mod_gap * (grid_rows.saturating_sub(1)) as f32) / grid_rows as f32;
             let max_by_w =
                 (cols.mods_w - mod_gap * (grid_cols.saturating_sub(1)) as f32) / grid_cols as f32;
-            let mod_sz = max_by_h.min(max_by_w).clamp(28.0, 50.0);
+            let mod_sz = max_by_h.min(max_by_w).clamp(24.0, 50.0);
             let cluster_h =
                 grid_rows as f32 * mod_sz + (grid_rows.saturating_sub(1)) as f32 * mod_gap;
             let grid_top = cy - cluster_h * 0.5;
@@ -1139,6 +1262,43 @@ fn paint_summary_row(
                 if ui.rect_contains_pointer(tile_rect) {
                     link_card = Some((card_id, false));
                     assets.show_tile_card_preview(ui.ctx(), tile_rect, card_id, Some(m.hs_build));
+                }
+            }
+            if overflow_count > 0 {
+                let col = visible_tiles % grid_cols;
+                let row_i = visible_tiles / grid_cols;
+                let sx = mod_start_x + col as f32 * (mod_sz + mod_gap);
+                let sy = grid_top + row_i as f32 * (mod_sz + mod_gap);
+                let overflow_rect = Rect::from_min_size(Pos2::new(sx, sy), Vec2::splat(mod_sz));
+                let hovered_ov = ui.rect_contains_pointer(overflow_rect);
+                let center = overflow_rect.center();
+                let r = mod_sz * 0.42;
+                ui.painter().circle(
+                    center,
+                    r,
+                    pal.tonal_fill,
+                    Stroke::new(
+                        1.5,
+                        if hovered_ov {
+                            pal.accent_coral
+                        } else {
+                            pal.hairline
+                        },
+                    ),
+                );
+                ui.painter().text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    format!("+{overflow_count}"),
+                    mono((mod_sz * 0.34).clamp(10.0, 14.0)),
+                    pal.text_primary,
+                );
+                if hovered_ov {
+                    let extra_names: Vec<String> = standard_mods[visible_tiles..]
+                        .iter()
+                        .map(|cid| assets.card_name(cid))
+                        .collect();
+                    row_resp = row_resp.on_hover_text(extra_names.join("\n"));
                 }
             }
         }
@@ -1767,6 +1927,7 @@ mod tests {
                     rounds_count: 12,
                     final_board: Vec::new(),
                     friendly_mods: Vec::new(),
+                    timewarp_tiers: Vec::new(),
                     active_tribes: Vec::new(),
                     hs_build: 237_001,
                     season_tag: "BG37".to_owned(),
@@ -2077,7 +2238,7 @@ mod tests {
         assert!(view.restore_scroll_pending);
 
         view.restore_scroll_pending = false;
-        view.patch_notes = Some(super::PatchNotesState::new_36_6_3());
+        view.patch_notes = Some(super::PatchNotesState::new_37_2());
         assert!(view.request_return_to_list(false));
         assert!(view.patch_notes.is_none());
         assert!(view.restore_scroll_pending);
@@ -2097,7 +2258,7 @@ mod tests {
         use crate::assets::SharedAssets;
         use crate::models::{GameMode, HistoryStore};
         use crate::theme::{ThemeMode, apply_theme};
-        use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
+        use eframe::egui::{self, Pos2, Rect, Vec2};
         use std::{collections::HashMap, sync::Arc};
 
         let ctx = egui::Context::default();
@@ -2147,55 +2308,23 @@ mod tests {
         };
 
         let out1 = run_matches_frame(&mut view, &history, &mut sim, &mut assets, raw_init.clone());
-        let mut duos_pos = None;
         let mut top_bar_texts = Vec::new();
         for s in &out1.shapes {
             if let egui::epaint::Shape::Text(t) = &s.shape
                 && t.pos.y < 100.0
             {
-                let txt = t.galley.text().to_owned();
-                if txt == "Duos" {
-                    duos_pos = Some(t.pos + Vec2::new(8.0, 6.0));
-                }
-                top_bar_texts.push(txt);
+                top_bar_texts.push(t.galley.text().to_owned());
             }
         }
         assert!(
-            !top_bar_texts.iter().any(|t| t == "All"),
-            "All mode filter must be removed: {top_bar_texts:?}"
-        );
-        let click_pos = duos_pos.expect("expected Duos button in toolbar");
-        let click_raw = egui::RawInput {
-            events: vec![
-                Event::PointerMoved(click_pos),
-                Event::PointerButton {
-                    pos: click_pos,
-                    button: PointerButton::Primary,
-                    pressed: true,
-                    modifiers: Modifiers::NONE,
-                },
-                Event::PointerButton {
-                    pos: click_pos,
-                    button: PointerButton::Primary,
-                    pressed: false,
-                    modifiers: Modifiers::NONE,
-                },
-            ],
-            ..raw_init.clone()
-        };
-        let _ = run_matches_frame(
-            &mut view,
-            &history,
-            &mut sim,
-            &mut assets,
-            click_raw.clone(),
-        );
-        assert!(
-            view.mode == super::ModeFilter::Solo,
-            "clicking disabled Duos with 0 games must stay Solo"
+            !top_bar_texts
+                .iter()
+                .any(|t| t == "All" || t == "Duos" || t == "Solo"),
+            "Mode filter buttons (All / Solo / Duos) must be removed: {top_bar_texts:?}"
         );
 
         let mut entries = history.entries().to_vec();
+        let solo_count = entries.len();
         let mut duo_entry = (*entries[0]).clone();
         duo_entry.match_key = "duo-test-1".to_owned();
         duo_entry.db_id = Some(999);
@@ -2204,10 +2333,9 @@ mod tests {
         history.set_all(entries);
 
         let _ = run_matches_frame(&mut view, &history, &mut sim, &mut assets, raw_init);
-        let _ = run_matches_frame(&mut view, &history, &mut sim, &mut assets, click_raw);
-        assert!(
-            view.mode == super::ModeFilter::Duos,
-            "clicking Duos with Duos matches present should switch to Duos"
+        assert_eq!(
+            view.cached_match_count, solo_count,
+            "Duos matches must remain hidden in Solo-only Matches list"
         );
     }
 
@@ -2247,11 +2375,9 @@ mod tests {
             "Elise Starseeker",
             "Sire Denathrius",
             "Battlegrounds Balance Update 36.6.3",
-            "PATCH NOTES",
-            "Open patch notes →",
         ];
 
-        // 1. Empty Solo history shows empty state and none of the synthetic preview rows.
+        // 1. Empty Solo history shows empty state and none of the synthetic preview rows or banners.
         let mut empty_view = super::MatchesView::default();
         let empty_history = HistoryStore::default();
         let empty_out = ctx.run(raw_init.clone(), |ctx| {
@@ -2283,14 +2409,17 @@ mod tests {
                 .any(|t| t == "No matches recorded yet — play a game with Hearthstone open"),
             "expected empty state text, got: {empty_texts:?}"
         );
-        for needle in forbidden {
+        for needle in forbidden
+            .iter()
+            .chain(["PATCH NOTES", "NEW PATCH", "Open patch notes →"].iter())
+        {
             assert!(
                 !empty_texts.iter().any(|t| t.contains(needle)),
-                "synthetic preview text `{needle}` leaked into empty matches view"
+                "unexpected text `{needle}` leaked into empty matches view"
             );
         }
 
-        // 2. Populated Solo history lays out only real rows and none of the synthetic preview rows.
+        // 2. Populated pre-37.2 Solo history shows real Patch 37.2 top banner + real rows (and 0 synthetic preview rows).
         let mut populated_view = super::MatchesView::default();
         let populated_history = make_bulk_history(2);
         let pop_out = ctx.run(raw_init.clone(), |ctx| {
@@ -2315,8 +2444,11 @@ mod tests {
                 );
             });
         });
-        assert_eq!(populated_view.last_laid_out_rows, 2);
+        assert_eq!(populated_view.last_laid_out_rows, 3);
         let pop_texts = collect_texts(&pop_out);
+        assert!(pop_texts.iter().any(|t| t == "2 matches"));
+        assert!(pop_texts.iter().any(|t| t == "NEW PATCH"));
+        assert!(pop_texts.iter().any(|t| t == "Season 15: Warped Empire"));
         for needle in forbidden {
             assert!(
                 !pop_texts.iter().any(|t| t.contains(needle)),
@@ -2324,7 +2456,7 @@ mod tests {
             );
         }
 
-        // 3. Filtered-to-empty Solo history shows the empty-filter message instead of preview rows.
+        // 3. Filtered-to-empty Solo history shows the empty-filter message instead of preview rows or banners.
         populated_view.search = "zzzz-no-such-match".to_owned();
         let filtered_out = ctx.run(raw_init, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -2355,11 +2487,164 @@ mod tests {
                 .any(|t| t == "No matches match current filters."),
             "expected empty filter text, got: {filtered_texts:?}"
         );
-        for needle in forbidden {
+        for needle in forbidden
+            .iter()
+            .chain(["PATCH NOTES", "NEW PATCH", "Open patch notes →"].iter())
+        {
             assert!(
                 !filtered_texts.iter().any(|t| t.contains(needle)),
-                "synthetic preview text `{needle}` leaked into filtered matches view"
+                "unexpected text `{needle}` leaked into filtered matches view"
             );
         }
+    }
+
+    #[test]
+    fn patch_37_2_row_sits_on_top_until_first_37_2_match_then_becomes_divider() {
+        use crate::assets::SharedAssets;
+        use crate::models::{GameMode, HistoryStore, MatchSummaryEntry, Tribe};
+        use crate::theme::{ThemeMode, apply_theme};
+        use eframe::egui::{self, Pos2, Rect, Vec2};
+        use std::{collections::HashMap, sync::Arc};
+
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, ThemeMode::Dark);
+        let mut assets =
+            SharedAssets::new(ctx.clone(), Arc::new(Vec::new()), Arc::new(HashMap::new()));
+        let mut sim = super::SimulatorView::default();
+        let (sim_tx, _sim_rx) = std::sync::mpsc::channel();
+        let sim_gen = std::sync::atomic::AtomicU64::new(0);
+        let backfilling = HashMap::new();
+        let pending = std::collections::HashSet::new();
+        let raw_init = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0))),
+            ..Default::default()
+        };
+
+        let mk_entry = |id: i64, ts: i64, hs_build: u32, season: &str| {
+            Arc::new(MatchSummaryEntry {
+                is_live: false,
+                match_key: format!("m#{id}"),
+                db_id: Some(id),
+                timestamp_secs: ts,
+                date_label: "2026-12-01 · 12:00".to_owned(),
+                compact_date_label: "Dec 1 · 12:00".to_owned(),
+                mode: GameMode::Solo,
+                hero_card_id: "TB_BaconShop_HERO_18".to_owned(),
+                hero: "Patches the Pirate".to_owned(),
+                hero_base_name: "Patches the Pirate".to_owned(),
+                placement: Some(2),
+                is_incomplete: false,
+                incomplete_reason: None,
+                mmr_after: None,
+                mmr_delta: None,
+                tribe: Tribe::Pirates,
+                duration_mins: 15,
+                duration_secs: 0,
+                rounds_count: 10,
+                final_board: Vec::new(),
+                friendly_mods: Vec::new(),
+                timewarp_tiers: Vec::new(),
+                active_tribes: Vec::new(),
+                hs_build,
+                season_tag: season.to_owned(),
+                active_mechanic: "timewarps".to_owned(),
+                rounds_simulated: 0,
+                luck: None,
+                order_ev: None,
+                order_lul_receipt: None,
+                search_haystack: "patches the pirate".to_owned(),
+                v7_failed: false,
+                cards_enriched: true,
+            })
+        };
+
+        let mut history = HistoryStore::default();
+        history.set_all(vec![mk_entry(1, 1_796_000_000, 255_790, "BG36")]);
+        let mut view = super::MatchesView::default();
+
+        let collect_texts = |out: &egui::FullOutput| -> Vec<String> {
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let out_before = ctx.run(raw_init.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                view.show(
+                    ui,
+                    None,
+                    None,
+                    None,
+                    0,
+                    &history,
+                    &mut sim,
+                    &[],
+                    &sim_tx,
+                    &sim_gen,
+                    &mut assets,
+                    &backfilling,
+                    &pending,
+                    false,
+                    None,
+                    LogStatus::WaitingForHs,
+                );
+            });
+        });
+        assert!(matches!(
+            view.cached_rows.first().map(|(_, s)| *s),
+            Some(super::RowSource::PatchNote(super::PatchId::Patch37_2))
+        ));
+        let texts_before = collect_texts(&out_before);
+        assert!(texts_before.iter().any(|t| t == "NEW PATCH"));
+        assert!(texts_before.iter().any(|t| t == "1 match"));
+
+        // After recording a Patch 37.2 match, row 0 is the match and row 1 is the Patch 37.2 divider.
+        history.set_all(vec![
+            mk_entry(1, 1_796_000_000, 255_790, "BG36"),
+            mk_entry(
+                2,
+                1_796_010_000,
+                super::super::patch_notes::PATCH_37_2_BUILD,
+                "BG37",
+            ),
+        ]);
+        let out_after = ctx.run(raw_init, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                view.show(
+                    ui,
+                    None,
+                    None,
+                    None,
+                    0,
+                    &history,
+                    &mut sim,
+                    &[],
+                    &sim_tx,
+                    &sim_gen,
+                    &mut assets,
+                    &backfilling,
+                    &pending,
+                    false,
+                    None,
+                    LogStatus::WaitingForHs,
+                );
+            });
+        });
+        assert_eq!(view.cached_rows.len(), 3);
+        assert!(!matches!(
+            view.cached_rows[0].1,
+            super::RowSource::PatchNote(_)
+        ));
+        assert!(matches!(
+            view.cached_rows[1].1,
+            super::RowSource::PatchNote(super::PatchId::Patch37_2)
+        ));
+        let texts_after = collect_texts(&out_after);
+        assert!(texts_after.iter().any(|t| t == "PATCH NOTES"));
+        assert!(texts_after.iter().any(|t| t == "2 matches"));
     }
 }

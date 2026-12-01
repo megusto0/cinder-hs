@@ -9,7 +9,7 @@ pub use actions::{Action, ActionKind};
 pub use counters::{BoardCounterEntity, LiveBgCounterState};
 pub use decisions::{
     CurrencyKind, DecisionKind, DecisionOption, MatchDecision, MatchModifier, ModifierKind,
-    parse_build_info,
+    TimewarpTier, parse_build_info,
 };
 use log::{Event, Reference};
 use serde::{Deserialize, Serialize};
@@ -119,8 +119,14 @@ impl Default for BloodGem {
     }
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 pub struct CombatSetup {
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub hs_build: u32,
     pub friendly: Fighter,
     pub opposing: Fighter,
     pub damage_cap: Option<DamageCap>,
@@ -158,6 +164,10 @@ pub struct Combat {
     pub combat_resolved: bool,
     #[serde(default)]
     pub lookahead_revision: u32,
+    /// Estimated real-time combat animation length in seconds, computed passively from
+    /// resolved `Power.log` attack/trigger/summon/death counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_combat_secs: Option<u16>,
 }
 
 /// The fight as logged at `STEP=MAIN_START` of the combat turn: boards, fighters and every
@@ -353,6 +363,10 @@ impl SideSnapshot {
     pub fn discards_this_game(&self) -> Option<u32> {
         self.player_or_transfer_tag_i64("4768")
             .and_then(|value| u32::try_from(value).ok())
+    }
+
+    pub fn elementals_played_this_game(&self) -> Option<u32> {
+        self.player_counter("BG26_537pe")
     }
 
     pub fn golden_minions_played_this_game(&self) -> Option<u32> {
@@ -606,6 +620,7 @@ pub struct Tracker {
     phase: Phase,
     visual_phase: Option<Phase>,
     visual_turn: u32,
+    recruit_leaderboard: HashMap<u32, u8>,
     pre_combat_leaderboard: HashMap<u32, u8>,
     turn: u32,
     recruit_timer: Option<RecruitTimer>,
@@ -668,6 +683,8 @@ fn is_combat_reveal_stat_tag(tag: &str) -> bool {
             | "POISONOUS"
             | "WINDFURY"
             | "STEALTH"
+            | "RESILIENT"
+            | "BACON_RESILIENT"
             | "BACON_RALLY"
             | "DEATHRATTLE"
             | "TAG_SCRIPT_DATA_NUM_1"
@@ -685,6 +702,10 @@ struct CombatLookahead {
     watched_ids: HashSet<u32>,
     watched_creators: HashSet<u32>,
     watched_round: Option<u32>,
+    seen_main_start: bool,
+    anim_minion_attacks: u16,
+    anim_minion_triggers: u16,
+    anim_mid_summons: u16,
 }
 
 impl CombatLookahead {
@@ -703,6 +724,23 @@ impl CombatLookahead {
         self.watched_creators.clear();
         self.watched_creators.shrink_to_fit();
         self.watched_round = None;
+        self.seen_main_start = false;
+        self.anim_minion_attacks = 0;
+        self.anim_minion_triggers = 0;
+        self.anim_mid_summons = 0;
+    }
+
+    /// Estimates real-time combat animation length (seconds) from logged combat actions,
+    /// calibrated against live `PowerTaskList` visual combat playback durations.
+    fn estimated_combat_secs(&self, had_hero_strike: bool) -> u16 {
+        let base = 6.3_f32 + if had_hero_strike { 5.7 } else { 0.0 };
+        let attacks = f32::from(self.anim_minion_attacks) * 1.40;
+        let t = f32::from(self.anim_minion_triggers);
+        let triggers = t.min(15.0) * 0.46 + (t - 15.0).max(0.0) * 0.13;
+        let summons = f32::from(self.anim_mid_summons) * 0.58;
+        (base + attacks + triggers + summons)
+            .round()
+            .clamp(5.0, 180.0) as u16
     }
 
     fn matches_watch(&self, id: u32, copied_id: Option<u32>, creator_id: Option<u32>) -> bool {
@@ -1428,21 +1466,41 @@ impl Tracker {
         out.whelp_buff = latest_num_pair("BG34_402pe");
 
         for entity in self.entities.values() {
-            if entity.seat != Some(local) || entity.hidden {
+            if entity.hidden {
+                continue;
+            }
+            if entity.seat != Some(local) {
+                if self.phase == Phase::Recruit
+                    && entity.in_play == Some(true)
+                    && let Some(card_id) = entity.card.as_deref()
+                    && (entity.is_minion
+                        || matches!(
+                            Self::entity_card_type(entity),
+                            Some("MINION" | "BATTLEGROUND_SPELL" | "SPELL")
+                        ))
+                {
+                    out.shop_card_ids.push(card_id.to_owned());
+                }
                 continue;
             }
             if entity.in_play == Some(true)
                 && let Some(card_id) = entity.card.as_deref()
             {
                 let kind = Self::entity_card_type(entity);
+                if kind == Some("HERO_POWER") {
+                    out.local_hero_power_card_id = Some(card_id.to_owned());
+                    continue;
+                }
                 let is_minion = entity.is_board_minion(local);
-                let is_relevant_attachment = kind == Some("BATTLEGROUND_TRINKET")
-                    || (kind == Some("ENCHANTMENT")
-                        && entity.attached.is_some_and(|host| {
-                            self.entities
-                                .get(&host)
-                                .is_some_and(|h| h.is_board_minion(local))
-                        }));
+                let is_relevant_attachment = matches!(
+                    kind,
+                    Some("BATTLEGROUND_TRINKET" | "BATTLEGROUND_QUEST_REWARD")
+                ) || (kind == Some("ENCHANTMENT")
+                    && entity.attached.is_some_and(|host| {
+                        self.entities
+                            .get(&host)
+                            .is_some_and(|h| h.is_board_minion(local))
+                    }));
                 if is_minion || is_relevant_attachment {
                     let live_race = entity
                         .tags
@@ -1461,6 +1519,11 @@ impl Tracker {
             {
                 out.hand_card_ids.push(card_id.to_owned());
             }
+        }
+        if let Some(choice_id) = self.open_choice_id {
+            out.choice_card_ids = self
+                .decision_tracker
+                .open_choice_card_ids(choice_id, &self.entities);
         }
 
         out
@@ -1543,6 +1606,8 @@ impl Tracker {
         self.decision_tracker.clear();
         self.open_choice_id = None;
         self.visual_turn = 0;
+        self.recruit_leaderboard.clear();
+        self.recruit_leaderboard.shrink_to_fit();
         self.pre_combat_leaderboard.clear();
         self.pre_combat_leaderboard.shrink_to_fit();
     }
@@ -1602,6 +1667,8 @@ impl Tracker {
                 self.phase = Phase::Lobby;
                 self.visual_phase = None;
                 self.visual_turn = 0;
+                self.recruit_leaderboard.clear();
+                self.recruit_leaderboard.shrink_to_fit();
                 self.pre_combat_leaderboard.clear();
                 self.pre_combat_leaderboard.shrink_to_fit();
                 self.turn = 0;
@@ -1803,23 +1870,42 @@ impl Tracker {
                 }
                 if self.phase == Phase::Combat {
                     if kind == "ATTACK" {
+                        if source
+                            .and_then(|id| self.entities.get(&id))
+                            .is_some_and(|entity| entity.is_minion)
+                        {
+                            self.combat_lookahead.anim_minion_attacks =
+                                self.combat_lookahead.anim_minion_attacks.saturating_add(1);
+                        }
                         self.combat_lookahead.active_summons.clear();
                         if let Some(change) =
                             self.record_combat_attack(clock, source, target, outer)
                         {
                             return change;
                         }
-                    } else if kind == "TRIGGER"
-                        && let Some(id) = source
-                        && let Some(entity) = self.entities.get(&id)
-                        && let Some(trigger_kind) = immediate_trigger_kind(entity, trigger_keyword)
-                    {
-                        self.immediate_triggers.push(ImmediateAttackTrigger {
-                            depth: self.block_depth,
-                            seat: entity.seat,
-                            source_id: id,
-                            kind: trigger_kind,
-                        });
+                    } else if kind == "TRIGGER" {
+                        if self.combat_lookahead.seen_main_start
+                            && source
+                                .and_then(|id| self.entities.get(&id))
+                                .is_some_and(|entity| {
+                                    entity.is_minion && entity.zone.as_deref() == Some("PLAY")
+                                })
+                        {
+                            self.combat_lookahead.anim_minion_triggers =
+                                self.combat_lookahead.anim_minion_triggers.saturating_add(1);
+                        }
+                        if let Some(id) = source
+                            && let Some(entity) = self.entities.get(&id)
+                            && let Some(trigger_kind) =
+                                immediate_trigger_kind(entity, trigger_keyword)
+                        {
+                            self.immediate_triggers.push(ImmediateAttackTrigger {
+                                depth: self.block_depth,
+                                seat: entity.seat,
+                                source_id: id,
+                                kind: trigger_kind,
+                            });
+                        }
                     }
                 }
                 if backfilled && !self.mode.is_empty() {
@@ -1941,6 +2027,8 @@ impl Tracker {
                         self.open_choice_id = next;
                         self.local_state_seq = self.local_state_seq.wrapping_add(1);
                     }
+                } else if message.starts_with("Entities[") && self.open_choice_id.is_some() {
+                    self.local_state_seq = self.local_state_seq.wrapping_add(1);
                 }
             }
             Event::ChosenEntities(message) if self.match_open && !self.mode.is_empty() => {
@@ -1978,6 +2066,19 @@ impl Tracker {
                     && self.visual_turn < self.turn
                     && matches!(self.phase, Phase::Recruit | Phase::GameOver)
                     && self.visual_phase != Some(Phase::GameOver)));
+        let use_recruit_leaderboard = !use_pre_combat_leaderboard
+            && self.phase == Phase::Recruit
+            && !self.recruit_leaderboard.is_empty()
+            && self.recruit_leaderboard.iter().any(|(id, &frozen)| {
+                self.entities.get(id).and_then(|e| e.leaderboard_place) != Some(frozen)
+            });
+        let visual_places = if use_pre_combat_leaderboard {
+            Some(&self.pre_combat_leaderboard)
+        } else if use_recruit_leaderboard {
+            Some(&self.recruit_leaderboard)
+        } else {
+            None
+        };
         let mut lobby_heroes: Vec<_> = self
             .entities
             .iter()
@@ -2001,9 +2102,7 @@ impl Tracker {
                     card_id: entity.card.clone(),
                     tavern_tier: entity.tier,
                     leaderboard_place: place,
-                    visual_leaderboard_place: use_pre_combat_leaderboard
-                        .then(|| self.pre_combat_leaderboard.get(&id).copied())
-                        .flatten(),
+                    visual_leaderboard_place: visual_places.and_then(|m| m.get(&id).copied()),
                     triples: entity.triples,
                     health: entity.remaining_health(),
                     last_seen_round: self
@@ -2153,9 +2252,16 @@ impl Tracker {
                     // Nesting can drift over a long log, so compare with this step's depth.
                     self.awaiting_combat_start = Some(self.block_depth);
                     self.combat_base_depth = Some(self.block_depth);
+                    self.combat_lookahead.seen_main_start = true;
                     None
                 }
                 ("STEP", "MAIN_ACTION") if changed && self.phase == Phase::Recruit => {
+                    // Hearthstone locks the visual left-edge leaderboard order when Recruit
+                    // becomes interactive (after start-of-turn triggers settle) and does NOT
+                    // re-sort tiles mid-shop when heroes gain armor or take self-damage.
+                    if self.recruit_leaderboard.is_empty() {
+                        self.recruit_leaderboard = self.snapshot_current_leaderboard();
+                    }
                     if self.phase_clock_ms.is_none() {
                         self.phase_clock_ms = clock_ms(clock);
                         self.recruit_timer = self
@@ -2195,26 +2301,15 @@ impl Tracker {
                         || self.visual_turn >= self.turn.saturating_sub(1)
                         || self.pre_combat_leaderboard.is_empty())
                 {
-                    self.pre_combat_leaderboard.clear();
-                    for (&eid, ent) in &self.entities {
-                        let discarded_clone = ent.discover_option
-                            || (ent.tags.contains_key("COPIED_FROM_ENTITY_ID")
-                                && matches!(
-                                    ent.zone.as_deref(),
-                                    Some("GRAVEYARD" | "REMOVEDFROMGAME")
-                                ));
-                        if ent.is_hero
-                            && ent.combat_proxy_round.is_none()
-                            && !discarded_clone
-                            && let Some(place) = ent.leaderboard_place
-                            && place > 0
-                        {
-                            self.pre_combat_leaderboard.insert(eid, place);
-                        }
-                    }
+                    self.pre_combat_leaderboard = if !self.recruit_leaderboard.is_empty() {
+                        self.recruit_leaderboard.clone()
+                    } else {
+                        self.snapshot_current_leaderboard()
+                    };
                 }
                 self.phase = next;
                 if next == Phase::Recruit {
+                    self.recruit_leaderboard.clear();
                     self.cached_accordotron_gold = self.compute_accordotron_gold();
                 }
                 self.recruit_timer = None;
@@ -2474,6 +2569,24 @@ impl Tracker {
 
     fn round(&self) -> u32 {
         self.turn.div_ceil(2)
+    }
+
+    fn snapshot_current_leaderboard(&self) -> HashMap<u32, u8> {
+        let mut out = HashMap::with_capacity(8);
+        for (&eid, ent) in &self.entities {
+            let discarded_clone = ent.discover_option
+                || (ent.tags.contains_key("COPIED_FROM_ENTITY_ID")
+                    && matches!(ent.zone.as_deref(), Some("GRAVEYARD" | "REMOVEDFROMGAME")));
+            if ent.is_hero
+                && ent.combat_proxy_round.is_none()
+                && !discarded_clone
+                && let Some(place) = ent.leaderboard_place
+                && place > 0
+            {
+                out.insert(eid, place);
+            }
+        }
+        out
     }
 
     fn local_seat(&self) -> Option<u8> {
@@ -3036,6 +3149,7 @@ impl Tracker {
             other => other,
         };
         let setup = CombatSetup {
+            hs_build: self.hs_build,
             friendly: self.fighter_for_seat(friendly_seat, friendly_hero, true),
             opposing: self.fighter_for_seat(opposing_seat, opposing_hero, false),
             damage_cap: game.and_then(|entity| match entity.damage_cap_enabled? {
@@ -3072,6 +3186,7 @@ impl Tracker {
                 ))),
                 combat_resolved: false,
                 lookahead_revision: 0,
+                estimated_combat_secs: None,
             },
             heroes,
         ))
@@ -3596,6 +3711,15 @@ impl Tracker {
             self.combat_lookahead
                 .active_summons
                 .push((id, self.block_depth));
+            if self.combat_lookahead.seen_main_start
+                && self
+                    .entities
+                    .get(&id)
+                    .is_some_and(|e| e.is_minion && e.in_play == Some(true))
+            {
+                self.combat_lookahead.anim_mid_summons =
+                    self.combat_lookahead.anim_mid_summons.saturating_add(1);
+            }
         }
         if let Some(host_id) = attached_host
             && let Some((_, host_watched)) = self.record_combat_reveal_state(host_id, true)
@@ -3657,6 +3781,9 @@ impl Tracker {
                 fight.observed_damage = Some(0);
             }
             fight.combat_resolved = true;
+            let had_strike = fight.observed_damage.is_some_and(|d| d != 0);
+            fight.estimated_combat_secs =
+                Some(self.combat_lookahead.estimated_combat_secs(had_strike));
         }
         for wave in self
             .duos_fights
@@ -3687,6 +3814,7 @@ impl Tracker {
                 fight.combat_resolved = true;
                 notify = true;
             }
+            fight.estimated_combat_secs = Some(self.combat_lookahead.estimated_combat_secs(true));
         }
         if self.backfill_combat_for_round(round) {
             notify = true;
@@ -3695,7 +3823,7 @@ impl Tracker {
     }
 }
 
-const KEYWORDS: [&str; 12] = [
+const KEYWORDS: [&str; 13] = [
     "TAUNT",
     "DIVINE_SHIELD",
     "REBORN",
@@ -3708,6 +3836,7 @@ const KEYWORDS: [&str; 12] = [
     "AURA",
     "AVENGE",
     "BACON_RALLY",
+    "RESILIENT",
 ];
 
 #[inline]
@@ -3725,6 +3854,7 @@ fn keyword_index(tag: &str) -> Option<usize> {
         "AURA" => Some(9),
         "AVENGE" => Some(10),
         "BACON_RALLY" => Some(11),
+        "RESILIENT" | "BACON_RESILIENT" | "KEYWORD_RESILIENT" | "4983" => Some(12),
         _ => None,
     }
 }
@@ -5046,5 +5176,203 @@ BLOCK_END";
         assert_eq!(snap_attached.match_number, snap_full.match_number);
         assert_eq!(snap_attached.phase, snap_full.phase);
         assert_eq!(snap_attached.round, snap_full.round);
+    }
+
+    #[test]
+    fn live_bg_counters_tracks_hero_power_shop_and_discover_offer_card_ids() {
+        let mut tracker = Tracker::default();
+        let setup = [
+            "D 15:34:00.0000001 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 15:34:00.0000002 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            "D 15:34:00.0000003 GameState.DebugPrintPower() - tag=4902 value=123456",
+            "D 15:34:00.0000004 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=1",
+            "D 15:34:00.0000005 GameState.DebugPrintPower() - Player EntityID=3 PlayerID=2",
+            "D 15:34:00.0000006 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Local#1111",
+            "D 15:34:00.0000007 GameState.DebugPrintGame() - PlayerID=2, PlayerName=Bartender#0001",
+            "D 15:34:00.0000008 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS",
+            "D 15:34:00.0000009 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=3",
+            // Local Tess Hero Power
+            "D 15:34:01.0000001 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=15 CardID=TB_BaconShop_HP_077",
+            "D 15:34:01.0000002 GameState.DebugPrintPower() - tag=CARDTYPE value=HERO_POWER",
+            "D 15:34:01.0000003 GameState.DebugPrintPower() - tag=CONTROLLER value=1",
+            "D 15:34:01.0000004 GameState.DebugPrintPower() - tag=ZONE value=PLAY",
+            // Tavern Shop offering: Cry Foul
+            "D 15:34:01.0000005 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=30 CardID=BG30_800",
+            "D 15:34:01.0000006 GameState.DebugPrintPower() - tag=CARDTYPE value=BATTLEGROUND_SPELL",
+            "D 15:34:01.0000007 GameState.DebugPrintPower() - tag=CONTROLLER value=2",
+            "D 15:34:01.0000008 GameState.DebugPrintPower() - tag=ZONE value=PLAY",
+        ];
+        for line in &setup {
+            tracker.ingest(line.as_bytes());
+        }
+        let counters = tracker.live_bg_counters();
+        assert_eq!(
+            counters.local_hero_power_card_id.as_deref(),
+            Some("TB_BaconShop_HP_077")
+        );
+        assert!(counters.shop_card_ids.iter().any(|c| c == "BG30_800"));
+
+        // Discover offer includes Murozond
+        let seq_before_offer = tracker.local_state_seq();
+        tracker.ingest(
+            b"D 15:34:02.0000000 GameState.DebugPrintEntityChoices() - id=7 Player=Local#1111 TaskList=20 ChoiceType=GENERAL CountMin=1 CountMax=1",
+        );
+        tracker.ingest(
+            b"D 15:34:02.0000001 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=Murozond id=41 zone=SETASIDE zonePos=0 cardId=BGS_043 player=1]",
+        );
+        let seq_after_offer = tracker.local_state_seq();
+        assert!(seq_after_offer > seq_before_offer);
+        let with_choice = tracker.live_bg_counters();
+        assert!(with_choice.choice_card_ids.iter().any(|c| c == "BGS_043"));
+    }
+
+    #[test]
+    fn combat_lookahead_estimates_short_and_long_combat_durations() {
+        let short = CombatLookahead {
+            seen_main_start: true,
+            anim_minion_attacks: 2,
+            anim_minion_triggers: 1,
+            anim_mid_summons: 1,
+            ..Default::default()
+        };
+        let short_tie = short.estimated_combat_secs(false);
+        let short_strike = short.estimated_combat_secs(true);
+        assert!((9..=13).contains(&short_tie), "short_tie={short_tie}");
+        assert!(
+            (14..=18).contains(&short_strike),
+            "short_strike={short_strike}"
+        );
+        assert!(short_strike > short_tie);
+
+        let heavy = CombatLookahead {
+            seen_main_start: true,
+            anim_minion_attacks: 16,
+            anim_minion_triggers: 30,
+            anim_mid_summons: 15,
+            ..Default::default()
+        };
+        let heavy_secs = heavy.estimated_combat_secs(true);
+        assert!(
+            (46..=58).contains(&heavy_secs),
+            "expected heavy combat ~52s, got {heavy_secs}s"
+        );
+        assert!(heavy_secs > short_strike);
+    }
+
+    #[test]
+    fn mid_recruit_armor_swap_preserves_frozen_visual_leaderboard_order_through_shop_and_next_combat()
+     {
+        let mut tracker = Tracker::default();
+        let recruit_start = [
+            "D 18:08:30.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 18:08:30.0000001 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            "D 18:08:30.0000002 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=6",
+            "D 18:08:30.0000003 GameState.DebugPrintPower() - Player EntityID=3 PlayerID=14",
+            "D 18:08:30.0000004 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS",
+            "D 18:08:30.0000005 GameState.DebugPrintGame() - PlayerID=6, PlayerName=Local",
+            "D 18:08:36.6932686 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=25",
+            "D 18:08:36.6932687 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=91 CardID=BG36_HERO_105",
+            "D 18:08:36.6932688 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 18:08:36.6932689 GameState.DebugPrintPower() -     tag=CONTROLLER value=6",
+            "D 18:08:36.6932690 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+            "D 18:08:36.6932691 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=1",
+            "D 18:08:36.6932692 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=HERO_ENTITY value=91",
+            "D 18:08:36.6932693 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=148 CardID=BG26_HERO_104",
+            "D 18:08:36.6932694 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 18:08:36.6932695 GameState.DebugPrintPower() -     tag=CONTROLLER value=14",
+            "D 18:08:36.6932696 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+            "D 18:08:36.6932697 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=2",
+            "D 18:08:36.6932698 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=HERO_ENTITY value=148",
+            "D 18:08:36.9816817 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION",
+            "D 18:09:23.1129840 PowerTaskList.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=25",
+        ];
+        for line in recruit_start {
+            tracker.ingest(line.as_bytes());
+        }
+
+        // Mid-recruit armor spell swaps server PLAYER_LEADERBOARD_PLACE (Voone->1, Xavius->2),
+        // while Hearthstone's visual sidebar keeps Xavius at #1 and Voone at #2.
+        for line in [
+            "D 18:09:28.2369085 GameState.DebugPrintPower() - TAG_CHANGE Entity=148 tag=ARMOR value=5",
+            "D 18:09:28.2474286 GameState.DebugPrintPower() - TAG_CHANGE Entity=148 tag=PLAYER_LEADERBOARD_PLACE value=1",
+            "D 18:09:28.2564093 GameState.DebugPrintPower() - TAG_CHANGE Entity=91 tag=PLAYER_LEADERBOARD_PLACE value=2",
+        ] {
+            tracker.ingest(line.as_bytes());
+        }
+        let during_shop = tracker.snapshot().expect("snapshot after mid-recruit swap");
+        let xavius = during_shop
+            .lobby_heroes
+            .iter()
+            .find(|h| h.entity_id == 91)
+            .unwrap();
+        let voone = during_shop
+            .lobby_heroes
+            .iter()
+            .find(|h| h.entity_id == 148)
+            .unwrap();
+        assert_eq!(xavius.leaderboard_place, 2);
+        assert_eq!(xavius.visual_leaderboard_place, Some(1));
+        assert_eq!(voone.leaderboard_place, 1);
+        assert_eq!(voone.visual_leaderboard_place, Some(2));
+
+        // Next combat begins: pre_combat_leaderboard must inherit the frozen Recruit visual order
+        // (Xavius #1, Voone #2), not the mid-recruit server swap, until PTL reaches TURN=27.
+        for line in [
+            "D 18:11:12.9272722 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=26",
+            "D 18:11:12.9272723 PowerTaskList.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=26",
+            "D 18:11:14.9616960 GameState.DebugPrintPower() - TAG_CHANGE Entity=91 tag=PLAYER_LEADERBOARD_PLACE value=2",
+            "D 18:11:14.9616961 GameState.DebugPrintPower() - TAG_CHANGE Entity=148 tag=PLAYER_LEADERBOARD_PLACE value=1",
+            "D 18:11:15.2837212 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=27",
+            "D 18:11:15.4000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION",
+        ] {
+            tracker.ingest(line.as_bytes());
+        }
+        let during_combat_lag = tracker.snapshot().expect("snapshot during combat 13 lag");
+        assert_eq!(
+            during_combat_lag
+                .lobby_heroes
+                .iter()
+                .find(|h| h.entity_id == 91)
+                .unwrap()
+                .visual_leaderboard_place,
+            Some(1)
+        );
+        assert_eq!(
+            during_combat_lag
+                .lobby_heroes
+                .iter()
+                .find(|h| h.entity_id == 148)
+                .unwrap()
+                .visual_leaderboard_place,
+            Some(2)
+        );
+
+        // Once PTL reaches TURN=27, the new post-combat Recruit order takes effect.
+        tracker.ingest(
+            b"D 18:11:53.4601450 PowerTaskList.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=27",
+        );
+        let next_recruit = tracker.snapshot().expect("snapshot on turn 14 recruit");
+        let xavius_next = next_recruit
+            .lobby_heroes
+            .iter()
+            .find(|h| h.entity_id == 91)
+            .unwrap();
+        let voone_next = next_recruit
+            .lobby_heroes
+            .iter()
+            .find(|h| h.entity_id == 148)
+            .unwrap();
+        assert_eq!(
+            xavius_next
+                .visual_leaderboard_place
+                .unwrap_or(xavius_next.leaderboard_place),
+            2
+        );
+        assert_eq!(
+            voone_next
+                .visual_leaderboard_place
+                .unwrap_or(voone_next.leaderboard_place),
+            1
+        );
     }
 }

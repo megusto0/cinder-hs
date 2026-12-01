@@ -1,22 +1,25 @@
 use super::{
     analytics::AnalyticsView,
     assets::SharedAssets,
-    config::{CinderConfig, CliOptions, ThemeMode},
+    config::{CinderConfig, CliOptions, GITHUB_STAR_MIN_GAMES, OddsDisplayMode, ThemeMode},
     matches::MatchesView,
     models::{
         AuditJob, BackfillStatus, HistoryStore, LiveSimPayload, LogStatus, MatchRecord,
-        MatchSummaryEntry, SimJob, SimOutput, StorageReply, StorageReq, demo_matches,
+        MatchSummaryEntry, SimJob, SimOutput, StorageReply, StorageReq,
+        collect_last_opponent_card_ids, demo_matches,
     },
+    report::spawn_report_worker,
     settings::SettingsView,
     simulator::SimulatorView,
     theme::{
-        PAGE_PAD_X, Palette, TITLEBAR_HEIGHT, TYPE_BODY, TYPE_BRAND, TYPE_EYEBROW,
+        PAGE_PAD_X, Palette, TITLEBAR_HEIGHT, TYPE_BODY, TYPE_BRAND, TYPE_CARD, TYPE_EYEBROW,
         WindowCaptionBtn, apply_theme, apply_visuals, hairline_action, mono, nav_link,
         paint_cinder_logo, sans, sans_bold, text_action, window_caption_button,
     },
     updater::{
-        RELEASES_PAGE_URL, UpdateEvent, UpdateState, open_url_in_browser, spawn_install_update,
-        spawn_manual_check, spawn_startup_check,
+        RELEASES_PAGE_URL, REPO_PAGE_URL, UpdateEvent, UpdateState, build_feedback_issue_url,
+        format_diagnostics, open_url_in_browser, spawn_install_update, spawn_manual_check,
+        spawn_startup_check,
     },
     workers::{
         ClientRect, SharedRuntime, centered_16_9, overlay_hud_viewport_id,
@@ -34,11 +37,13 @@ use crate::hdt_overlay::{
     counters::show_bg_counters,
     hit_regions::OverlayHitRegions,
     leaderboard::{
-        hovered_opponent, opponent_panel_layout, show_top_center_opponent_panel_with_painter,
+        hovered_opponent, opponent_panel_layout, show_last_opponent_dot,
+        show_top_center_opponent_panel_with_painter,
     },
-    odds_bar::show_odds_bar_with_style,
+    odds_bar::{show_odds_bar_full, show_turn_counter},
     pool::{
-        CombatBarPhase, OverlayPhase, OverlayState, PoolCard, build_pool_from_cards, load_bg36_pool,
+        CombatBarPhase, OverlayPhase, OverlayState, PoolCard, build_pool_from_cards,
+        build_season_15_preview_pool,
     },
     right_rail::{LIVE_FILTER_WING_W, LIVE_RAIL_W, LIVE_STRIP_H, RightRailState},
 };
@@ -171,7 +176,10 @@ fn compute_top_window_rect(
     has_hovered_opp: bool,
     compact: bool,
     pinned: bool,
+    odds_mode: OddsDisplayMode,
 ) -> Option<Rect> {
+    let odds_suppressed = odds_mode == OddsDisplayMode::Off
+        || (odds_mode == OddsDisplayMode::ShopOnly && state.phase == OverlayPhase::Combat);
     let hud_rect = if has_hovered_opp
         && !matches!(
             state.phase,
@@ -187,7 +195,7 @@ fn compute_top_window_rect(
             ),
             Vec2::new(total_w, total_h),
         ))
-    } else if state.phase == OverlayPhase::GameOver {
+    } else if state.phase == OverlayPhase::GameOver || odds_suppressed {
         None
     } else if state.odds.bar_phase == CombatBarPhase::Waiting {
         let w = (if compact { 184.0_f32 } else { 220.0_f32 }).min(game_rect.width());
@@ -206,7 +214,7 @@ fn compute_top_window_rect(
                 )
         );
         if show_bar {
-            let w = (if compact { 460.0_f32 } else { 560.0_f32 }).min(game_rect.width());
+            let w = (if compact { 400.0_f32 } else { 460.0_f32 }).min(game_rect.width());
             let h = 148.0_f32.min(game_rect.height());
             Some(Rect::from_min_size(
                 Pos2::new((game_rect.center().x - w * 0.5).round(), game_rect.top()),
@@ -260,17 +268,50 @@ fn compute_popover_window_rect(game_rect: Rect, rail_w: f32, strip_h: f32) -> Op
         .then(|| Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom)))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_hud_window_rect(
     game_rect: Rect,
     state: &OverlayState,
     has_hovered_opp: bool,
     compact: bool,
     pinned: bool,
+    show_turn_counter: bool,
+    show_combat_timer: bool,
+    odds_mode: OddsDisplayMode,
     right_rail_left: f32,
     preview_active: bool,
 ) -> Option<Rect> {
+    let has_turn = show_turn_counter
+        && state.turn > 0
+        && !matches!(
+            state.phase,
+            OverlayPhase::HeroSelect | OverlayPhase::GameOver
+        );
+    let has_combat_timer =
+        show_combat_timer && state.phase == OverlayPhase::Combat && state.combat_est_secs.is_some();
+    let has_last_opp_dot = state.highlight_last_opponent
+        && !matches!(
+            state.phase,
+            OverlayPhase::HeroSelect | OverlayPhase::GameOver
+        )
+        && state
+            .leaderboard
+            .iter()
+            .take(8)
+            .any(|o| o.is_last_opponent && !o.is_local);
     let has_content = preview_active
-        || compute_top_window_rect(game_rect, state, has_hovered_opp, compact, pinned).is_some()
+        || has_turn
+        || has_combat_timer
+        || has_last_opp_dot
+        || compute_top_window_rect(
+            game_rect,
+            state,
+            has_hovered_opp,
+            compact,
+            pinned,
+            odds_mode,
+        )
+        .is_some()
         || compute_counters_window_rect(game_rect, state, right_rail_left, compact).is_some();
     has_content.then_some(game_rect)
 }
@@ -313,6 +354,7 @@ type LoadedCatalogBundle = (
     Arc<Vec<Card>>,
     Arc<HashMap<String, String>>,
     Arc<Vec<PoolCard>>,
+    Arc<Vec<PoolCard>>,
 );
 
 pub struct CinderApp {
@@ -349,6 +391,7 @@ pub struct CinderApp {
     audited_queued: HashSet<i64>,
     sim_idle_until: Option<Instant>,
     config_dirty_at: Option<Instant>,
+    window_preset_pending_until: Option<Instant>,
     dwm_synced: Option<ThemeMode>,
     companion_visible: bool,
     last_companion_seq: u64,
@@ -361,7 +404,9 @@ pub struct CinderApp {
     quit_requested: Arc<AtomicBool>,
     logo_tex: Option<egui::TextureHandle>,
     demo_warmed: bool,
+    star_prompt_open: bool,
     update_state: UpdateState,
+    update_banner_dismissed: bool,
     update_tx: Sender<UpdateEvent>,
     update_rx: Receiver<UpdateEvent>,
     #[cfg(windows)]
@@ -377,8 +422,12 @@ pub struct CinderApp {
 }
 
 impl CinderApp {
+    #[allow(dead_code)]
     pub fn new(ctx: egui::Context, cli: CliOptions) -> Self {
-        let mut config = CinderConfig::load();
+        Self::new_with_config(ctx, cli, CinderConfig::load())
+    }
+
+    pub fn new_with_config(ctx: egui::Context, cli: CliOptions, mut config: CinderConfig) -> Self {
         if let Some(ref logs) = cli.logs_dir {
             config.hs_logs_dir = logs.to_string_lossy().into_owned();
         }
@@ -469,6 +518,8 @@ impl CinderApp {
         let (update_tx, update_rx) = channel::<UpdateEvent>();
         if !cli.demo {
             spawn_startup_check(ctx.clone(), Arc::clone(&quit_requested), update_tx.clone());
+            let report_tx = spawn_report_worker(Arc::clone(&shared));
+            shared.set_report_tx(report_tx);
         }
 
         Self {
@@ -505,6 +556,7 @@ impl CinderApp {
             audited_queued: HashSet::new(),
             sim_idle_until: None,
             config_dirty_at: None,
+            window_preset_pending_until: None,
             dwm_synced: None,
             companion_visible: true,
             last_companion_seq: 0,
@@ -517,7 +569,9 @@ impl CinderApp {
             quit_requested,
             logo_tex: None,
             demo_warmed: false,
+            star_prompt_open: false,
             update_state: UpdateState::Idle,
+            update_banner_dismissed: false,
             update_tx,
             update_rx,
             #[cfg(windows)]
@@ -612,6 +666,9 @@ impl CinderApp {
         let overlay_enabled = self.config.overlay_enabled;
         let opacity = f32::from(self.config.overlay_opacity_pct) / 100.0;
         let compact = self.config.overlay_compact;
+        let show_turn = self.config.overlay_show_turn_counter;
+        let show_combat_timer = self.config.overlay_show_combat_timer;
+        let odds_mode = self.config.overlay_odds_mode;
         let assets = Arc::clone(&self.assets);
         let overlay_ui = Arc::clone(&self.overlay_ui);
 
@@ -683,7 +740,7 @@ impl CinderApp {
                         },
                     );
                 } else {
-                    show_odds_bar_with_style(
+                    show_odds_bar_full(
                         ov_ctx,
                         game_rect,
                         state.phase,
@@ -693,9 +750,23 @@ impl CinderApp {
                         None,
                         opacity,
                         compact,
+                        odds_mode,
+                        state.combat_est_secs,
+                        show_combat_timer,
                         &mut hit_regions,
                     );
                 }
+                if show_turn {
+                    let _ = show_turn_counter(
+                        ov_ctx,
+                        game_rect,
+                        state.phase,
+                        state.turn,
+                        opacity,
+                        compact,
+                    );
+                }
+                let _ = show_last_opponent_dot(ov_ctx, game_rect, &state, opacity);
                 right_rail.show_with_opacity(
                     ov_ctx,
                     game_rect,
@@ -740,6 +811,9 @@ impl CinderApp {
         self.live_overlays_active = true;
         let opacity = f32::from(self.config.overlay_opacity_pct) / 100.0;
         let compact = self.config.overlay_compact;
+        let show_turn = self.config.overlay_show_turn_counter;
+        let show_combat_timer = self.config.overlay_show_combat_timer;
+        let odds_mode = self.config.overlay_odds_mode;
 
         let (win_visible, game_client, external_cursor, lobby_seq, pinned) = {
             let win = self.shared.overlay_win.lock().unwrap();
@@ -780,6 +854,9 @@ impl CinderApp {
                     has_hovered_opp,
                     compact,
                     pinned,
+                    show_turn,
+                    show_combat_timer,
+                    odds_mode,
                     right_rail_left,
                     preview_active,
                 );
@@ -871,6 +948,9 @@ impl CinderApp {
                             has_opp,
                             compact,
                             pinned,
+                            show_turn,
+                            show_combat_timer,
+                            odds_mode,
                             right_rail_left,
                             preview_opt.is_some(),
                         )?;
@@ -929,7 +1009,7 @@ impl CinderApp {
                         );
                         paint_regions.push(opp_rect);
                     } else {
-                        show_odds_bar_with_style(
+                        show_odds_bar_full(
                             ov_ctx,
                             local_game_rect,
                             overlay_state.phase,
@@ -939,9 +1019,24 @@ impl CinderApp {
                             local_cursor,
                             opacity,
                             compact,
+                            odds_mode,
+                            overlay_state.combat_est_secs,
+                            show_combat_timer,
                             &mut paint_regions,
                         );
                     }
+                    if show_turn {
+                        let _ = show_turn_counter(
+                            ov_ctx,
+                            local_game_rect,
+                            overlay_state.phase,
+                            overlay_state.turn,
+                            opacity,
+                            compact,
+                        );
+                    }
+                    let _ =
+                        show_last_opponent_dot(ov_ctx, local_game_rect, &overlay_state, opacity);
 
                     let _ = show_bg_counters(
                         ov_ctx,
@@ -1591,12 +1686,15 @@ impl eframe::App for CinderApp {
             while let Ok(item) = rx.try_recv() {
                 loaded = Some(item);
             }
-            if let Some((cards, card_texts, pool)) = loaded {
+            if let Some((cards, card_texts, pool, preview_pool)) = loaded {
                 let force = self.force_re_enrich;
                 self.force_re_enrich = false;
                 self.cards_rx = None;
                 self.shared.set_cards(Arc::clone(&cards));
+                self.shared
+                    .set_last_opp_cards(Arc::new(collect_last_opponent_card_ids(&card_texts)));
                 self.pool = Arc::clone(&pool);
+                self.simulator.set_season_15_preview_pool(preview_pool);
                 self.overlay_ui.lock().unwrap().pool = pool;
                 if force {
                     self.history.re_enrich_force(&cards);
@@ -1895,6 +1993,7 @@ impl eframe::App for CinderApp {
             match ev {
                 UpdateEvent::CheckFinished(Ok(Some(info))) => {
                     self.update_state = UpdateState::Available(info);
+                    self.update_banner_dismissed = false;
                 }
                 UpdateEvent::CheckFinished(Ok(None)) => {
                     self.update_state = UpdateState::UpToDate;
@@ -2038,6 +2137,13 @@ impl eframe::App for CinderApp {
         }
         self.was_companion_hidden = companion_hidden;
 
+        let new_live_games = self.shared.live_completed_matches.swap(0, Ordering::AcqRel);
+        if new_live_games > 0 && !self.cli.demo {
+            let delta = u32::try_from(new_live_games).unwrap_or(u32::MAX);
+            self.config.active_games_logged = self.config.active_games_logged.saturating_add(delta);
+            self.config_dirty_at = Some(Instant::now());
+        }
+
         if let Some(dirty_at) = self.config_dirty_at {
             let elapsed = dirty_at.elapsed();
             if elapsed >= Duration::from_millis(350) {
@@ -2109,7 +2215,7 @@ impl eframe::App for CinderApp {
             self.cached_hs_running,
             self.cached_log_status,
             self.cached_live_record.is_some(),
-            if self.cli.demo {
+            if self.cli.demo || !self.update_banner_dismissed {
                 None
             } else {
                 self.update_state.available_tag()
@@ -2121,20 +2227,48 @@ impl eframe::App for CinderApp {
             },
             pal,
         );
-        if tb.jump_to_live
-            && let Some(ref sum) = self.cached_live_summary
-        {
-            self.tab = Tab::Matches;
-            self.matches.open_live_overview(&sum.match_key);
-        } else if tb.matches_reclicked
-            && self
-                .matches
-                .request_return_to_list(self.simulator.has_edits())
-        {
-            self.simulator.clear_review_session();
-        }
+        handle_titlebar_matches_nav(
+            &mut self.tab,
+            &mut self.matches,
+            &mut self.simulator,
+            self.cached_live_summary.as_ref(),
+            &tb,
+        );
 
         let pal = Palette::of(ctx);
+        let banner_act = if self.cli.demo {
+            UpdateBannerAction::default()
+        } else {
+            show_update_banner(
+                ctx,
+                &self.update_state,
+                self.cached_live_record.is_some(),
+                self.update_banner_dismissed,
+                pal,
+            )
+        };
+        if banner_act.dismiss {
+            self.update_banner_dismissed = true;
+        }
+        if banner_act.open_releases {
+            let url = match &self.update_state {
+                UpdateState::Available(info) => info.html_url.as_str(),
+                _ => RELEASES_PAGE_URL,
+            };
+            open_url_in_browser(url);
+        }
+        if banner_act.install_update
+            && self.cached_live_record.is_none()
+            && let UpdateState::Available(release) = self.update_state.clone()
+        {
+            let tag = release.tag_name.clone();
+            self.update_state = UpdateState::Downloading {
+                tag,
+                downloaded: 0,
+                total: None,
+            };
+            spawn_install_update(ctx.clone(), release, self.update_tx.clone());
+        }
         if let Some(err_msg) = storage_error {
             egui::TopBottomPanel::top("cinder_storage_warning")
                 .exact_height(26.0)
@@ -2349,6 +2483,9 @@ impl eframe::App for CinderApp {
             }
         }
 
+        if self.tab != Tab::Settings {
+            self.settings.diagnostics_copied = false;
+        }
         let mut quit_now = false;
         if let Some(action) = settings_action {
             if action.theme_changed {
@@ -2442,6 +2579,45 @@ impl eframe::App for CinderApp {
             }
             if action.config_changed {
                 self.config_dirty_at = Some(Instant::now());
+                self.shared.odds_hover_reveal.store(
+                    self.config.overlay_odds_mode == OddsDisplayMode::HoverOnly,
+                    Ordering::Release,
+                );
+                self.shared
+                    .set_report_enabled(self.config.auto_report_unexpected_outcomes);
+                if self.live_overlays_active {
+                    request_repaint_registered_overlays(ctx);
+                }
+            }
+            if action.open_feedback || action.copy_diagnostics {
+                let hs_build = self
+                    .cached_live_record
+                    .as_ref()
+                    .map(|r| r.hs_build)
+                    .filter(|&b| b > 0)
+                    .or_else(|| {
+                        self.history
+                            .entries()
+                            .first()
+                            .map(|s| s.hs_build)
+                            .filter(|&b| b > 0)
+                    });
+                let diag = format_diagnostics(
+                    crate::APP_VERSION,
+                    crate::APP_GIT_SHA,
+                    &self.config.region,
+                    self.config.language,
+                    &format!("{:?}", self.cached_log_status),
+                    hs_build,
+                    self.config.active_games_logged,
+                );
+                if action.open_feedback {
+                    open_url_in_browser(&build_feedback_issue_url(&diag));
+                }
+                if action.copy_diagnostics {
+                    ctx.copy_text(diag);
+                    self.settings.diagnostics_copied = true;
+                }
             }
             if action.open_data_dir {
                 let dir = CinderConfig::app_data_dir();
@@ -2472,8 +2648,65 @@ impl eframe::App for CinderApp {
                 };
                 open_url_in_browser(url);
             }
+            if let Some((w, h)) = action.window_size_preset {
+                self.window_preset_pending_until =
+                    Some(Instant::now() + Duration::from_millis(300));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                    f32::from(w),
+                    f32::from(h),
+                )));
+            }
             if action.quit_now {
                 quit_now = true;
+            }
+        }
+
+        if let Some(until) = self.window_preset_pending_until
+            && Instant::now() >= until
+        {
+            self.window_preset_pending_until = None;
+        }
+        let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if self.companion_visible
+            && !is_maximized
+            && !is_minimized
+            && self.window_preset_pending_until.is_none()
+            && let Some(sz) = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()))
+        {
+            let w = (sz.x.round() as u16).clamp(860, 3840);
+            let h = (sz.y.round() as u16).clamp(560, 2160);
+            if (i32::from(w) - i32::from(self.config.window_width)).abs() >= 2
+                || (i32::from(h) - i32::from(self.config.window_height)).abs() >= 2
+            {
+                self.config.window_width = w;
+                self.config.window_height = h;
+                self.config_dirty_at = Some(Instant::now());
+            }
+        }
+        if should_open_github_star_prompt(
+            self.cli.demo,
+            self.config.github_star_prompt_shown,
+            self.config.active_games_logged,
+            self.cached_live_record.is_some(),
+            is_minimized,
+            self.star_prompt_open,
+        ) {
+            self.star_prompt_open = true;
+            self.config.github_star_prompt_shown = true;
+            self.config_dirty_at = Some(Instant::now());
+        }
+
+        if self.star_prompt_open && !quit_now {
+            match show_github_star_modal(ctx, pal) {
+                StarPromptAction::None => {}
+                StarPromptAction::Star => {
+                    open_url_in_browser(REPO_PAGE_URL);
+                    self.star_prompt_open = false;
+                }
+                StarPromptAction::Dismiss => {
+                    self.star_prompt_open = false;
+                }
             }
         }
 
@@ -2548,12 +2781,9 @@ fn spawn_cards_loader_thread(
             let (cards_vec, card_texts_map) = load_cards_with_text(&bg_cli, lang);
             let cards = Arc::new(cards_vec);
             let card_texts = Arc::new(card_texts_map);
-            let pool = Arc::new(if cards.is_empty() {
-                load_bg36_pool()
-            } else {
-                build_pool_from_cards(&cards, &card_texts)
-            });
-            let _ = cards_tx.send((cards, card_texts, pool));
+            let pool = Arc::new(build_pool_from_cards(&cards, &card_texts));
+            let preview_pool = Arc::new(build_season_15_preview_pool(&cards, &card_texts));
+            let _ = cards_tx.send((cards, card_texts, pool, preview_pool));
             bg_ctx.request_repaint_of(egui::ViewportId::ROOT);
             request_repaint_registered_overlays(&bg_ctx);
         });
@@ -2633,6 +2863,228 @@ fn load_cards_with_text_from_path(path: &Path) -> Option<(Vec<Card>, HashMap<Str
 struct TitlebarAction {
     jump_to_live: bool,
     matches_reclicked: bool,
+    matches_double_clicked: bool,
+}
+
+fn handle_titlebar_matches_nav(
+    tab: &mut Tab,
+    matches: &mut MatchesView,
+    simulator: &mut SimulatorView,
+    live_summary: Option<&MatchSummaryEntry>,
+    tb: &TitlebarAction,
+) {
+    if (tb.jump_to_live || tb.matches_double_clicked)
+        && let Some(sum) = live_summary
+    {
+        let already_on_other = matches
+            .open_overview_match_key()
+            .is_some_and(|open| open != sum.match_key);
+        if already_on_other && !matches.request_return_to_list(simulator.has_edits()) {
+            return;
+        }
+        if already_on_other {
+            simulator.clear_review_session();
+        }
+        *tab = Tab::Matches;
+        matches.open_live_overview(&sum.match_key);
+    } else if tb.matches_reclicked {
+        if matches.request_return_to_list(simulator.has_edits()) {
+            simulator.clear_review_session();
+        } else if matches.open_overview_match_key().is_none()
+            && let Some(sum) = live_summary
+        {
+            matches.open_live_overview(&sum.match_key);
+        }
+    }
+}
+
+#[derive(Default)]
+struct UpdateBannerAction {
+    install_update: bool,
+    open_releases: bool,
+    dismiss: bool,
+}
+
+fn show_update_banner(
+    ctx: &egui::Context,
+    update_state: &UpdateState,
+    in_match: bool,
+    dismissed: bool,
+    pal: Palette,
+) -> UpdateBannerAction {
+    let mut action = UpdateBannerAction::default();
+    let should_show = match update_state {
+        UpdateState::Available(_) => !dismissed,
+        UpdateState::Downloading { .. } | UpdateState::Installing { .. } => true,
+        _ => false,
+    };
+    if !should_show {
+        return action;
+    }
+
+    let coral_wash = egui::Color32::from_rgba_unmultiplied(
+        pal.accent_coral.r(),
+        pal.accent_coral.g(),
+        pal.accent_coral.b(),
+        22,
+    );
+    let coral_line = egui::Color32::from_rgba_unmultiplied(
+        pal.accent_coral.r(),
+        pal.accent_coral.g(),
+        pal.accent_coral.b(),
+        120,
+    );
+
+    egui::TopBottomPanel::top("cinder_update_banner")
+        .exact_height(28.0)
+        .show_separator_line(false)
+        .frame(
+            egui::Frame::new()
+                .fill(pal.surface)
+                .inner_margin(egui::Margin::symmetric(PAGE_PAD_X, 3)),
+        )
+        .show(ctx, |ui| {
+            let full = ui.max_rect();
+            let p = ui.painter();
+            p.rect_filled(full, egui::CornerRadius::ZERO, coral_wash);
+            p.rect_filled(
+                Rect::from_min_size(full.min, Vec2::new(2.0, full.height())),
+                egui::CornerRadius::ZERO,
+                pal.accent_coral,
+            );
+            let y = (full.bottom() - 0.5).floor() + 0.5;
+            p.line_segment(
+                [Pos2::new(full.left(), y), Pos2::new(full.right(), y)],
+                Stroke::new(1.0, coral_line),
+            );
+            if let UpdateState::Downloading {
+                downloaded,
+                total: Some(tot),
+                ..
+            } = update_state
+                && *tot > 0
+            {
+                let frac = (*downloaded as f32 / *tot as f32).clamp(0.0, 1.0);
+                p.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(full.left(), full.bottom() - 2.0),
+                        Pos2::new(full.left() + full.width() * frac, full.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    pal.accent_coral,
+                );
+            }
+
+            match update_state {
+                UpdateState::Available(info) => {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if text_action(ui, "×", pal.text_muted, sans_bold(TYPE_BODY))
+                            .on_hover_text(crate::i18n::t(
+                                "Dismiss for this session",
+                                "Скрыть до перезапуска",
+                            ))
+                            .clicked()
+                        {
+                            action.dismiss = true;
+                        }
+                        if text_action(
+                            ui,
+                            crate::i18n::t("Releases", "Релизы"),
+                            pal.text_secondary,
+                            sans(TYPE_BODY),
+                        )
+                        .clicked()
+                        {
+                            action.open_releases = true;
+                        }
+                        let btn = hairline_action(
+                            ui,
+                            crate::i18n::t("Update & restart", "Обновить и перезапустить"),
+                            true,
+                            !in_match,
+                        );
+                        if in_match {
+                            btn.on_hover_text(crate::i18n::t(
+                                "Finish current match before updating",
+                                "Завершите текущий матч перед обновлением",
+                            ));
+                        } else if btn.clicked() {
+                            action.install_update = true;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let headline =
+                                if crate::i18n::current_lang() == crate::i18n::Language::Ru {
+                                    format!("Доступно обновление {}", info.tag_name)
+                                } else {
+                                    format!("Update {} available", info.tag_name)
+                                };
+                            ui.label(
+                                egui::RichText::new(headline)
+                                    .font(sans_bold(TYPE_BODY))
+                                    .color(pal.accent_coral),
+                            );
+                            if in_match {
+                                ui.label(
+                                    egui::RichText::new(crate::i18n::t(
+                                        "· Finish current match to update",
+                                        "· Завершите матч для обновления",
+                                    ))
+                                    .font(sans(TYPE_BODY))
+                                    .color(pal.text_muted),
+                                );
+                            }
+                        });
+                    });
+                }
+                UpdateState::Downloading {
+                    tag,
+                    downloaded,
+                    total,
+                } => {
+                    let mb = *downloaded as f64 / (1024.0 * 1024.0);
+                    let msg = if let Some(tot) = total
+                        && *tot > 0
+                    {
+                        let pct = ((*downloaded as f64 / *tot as f64) * 100.0).clamp(0.0, 100.0);
+                        let tot_mb = *tot as f64 / (1024.0 * 1024.0);
+                        if crate::i18n::current_lang() == crate::i18n::Language::Ru {
+                            format!("Скачивание {tag}: {pct:.0}% ({mb:.1} / {tot_mb:.1} МБ)…")
+                        } else {
+                            format!("Downloading {tag}: {pct:.0}% ({mb:.1} / {tot_mb:.1} MB)…")
+                        }
+                    } else if crate::i18n::current_lang() == crate::i18n::Language::Ru {
+                        format!("Скачивание {tag}: {mb:.1} МБ…")
+                    } else {
+                        format!("Downloading {tag}: {mb:.1} MB…")
+                    };
+                    ui.horizontal_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new(msg)
+                                .font(mono(TYPE_BODY))
+                                .color(pal.accent_coral),
+                        );
+                    });
+                }
+                UpdateState::Installing { tag } => {
+                    let msg = if crate::i18n::current_lang() == crate::i18n::Language::Ru {
+                        format!("Установка {tag} и перезапуск…")
+                    } else {
+                        format!("Installing {tag} & restarting…")
+                    };
+                    ui.horizontal_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new(msg)
+                                .font(sans_bold(TYPE_BODY))
+                                .color(pal.semantic_win),
+                        );
+                    });
+                }
+                _ => {}
+            }
+        });
+
+    action
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2716,8 +3168,11 @@ fn show_cinder_titlebar(
                         if idx > 0 {
                             ui.add_space(18.0);
                         }
-                        if nav_link(ui, tab.label(), *active_tab == tab, sans(TYPE_BODY)).clicked()
-                        {
+                        let resp = nav_link(ui, tab.label(), *active_tab == tab, sans(TYPE_BODY));
+                        if tab == Tab::Matches && resp.double_clicked() {
+                            action.matches_double_clicked = true;
+                            *active_tab = Tab::Matches;
+                        } else if resp.clicked() {
                             if tab == Tab::Matches && *active_tab == Tab::Matches {
                                 action.matches_reclicked = true;
                             }
@@ -2725,9 +3180,16 @@ fn show_cinder_titlebar(
                         }
                         if tab == Tab::Matches && in_match {
                             ui.add_space(5.0);
-                            let (d_r, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                            let (d_r, d_resp) =
+                                ui.allocate_exact_size(Vec2::splat(8.0), Sense::click());
                             ui.painter()
                                 .circle_filled(d_r.center(), 3.0, pal.semantic_win);
+                            if d_resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                action.jump_to_live = true;
+                            }
                         }
                     }
 
@@ -2955,6 +3417,169 @@ fn handle_frameless_resize(ctx: &egui::Context, screen: Rect) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StarPromptAction {
+    None,
+    Star,
+    Dismiss,
+}
+
+fn should_open_github_star_prompt(
+    is_demo: bool,
+    prompt_shown: bool,
+    active_games_logged: u32,
+    live_match_active: bool,
+    window_minimized: bool,
+    already_open: bool,
+) -> bool {
+    !is_demo
+        && !prompt_shown
+        && active_games_logged >= GITHUB_STAR_MIN_GAMES
+        && !live_match_active
+        && !window_minimized
+        && !already_open
+}
+
+fn paint_star_icon(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
+    let center = rect.center();
+    let outer_r = rect.width().min(rect.height()) * 0.48;
+    let inner_r = outer_r * 0.42;
+    let pt = |angle: f32, r: f32| {
+        let (s, c) = angle.sin_cos();
+        Pos2::new(center.x + c * r, center.y + s * r)
+    };
+    let step = std::f32::consts::TAU / 5.0;
+    let half_step = step * 0.5;
+    for k in 0..5 {
+        let angle = -std::f32::consts::FRAC_PI_2 + k as f32 * step;
+        let arm = vec![
+            center,
+            pt(angle - half_step, inner_r),
+            pt(angle, outer_r),
+            pt(angle + half_step, inner_r),
+        ];
+        painter.add(egui::Shape::convex_polygon(arm, color, Stroke::NONE));
+    }
+}
+
+fn show_github_star_modal(ctx: &egui::Context, pal: Palette) -> StarPromptAction {
+    use crate::i18n::t;
+
+    let mut action = StarPromptAction::None;
+    let screen = ctx.content_rect();
+    let toast_w = (screen.width() - 32.0).clamp(260.0, 340.0);
+
+    egui::Area::new(Id::new("cinder_github_star_toast"))
+        .order(Order::Foreground)
+        .anchor(
+            egui::Align2::RIGHT_TOP,
+            Vec2::new(-16.0, TITLEBAR_HEIGHT + 12.0),
+        )
+        .show(ctx, |ui| {
+            let frame_resp = egui::Frame::new()
+                .fill(pal.surface)
+                .stroke(Stroke::new(1.0, pal.hairline))
+                .corner_radius(CornerRadius::ZERO)
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(toast_w - 28.0);
+
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        let (star_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                        if ui.is_rect_visible(star_rect) {
+                            paint_star_icon(ui.painter(), star_rect, pal.gold_accent);
+                        }
+                        ui.label(
+                            egui::RichText::new(t("Enjoying cinder?", "Нравится cinder?"))
+                                .font(sans_bold(TYPE_CARD))
+                                .color(pal.text_primary),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (x_rect, x_resp) =
+                                ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                            if ui.is_rect_visible(x_rect) {
+                                if x_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        x_rect,
+                                        CornerRadius::ZERO,
+                                        pal.hover_bg,
+                                    );
+                                }
+                                let stroke = Stroke::new(
+                                    1.2,
+                                    if x_resp.hovered() {
+                                        pal.text_primary
+                                    } else {
+                                        pal.text_secondary
+                                    },
+                                );
+                                let c = x_rect.center();
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(c.x - 3.5, c.y - 3.5),
+                                        Pos2::new(c.x + 3.5, c.y + 3.5),
+                                    ],
+                                    stroke,
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(c.x + 3.5, c.y - 3.5),
+                                        Pos2::new(c.x - 3.5, c.y + 3.5),
+                                    ],
+                                    stroke,
+                                );
+                            }
+                            if x_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                action = StarPromptAction::Dismiss;
+                            }
+                        });
+                    });
+
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(t(
+                                "You've logged 3+ games. Leave a star on GitHub to support the project.",
+                                "Вы записали 3+ матчей. Поставьте звезду на GitHub — это поможет проекту.",
+                            ))
+                            .font(sans(TYPE_BODY))
+                            .color(pal.text_secondary),
+                        )
+                        .wrap(),
+                    );
+
+                    ui.add_space(10.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if hairline_action(
+                            ui,
+                            t("Star on GitHub", "Звезда на GitHub"),
+                            true,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            action = StarPromptAction::Star;
+                        }
+                        if hairline_action(ui, t("Dismiss", "Скрыть"), false, true).clicked() {
+                            action = StarPromptAction::Dismiss;
+                        }
+                    });
+                });
+
+            let rect = frame_resp.response.rect;
+            ui.painter().rect_filled(
+                Rect::from_min_size(rect.min, Vec2::new(rect.width(), 2.0)),
+                CornerRadius::ZERO,
+                pal.accent_coral,
+            );
+        });
+
+    action
+}
+
 #[cfg(windows)]
 fn win32_hwnd(frame: &eframe::Frame) -> Option<isize> {
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
@@ -2968,6 +3593,7 @@ fn win32_hwnd(frame: &eframe::Frame) -> Option<isize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hdt_overlay::odds_bar::show_odds_bar_with_style;
     use crate::hdt_overlay::pool::{CombatBarPhase, CombatOdds};
 
     #[test]
@@ -3213,6 +3839,9 @@ mod tests {
             false,
             false,
             false,
+            true,
+            true,
+            OddsDisplayMode::Always,
             rail_open_left,
             false,
         )
@@ -3226,11 +3855,111 @@ mod tests {
             false,
             false,
             false,
+            true,
+            true,
+            OddsDisplayMode::Always,
             rail_open_left,
             false,
         )
         .unwrap();
         assert_eq!(hud_wait, game_1080p);
+
+        state.phase = OverlayPhase::Combat;
+        state.odds.bar_phase = CombatBarPhase::PreviousCombat;
+        state.turn = 1;
+        state.counters.clear();
+        assert_eq!(
+            compute_hud_window_rect(
+                game_1080p,
+                &state,
+                false,
+                false,
+                false,
+                true,
+                false,
+                OddsDisplayMode::Always,
+                rail_open_left,
+                false,
+            ),
+            Some(game_1080p)
+        );
+        assert!(
+            compute_hud_window_rect(
+                game_1080p,
+                &state,
+                false,
+                false,
+                false,
+                false,
+                false,
+                OddsDisplayMode::Always,
+                rail_open_left,
+                false,
+            )
+            .is_none()
+        );
+        state.odds.bar_phase = CombatBarPhase::CurrentCombat;
+        assert!(
+            compute_hud_window_rect(
+                game_1080p,
+                &state,
+                false,
+                false,
+                false,
+                false,
+                false,
+                OddsDisplayMode::Off,
+                rail_open_left,
+                false,
+            )
+            .is_none()
+        );
+        assert_eq!(
+            compute_hud_window_rect(
+                game_1080p,
+                &state,
+                false,
+                false,
+                false,
+                false,
+                true,
+                OddsDisplayMode::Off,
+                rail_open_left,
+                false,
+            ),
+            Some(game_1080p)
+        );
+        assert!(
+            compute_hud_window_rect(
+                game_1080p,
+                &state,
+                false,
+                false,
+                false,
+                false,
+                false,
+                OddsDisplayMode::ShopOnly,
+                rail_open_left,
+                false,
+            )
+            .is_none()
+        );
+        state.phase = OverlayPhase::Recruit;
+        assert_eq!(
+            compute_hud_window_rect(
+                game_1080p,
+                &state,
+                false,
+                false,
+                false,
+                false,
+                true,
+                OddsDisplayMode::ShopOnly,
+                rail_open_left,
+                false,
+            ),
+            Some(game_1080p)
+        );
 
         state.phase = OverlayPhase::GameOver;
         state.counters.clear();
@@ -3241,6 +3970,9 @@ mod tests {
                 false,
                 false,
                 false,
+                true,
+                true,
+                OddsDisplayMode::Always,
                 rail_open_left,
                 false,
             )
@@ -3254,6 +3986,9 @@ mod tests {
                 false,
                 false,
                 false,
+                true,
+                true,
+                OddsDisplayMode::Always,
                 rail_open_left,
                 true,
             ),
@@ -3310,5 +4045,307 @@ mod tests {
         assert_eq!(phys_150.width, 384);
         assert_eq!(phys_150.height, 51);
         assert_eq!(phys_150.dpi, 144);
+    }
+
+    #[test]
+    fn github_star_prompt_opens_once_after_threshold_when_idle_and_visible() {
+        assert!(!should_open_github_star_prompt(
+            false,
+            false,
+            GITHUB_STAR_MIN_GAMES - 1,
+            false,
+            false,
+            false,
+        ));
+        assert!(should_open_github_star_prompt(
+            false,
+            false,
+            GITHUB_STAR_MIN_GAMES,
+            false,
+            false,
+            false,
+        ));
+        assert!(!should_open_github_star_prompt(
+            true,
+            false,
+            GITHUB_STAR_MIN_GAMES + 5,
+            false,
+            false,
+            false,
+        ));
+        assert!(!should_open_github_star_prompt(
+            false,
+            true,
+            GITHUB_STAR_MIN_GAMES + 5,
+            false,
+            false,
+            false,
+        ));
+        assert!(!should_open_github_star_prompt(
+            false,
+            false,
+            GITHUB_STAR_MIN_GAMES,
+            true,
+            false,
+            false,
+        ));
+        assert!(!should_open_github_star_prompt(
+            false,
+            false,
+            GITHUB_STAR_MIN_GAMES,
+            false,
+            true,
+            false,
+        ));
+        assert!(!should_open_github_star_prompt(
+            false,
+            false,
+            GITHUB_STAR_MIN_GAMES,
+            false,
+            false,
+            true,
+        ));
+    }
+
+    #[test]
+    fn github_star_toast_renders_top_right_non_blocking_in_dark_and_light() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, mode);
+            let pal = Palette::of(&ctx);
+            let mut action = StarPromptAction::None;
+            let raw_input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: Some(egui::Key::Escape),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            // Pass 1 lets `Area::anchor(RIGHT_TOP)` measure width/height; pass 2 asserts final geometry.
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: raw_input.screen_rect,
+                    ..Default::default()
+                },
+                |ctx| {
+                    let _ = show_github_star_modal(ctx, pal);
+                },
+            );
+            let output = ctx.run(raw_input, |ctx| {
+                action = show_github_star_modal(ctx, pal);
+            });
+            assert!(!output.shapes.is_empty());
+            assert_eq!(action, StarPromptAction::None);
+
+            let mut union = Rect::NOTHING;
+            for cs in &output.shapes {
+                let r = cs.shape.visual_bounding_rect();
+                if r.is_positive() {
+                    union = union.union(r);
+                }
+            }
+            assert!(union.is_positive());
+            assert!(
+                union.left() > 800.0,
+                "expected top-right toast, got {union:?}"
+            );
+            assert!(
+                union.top() >= TITLEBAR_HEIGHT,
+                "toast must sit below titlebar, got {union:?}"
+            );
+            assert!(
+                union.bottom() < 300.0,
+                "toast must be compact vertically, got {union:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn live_matches_reclick_and_double_click_navigate_between_list_and_live_match() {
+        let live_summary = MatchSummaryEntry {
+            match_key: "live:1".to_owned(),
+            is_live: true,
+            ..MatchSummaryEntry::from_match_record(&demo_matches()[0], &[])
+        };
+        let mut tab = Tab::Matches;
+        let mut matches = MatchesView::default();
+        let mut sim = SimulatorView::default();
+
+        // Clicking Matches while already on the Matches list opens the live match.
+        handle_titlebar_matches_nav(
+            &mut tab,
+            &mut matches,
+            &mut sim,
+            Some(&live_summary),
+            &TitlebarAction {
+                matches_reclicked: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(matches.open_overview_match_key(), Some("live:1"));
+
+        // Clicking Matches again returns from overview back to the list.
+        handle_titlebar_matches_nav(
+            &mut tab,
+            &mut matches,
+            &mut sim,
+            Some(&live_summary),
+            &TitlebarAction {
+                matches_reclicked: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(matches.open_overview_match_key(), None);
+
+        // Double-clicking Matches from another tab jumps straight to the live match.
+        tab = Tab::Analytics;
+        handle_titlebar_matches_nav(
+            &mut tab,
+            &mut matches,
+            &mut sim,
+            Some(&live_summary),
+            &TitlebarAction {
+                matches_double_clicked: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tab, Tab::Matches);
+        assert_eq!(matches.open_overview_match_key(), Some("live:1"));
+    }
+
+    #[test]
+    fn update_banner_renders_respects_live_match_and_dismisses() {
+        use super::super::updater::{ParsedVersion, ReleaseInfo};
+
+        let release = ReleaseInfo {
+            tag_name: "v0.2.0".to_owned(),
+            version: ParsedVersion::parse("v0.2.0").unwrap(),
+            html_url: "https://github.com/megusto0/cinder-hs/releases/tag/v0.2.0".to_owned(),
+            zip_name: "cinder-v0.2.0-win64.zip".to_owned(),
+            zip_url: "https://github.com/megusto0/cinder-hs/releases/download/v0.2.0/cinder.zip"
+                .to_owned(),
+            sha256_url: None,
+        };
+        let avail = UpdateState::Available(release);
+
+        let collect = |shapes: &[egui::epaint::ClippedShape]| -> Vec<(String, Rect)> {
+            fn walk(s: &egui::epaint::Shape, out: &mut Vec<(String, Rect)>) {
+                match s {
+                    egui::epaint::Shape::Text(t) => {
+                        out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                    }
+                    egui::epaint::Shape::Vec(v) => {
+                        for child in v {
+                            walk(child, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for cs in shapes {
+                walk(&cs.shape, &mut out);
+            }
+            out
+        };
+
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, ThemeMode::Dark);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let pal = Palette::of(&ctx);
+
+        // Visible when available and not dismissed.
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                show_update_banner(ctx, &avail, false, false, pal);
+            },
+        );
+        let texts = collect(&out.shapes);
+        assert!(texts.iter().any(|(t, _)| t == "Update v0.2.0 available"));
+        let btn_pos = texts
+            .iter()
+            .find(|(t, _)| t == "Update & restart")
+            .map(|(_, r)| r.center())
+            .expect("missing Update & restart button");
+
+        // Clicking Update & restart when idle emits install_update.
+        let mut act = UpdateBannerAction::default();
+        for pressed in [true, false] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            input.events.push(egui::Event::PointerMoved(btn_pos));
+            input.events.push(egui::Event::PointerButton {
+                pos: btn_pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let _ = ctx.run(input, |ctx| {
+                act = show_update_banner(ctx, &avail, false, false, pal);
+            });
+        }
+        assert!(act.install_update);
+
+        // Clicking Update & restart during a live match must not trigger install.
+        let mut live_act = UpdateBannerAction::default();
+        for pressed in [true, false] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            input.events.push(egui::Event::PointerMoved(btn_pos));
+            input.events.push(egui::Event::PointerButton {
+                pos: btn_pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let _ = ctx.run(input, |ctx| {
+                live_act = show_update_banner(ctx, &avail, true, false, pal);
+            });
+        }
+        assert!(!live_act.install_update);
+
+        // Dismissed suppresses Available banner, while Downloading still renders progress.
+        let dismissed_out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                show_update_banner(ctx, &avail, false, true, pal);
+            },
+        );
+        assert!(collect(&dismissed_out.shapes).is_empty());
+
+        let dl = UpdateState::Downloading {
+            tag: "v0.2.0".to_owned(),
+            downloaded: 5 * 1024 * 1024,
+            total: Some(10 * 1024 * 1024),
+        };
+        let dl_out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                show_update_banner(ctx, &dl, false, true, pal);
+            },
+        );
+        assert!(
+            collect(&dl_out.shapes)
+                .iter()
+                .any(|(t, _)| t.contains("Downloading v0.2.0: 50%"))
+        );
     }
 }

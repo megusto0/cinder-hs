@@ -100,6 +100,13 @@ pub struct MatchDecision {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum TimewarpTier {
+    Minor,
+    Major,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ModifierKind {
     Anomaly,
     QuestReward,
@@ -231,6 +238,13 @@ pub fn infer_active_mechanic(decisions: &[MatchDecision], modifiers: &[MatchModi
     String::new()
 }
 
+/// Set from a verified live 37.2 build before enabling the build fallback.
+pub const PATCH_37_2_BUILD: Option<u32> = Some(258_741);
+
+pub fn is_season_15_build(hs_build: u32) -> bool {
+    PATCH_37_2_BUILD.is_some_and(|build| hs_build >= build)
+}
+
 pub fn infer_season_tag(
     explicit: Option<&str>,
     hs_build: u32,
@@ -240,21 +254,20 @@ pub fn infer_season_tag(
     if let Some(tag) = explicit.filter(|tag| !tag.is_empty()) {
         return tag.to_owned();
     }
+    if is_season_15_build(hs_build) {
+        return "BG37".to_owned();
+    }
     let max_bg_prefix = decisions
         .iter()
         .flat_map(|d| d.offered.iter().map(|opt| opt.card_id.as_str()))
         .chain(modifiers.iter().map(|m| m.card_id.as_str()))
         .filter_map(extract_bg_set_number)
         .max();
-    if let Some(num) = max_bg_prefix {
-        return format!("BG{num}");
-    }
-    if hs_build >= 237_000 {
-        "BG37".to_owned()
-    } else if hs_build >= 236_000 {
-        "BG36".to_owned()
-    } else {
-        String::new()
+    match max_bg_prefix {
+        Some(num) if num >= 37 => format!("BG{num}"),
+        _ if hs_build >= 236_000 => "BG36".to_owned(),
+        Some(num) => format!("BG{num}"),
+        None => String::new(),
     }
 }
 
@@ -313,6 +326,28 @@ impl DecisionTracker {
         self.active_timewarp_shop = None;
         self.decisions.clear();
         self.modifiers.clear();
+    }
+
+    pub(crate) fn open_choice_card_ids(
+        &self,
+        choice_id: u32,
+        entities: &HashMap<u32, Entity>,
+    ) -> Vec<String> {
+        let Some(pending) = self.pending_choices.get(&choice_id) else {
+            return Vec::new();
+        };
+        pending
+            .offered_entities
+            .iter()
+            .filter_map(|(entity_id, card_from_choice)| {
+                let resolved = if !card_from_choice.is_empty() {
+                    Some(card_from_choice.as_str())
+                } else {
+                    entities.get(entity_id).and_then(|e| e.card.as_deref())
+                };
+                resolved.filter(|c| !c.is_empty()).map(str::to_owned)
+            })
+            .collect()
     }
 
     pub(crate) fn on_entity_choices(&mut self, message: &str, turn: u8) {
@@ -531,7 +566,7 @@ impl DecisionTracker {
         value: &str,
         ctx: &TagContext<'_>,
     ) {
-        if ctx.phase != Phase::Recruit {
+        if !(ctx.phase == Phase::Recruit || (ctx.turn == 1 && ctx.phase == Phase::HeroSelect)) {
             return;
         }
         // Check if an already-offered Timewarp shop entity is being purchased by the local player.
@@ -589,19 +624,9 @@ impl DecisionTracker {
             .is_some_and(|session| session.turn == turn);
         if !is_same_turn {
             self.flush_timewarp_shop();
-            let is_major = entity
-                .tags
-                .get("BACON_TIMEWARP_TIER")
-                .is_some_and(|v| &**v == "2")
-                || card_id.contains("Major")
-                || turn >= 7;
             self.active_timewarp_shop = Some(TimewarpShopSession {
                 turn,
-                kind: if is_major {
-                    DecisionKind::TimewarpMajor
-                } else {
-                    DecisionKind::TimewarpMinor
-                },
+                kind: timewarp_kind(turn, &card_id, Some(entity)),
                 offered_entity_ids: Vec::new(),
                 offered: Vec::new(),
                 chosen_entity_ids: Vec::new(),
@@ -780,15 +805,30 @@ fn classify_choice(
             .iter()
             .any(|(id, _)| entities.get(id).is_some_and(is_timewarp_shop_entity));
     if is_timewarp {
-        let kind = if source.contains("Major") || turn >= 7 {
-            DecisionKind::TimewarpMajor
-        } else {
-            DecisionKind::TimewarpMinor
-        };
+        let shop_entity = pending.offered_entities.iter().find_map(|(id, _)| {
+            entities
+                .get(id)
+                .filter(|entity| entity.tags.contains_key("BACON_TIMEWARP_TIER"))
+        });
+        let kind = timewarp_kind(turn, source, shop_entity);
         return Some((kind, CurrencyKind::Chronum));
     }
 
     None
+}
+
+fn timewarp_kind(turn: u8, source: &str, entity: Option<&Entity>) -> DecisionKind {
+    if turn == 1
+        || turn >= 7
+        || source.contains("Major")
+        || entity
+            .and_then(|e| e.tags.get("BACON_TIMEWARP_TIER"))
+            .is_some_and(|tier| &**tier == "2")
+    {
+        DecisionKind::TimewarpMajor
+    } else {
+        DecisionKind::TimewarpMinor
+    }
 }
 
 /// Returns `true` for Battlegrounds' empty Turn-1 Trinket slot placeholders (`LT` / `GT`).
@@ -865,6 +905,46 @@ us|1|ddd|eee|fff||tpr/hs|host|srv|Windows|hs||34.0.0.237001||hsb
         assert_eq!(parse_build_info(sample), Some(237001));
         assert_eq!(parse_power_log_build("BuildNumber=236001"), Some(236001));
         assert_eq!(parse_power_log_build("Version=34.0.2.237455"), Some(237455));
+    }
+
+    #[test]
+    fn resilient_log_aliases_share_the_canonical_keyword_bit() {
+        let canonical = crate::keyword_index("RESILIENT").unwrap();
+        assert_eq!(crate::keyword_index("BACON_RESILIENT"), Some(canonical));
+        assert_eq!(crate::KEYWORDS[canonical], "RESILIENT");
+        assert!(crate::is_combat_reveal_stat_tag("BACON_RESILIENT"));
+    }
+
+    #[test]
+    fn eternus_turn_one_timewarp_and_season_inference() {
+        let mut tracker = DecisionTracker::default();
+        let mut entity = Entity {
+            card: Some("BG34_Giant_680".to_owned()),
+            seat: Some(2),
+            in_play: Some(true),
+            ..Entity::default()
+        };
+        entity.tags.insert("CHRONUM_COST".into(), "2".into());
+        tracker.observe_timewarp_shop(
+            100,
+            &entity,
+            "ZONE",
+            "PLAY",
+            &TagContext {
+                turn: 1,
+                phase: Phase::HeroSelect,
+                local_seat: Some(1),
+                player_seats: &BTreeMap::new(),
+            },
+        );
+        let decisions = tracker.snapshot_decisions();
+        assert_eq!(decisions[0].kind, DecisionKind::TimewarpMajor);
+        assert_eq!(decisions[0].turn, 1);
+        assert_eq!(infer_season_tag(None, 255_790, &decisions, &[]), "BG36");
+
+        let mut decisions = decisions;
+        decisions[0].offered[0].card_id = "BG37_005".into();
+        assert_eq!(infer_season_tag(None, 0, &decisions, &[]), "BG37");
     }
 
     #[test]

@@ -2,16 +2,29 @@ use super::{
     hit_regions::OverlayHitRegions,
     pool::{CombatBarPhase, CombatOdds, OverlayPhase},
     style::{
-        DIVIDER, HEADER_BG, LOSS_MUTED, LOSS_RED, PANEL_BG, ROW_SEP, TEXT_DIM, TEXT_LIGHT,
-        TEXT_WHITE, TIE_GRAY, WIN_GREEN, WIN_MUTED, mono, sans, sans_bold,
+        DIVIDER, HEADER_BG, LOSS_RED, PANEL_BG, ROW_SEP, TEXT_DIM, TEXT_LIGHT, TEXT_WHITE,
+        TIE_GRAY, WIN_GREEN, mono, sans, sans_bold,
     },
 };
 use crate::i18n::{Language, current_lang, t};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Id, Order, Pos2, Rect, Sense, Stroke, Vec2,
 };
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 const PARTIAL_AMBER: Color32 = Color32::from_rgb(0xE8, 0xB8, 0x4B);
+const TIMER_CORAL: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x59);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OddsDisplayMode {
+    #[default]
+    Always,
+    ShopOnly,
+    HoverOnly,
+    Off,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct OddsBarStyle {
@@ -58,10 +71,8 @@ struct OddsBarTheme {
     text_light: Color32,
     text_dim: Color32,
     win_green: Color32,
-    win_muted: Color32,
     tie_gray: Color32,
     loss_red: Color32,
-    loss_muted: Color32,
     bar_loss_fill: Color32,
     bar_loss_soft_fill: Color32,
     bar_loss_text: Color32,
@@ -84,10 +95,8 @@ impl OddsBarTheme {
                 text_light: TEXT_LIGHT,
                 text_dim: TEXT_DIM,
                 win_green: WIN_GREEN,
-                win_muted: WIN_MUTED,
                 tie_gray: TIE_GRAY,
                 loss_red: LOSS_RED,
-                loss_muted: LOSS_MUTED,
                 bar_loss_fill: Color32::from_rgb(0xD9, 0x53, 0x53),
                 bar_loss_soft_fill: Color32::from_rgb(0xA8, 0x43, 0x43),
                 bar_loss_text: Color32::WHITE,
@@ -107,10 +116,8 @@ impl OddsBarTheme {
                 text_light: Color32::from_rgb(0x5C, 0x58, 0x52),
                 text_dim: Color32::from_rgb(0x85, 0x7F, 0x76),
                 win_green: Color32::from_rgb(0x2E, 0x7D, 0x32),
-                win_muted: Color32::from_rgb(0x74, 0xA8, 0x78),
                 tie_gray: Color32::from_rgb(0x55, 0x55, 0x55),
                 loss_red: Color32::from_rgb(0xC6, 0x28, 0x28),
-                loss_muted: Color32::from_rgb(0xC2, 0x80, 0x80),
                 bar_loss_fill: Color32::from_rgb(0xD9, 0x53, 0x53),
                 bar_loss_soft_fill: Color32::from_rgb(0xA8, 0x43, 0x43),
                 bar_loss_text: Color32::WHITE,
@@ -126,19 +133,17 @@ impl OddsBarTheme {
 
 #[allow(dead_code)]
 pub fn odds_hud_size(compact: bool, has_damage_bar: bool, damage_bar_width: Option<f32>) -> Vec2 {
-    let side_w = if compact { 62.0_f32 } else { 76.0_f32 };
-    let gap = if compact { 4.0_f32 } else { 6.0_f32 };
-    let cell_w = if compact { 56.0_f32 } else { 70.0_f32 };
-    let center_w = cell_w * 5.0;
-    let top_h = if compact { 38.0_f32 } else { 46.0_f32 };
-    let sub_h = if compact { 18.0_f32 } else { 22.0_f32 };
-    let hud_w = side_w + gap + center_w + gap + side_w;
+    let wing_w = if compact { 84.0_f32 } else { 96.0_f32 };
+    let center_w = if compact { 186.0_f32 } else { 216.0_f32 };
+    let top_h = if compact { 38.0_f32 } else { 44.0_f32 };
+    let sub_h = if compact { 16.0_f32 } else { 18.0_f32 };
+    let hud_w = wing_w * 2.0 + center_w;
     let total_w = damage_bar_width.map_or(hud_w, |w| w.max(hud_w));
     let dmg_h = if has_damage_bar { 24.0_f32 } else { 0.0_f32 };
     Vec2::new(total_w, top_h + sub_h + dmg_h)
 }
 
-/// Renders the HDT / Bob's Buddy top-center Combat Odds bar flush to `y = game_rect.top()`.
+/// Renders the top-center Combat Odds bar flush to `y = game_rect.top()`.
 #[allow(dead_code)]
 pub fn show_odds_bar(
     ctx: &egui::Context,
@@ -163,13 +168,13 @@ pub fn show_odds_bar(
 }
 
 /// Renders the top-center Combat Odds bar with explicit `partial_details`, `external_cursor`,
-/// `opacity` (`0.2..=1.0`), and `compact` layout.
+/// `opacity` (`0.2..=1.0`), and `compact` layout (defaults to `OddsDisplayMode::Always`).
 #[allow(clippy::too_many_arguments)]
 pub fn show_odds_bar_with_style(
     ctx: &egui::Context,
     game_rect: Rect,
     phase: OverlayPhase,
-    _turn: u8,
+    turn: u8,
     odds: CombatOdds,
     partial_details: &[String],
     external_cursor: Option<Pos2>,
@@ -177,10 +182,218 @@ pub fn show_odds_bar_with_style(
     compact: bool,
     hit_regions: &mut OverlayHitRegions,
 ) {
+    show_odds_bar_with_mode(
+        ctx,
+        game_rect,
+        phase,
+        turn,
+        odds,
+        partial_details,
+        external_cursor,
+        opacity,
+        compact,
+        OddsDisplayMode::Always,
+        hit_regions,
+    );
+}
+
+#[derive(Clone, Copy)]
+struct CombatTimerAnchor {
+    turn: u8,
+    total_secs: u16,
+    started_at: Instant,
+}
+
+fn combat_timer_color(total_secs: u16, theme: &OddsBarTheme) -> Color32 {
+    if total_secs >= 45 {
+        TIMER_CORAL
+    } else {
+        theme.text_dim
+    }
+}
+
+fn resolve_combat_timer(
+    ctx: &egui::Context,
+    phase: OverlayPhase,
+    turn: u8,
+    combat_est_secs: Option<u16>,
+    show_combat_timer: bool,
+) -> Option<(u16, u16)> {
+    let id = Id::new("cinder_combat_timer_anchor");
+    let Some(total_secs) = combat_est_secs.filter(|&s| s > 0) else {
+        ctx.data_mut(|d| d.remove::<CombatTimerAnchor>(id));
+        return None;
+    };
+    if !show_combat_timer || phase != OverlayPhase::Combat {
+        ctx.data_mut(|d| d.remove::<CombatTimerAnchor>(id));
+        return None;
+    }
+    let anchor = ctx.data_mut(|d| {
+        let next = match d.get_temp::<CombatTimerAnchor>(id) {
+            Some(prev) if prev.turn == turn => CombatTimerAnchor {
+                turn,
+                total_secs,
+                started_at: prev.started_at,
+            },
+            _ => CombatTimerAnchor {
+                turn,
+                total_secs,
+                started_at: Instant::now(),
+            },
+        };
+        d.insert_temp(id, next);
+        next
+    });
+    let elapsed = anchor
+        .started_at
+        .elapsed()
+        .as_secs()
+        .min(u64::from(u16::MAX)) as u16;
+    let remaining = anchor.total_secs.saturating_sub(elapsed);
+    if remaining > 0 {
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+    Some((remaining, anchor.total_secs))
+}
+
+fn paint_standalone_combat_timer_pill(
+    ctx: &egui::Context,
+    game_rect: Rect,
+    remaining: u16,
+    total_secs: u16,
+    opacity: f32,
+    compact: bool,
+    hit_regions: &mut OverlayHitRegions,
+) {
+    let alpha = opacity.clamp(0.2, 1.0);
+    let theme = OddsBarTheme::of(true);
+    let fade = |c: Color32| c.gamma_multiply(alpha);
+    let pill_w = if compact { 112.0_f32 } else { 132.0_f32 };
+    let pill_h = if compact { 20.0_f32 } else { 24.0_f32 };
+    let pill_rect = Rect::from_min_size(
+        Pos2::new(
+            (game_rect.center().x - pill_w * 0.5).round(),
+            game_rect.top(),
+        ),
+        Vec2::new(pill_w, pill_h),
+    );
+    hit_regions.push(pill_rect);
+    let label = if current_lang() == Language::Ru {
+        format!("Бой ~{remaining}с")
+    } else {
+        format!("Combat ~{remaining}s")
+    };
+    let text_color = if total_secs >= 45 {
+        TIMER_CORAL
+    } else {
+        theme.text_light
+    };
+    egui::Area::new(Id::new("hdt_combat_timer_pill"))
+        .order(Order::Foreground)
+        .fixed_pos(pill_rect.min)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(pill_rect.size(), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::ZERO, fade(theme.panel_bg));
+            p.rect_stroke(
+                rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, fade(theme.divider)),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                mono(if compact { 10.0 } else { 11.0 }),
+                fade(text_color),
+            );
+        });
+}
+
+/// Renders the top-center Combat Odds bar respecting the configured `OddsDisplayMode`.
+#[allow(clippy::too_many_arguments)]
+pub fn show_odds_bar_with_mode(
+    ctx: &egui::Context,
+    game_rect: Rect,
+    phase: OverlayPhase,
+    turn: u8,
+    odds: CombatOdds,
+    partial_details: &[String],
+    external_cursor: Option<Pos2>,
+    opacity: f32,
+    compact: bool,
+    mode: OddsDisplayMode,
+    hit_regions: &mut OverlayHitRegions,
+) {
+    show_odds_bar_full(
+        ctx,
+        game_rect,
+        phase,
+        turn,
+        odds,
+        partial_details,
+        external_cursor,
+        opacity,
+        compact,
+        mode,
+        None,
+        false,
+        hit_regions,
+    );
+}
+
+/// Renders the top-center Combat Odds bar plus optional passive Combat Timer countdown.
+#[allow(clippy::too_many_arguments)]
+pub fn show_odds_bar_full(
+    ctx: &egui::Context,
+    game_rect: Rect,
+    phase: OverlayPhase,
+    turn: u8,
+    odds: CombatOdds,
+    partial_details: &[String],
+    external_cursor: Option<Pos2>,
+    opacity: f32,
+    compact: bool,
+    mode: OddsDisplayMode,
+    combat_est_secs: Option<u16>,
+    show_combat_timer: bool,
+    hit_regions: &mut OverlayHitRegions,
+) {
+    let timer_info = resolve_combat_timer(ctx, phase, turn, combat_est_secs, show_combat_timer);
     if phase == OverlayPhase::GameOver {
         return;
     }
+    if mode == OddsDisplayMode::Off
+        || (mode == OddsDisplayMode::ShopOnly && phase == OverlayPhase::Combat)
+    {
+        if let Some((remaining, total)) = timer_info {
+            paint_standalone_combat_timer_pill(
+                ctx,
+                game_rect,
+                remaining,
+                total,
+                opacity,
+                compact,
+                hit_regions,
+            );
+        }
+        return;
+    }
     if odds.bar_phase == CombatBarPhase::Waiting {
+        if let Some((remaining, total)) = timer_info {
+            paint_standalone_combat_timer_pill(
+                ctx,
+                game_rect,
+                remaining,
+                total,
+                opacity,
+                compact,
+                hit_regions,
+            );
+            return;
+        }
         let show_t = 1.0_f32;
         let alpha = (opacity.clamp(0.2, 1.0) * show_t).clamp(0.02, 1.0);
         let theme = OddsBarTheme::of(true);
@@ -226,47 +439,90 @@ pub fn show_odds_bar_with_style(
             )
     );
     if !show_bar {
+        if let Some((remaining, total)) = timer_info {
+            paint_standalone_combat_timer_pill(
+                ctx,
+                game_rect,
+                remaining,
+                total,
+                opacity,
+                compact,
+                hit_regions,
+            );
+        }
         return;
     }
-    let show_t = 1.0_f32;
-    let alpha = (opacity.clamp(0.2, 1.0) * show_t).clamp(0.02, 1.0);
+
+    let full_size = odds_hud_size(compact, false, None);
+    let origin_x = (game_rect.center().x - full_size.x * 0.5).round();
+    let origin_y = game_rect.top();
+    let full_rect = Rect::from_min_size(Pos2::new(origin_x, origin_y), full_size);
+
+    if mode == OddsDisplayMode::HoverOnly {
+        let pill_w = if compact { 164.0_f32 } else { 196.0_f32 };
+        let pill_h = if compact { 20.0_f32 } else { 24.0_f32 };
+        let pill_rect = Rect::from_min_size(
+            Pos2::new((game_rect.center().x - pill_w * 0.5).round(), origin_y),
+            Vec2::new(pill_w, pill_h),
+        );
+        let pointer = external_cursor.or_else(|| ctx.input(|i| i.pointer.hover_pos()));
+        let hover_id = Id::new("hdt_odds_hover_expanded");
+        let was_expanded = ctx.data_mut(|d| d.get_temp::<bool>(hover_id).unwrap_or(false));
+        let expanded = if was_expanded {
+            pointer.is_some_and(|p| full_rect.contains(p))
+        } else {
+            pointer.is_some_and(|p| pill_rect.contains(p))
+        };
+        ctx.data_mut(|d| d.insert_temp(hover_id, expanded));
+
+        if !expanded {
+            let alpha = opacity.clamp(0.2, 1.0);
+            let theme = OddsBarTheme::of(true);
+            let fade = |c: Color32| c.gamma_multiply(alpha);
+            hit_regions.push(pill_rect);
+            egui::Area::new(Id::new("hdt_odds_hover_pill"))
+                .order(Order::Foreground)
+                .fixed_pos(pill_rect.min)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(pill_rect.size(), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(rect, CornerRadius::ZERO, fade(theme.panel_bg));
+                    p.rect_stroke(
+                        rect,
+                        CornerRadius::ZERO,
+                        Stroke::new(1.0, fade(theme.divider)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let hover_label = if let Some((remaining, _)) = timer_info {
+                        if current_lang() == Language::Ru {
+                            format!("Шансы · ~{remaining}с")
+                        } else {
+                            format!("Odds · ~{remaining}s")
+                        }
+                    } else {
+                        t("Hover for odds", "Наведите · шансы").to_owned()
+                    };
+                    p.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        hover_label,
+                        mono(if compact { 10.0 } else { 11.0 }),
+                        fade(theme.text_light),
+                    );
+                });
+            return;
+        }
+    }
+
+    let alpha = opacity.clamp(0.2, 1.0);
     let effective_phase = if phase == OverlayPhase::Combat {
         CombatBarPhase::CurrentCombat
     } else {
         CombatBarPhase::PreviousCombat
     };
+    hit_regions.push(full_rect);
 
-    // Active / Post-combat 7-column split bar:
-    // [Left AVG DMG] --gap-- [Center 5 cells + sub-bar] --gap-- [Right AVG DMG]
-    let side_w = if compact { 62.0_f32 } else { 76.0_f32 };
-    let gap = if compact { 4.0_f32 } else { 6.0_f32 };
-    let cell_w = if compact { 56.0_f32 } else { 70.0_f32 };
-    let center_w = cell_w * 5.0;
-    let top_h = if compact { 38.0_f32 } else { 46.0_f32 };
-    let sub_h = if compact { 18.0_f32 } else { 22.0_f32 };
-    let total_w = side_w + gap + center_w + gap + side_w;
-    let total_h = top_h + sub_h;
-
-    let origin_x = (game_rect.center().x - total_w * 0.5).round();
-    let origin_y = game_rect.top() - 6.0 * (1.0 - show_t);
-
-    let left_rect = Rect::from_min_size(Pos2::new(origin_x, origin_y), Vec2::new(side_w, top_h));
-    let center_rect = Rect::from_min_size(
-        Pos2::new(left_rect.right() + gap, origin_y),
-        Vec2::new(center_w, total_h),
-    );
-    let right_rect = Rect::from_min_size(
-        Pos2::new(center_rect.right() + gap, origin_y),
-        Vec2::new(side_w, top_h),
-    );
-    hit_regions.push(left_rect);
-    hit_regions.push(center_rect);
-    hit_regions.push(right_rect);
-
-    let label_y_off = if compact { 11.5 } else { 14.0 };
-    let val_y_off = if compact { 27.0 } else { 33.0 };
-    let label_size = if compact { 9.5 } else { 11.0 };
-    let val_size = if compact { 12.5 } else { 14.5 };
     let base_status = if odds.calculating {
         t("Simulating...", "Симуляция...")
     } else if effective_phase == CombatBarPhase::CurrentCombat {
@@ -294,17 +550,122 @@ pub fn show_odds_bar_with_style(
                 },
                 None,
             );
+            if effective_phase == CombatBarPhase::CurrentCombat
+                && let Some((remaining, total)) = timer_info
+            {
+                let theme = OddsBarTheme::of(true);
+                let fade = |c: Color32| c.gamma_multiply(alpha);
+                let pad_x = if compact { 7.0_f32 } else { 9.0_f32 };
+                let label = if current_lang() == Language::Ru {
+                    format!("~{remaining}с")
+                } else {
+                    format!("~{remaining}s")
+                };
+                ui.painter().text(
+                    Pos2::new(
+                        hud_out.sub_rect.right() - pad_x,
+                        hud_out.sub_rect.center().y,
+                    ),
+                    Align2::RIGHT_CENTER,
+                    label,
+                    mono(if compact { 9.5 } else { 10.5 }),
+                    fade(combat_timer_color(total, &theme)),
+                );
+            }
             partial_tip_rect = hud_out.partial_tip_rect;
         });
-    let _ = (label_y_off, val_y_off, label_size, val_size);
     if let Some(tip_rect) = partial_tip_rect {
         hit_regions.push(tip_rect);
     }
 }
 
-/// Renders the top-center 7-column Odds HUD inline inside any `egui::Ui`.
-/// Shared verbatim between the live in-game HUD overlay (`dark_mode: true`, `extras: None`)
-/// and the Simulator tabletop (`extras: Some(...)` with coinflip tooltip & Damage Distribution bar).
+/// Returns the turn counter chip geometry and renders `TURN N` / `ХОД N` cleanly above the
+/// left-edge leaderboard when active (`turn > 0` during `Recruit` or `Combat`).
+pub fn turn_counter_rect(game_rect: Rect, turn: u8, compact: bool) -> Rect {
+    let scale = (game_rect.height() / 1080.0).clamp(0.75, 1.45);
+    let h = if compact { 20.0 } else { 24.0 } * scale;
+    let w = (if turn >= 10 {
+        if compact { 76.0 } else { 88.0 }
+    } else if compact {
+        68.0
+    } else {
+        80.0
+    }) * scale;
+    let x = (game_rect.left() + game_rect.width() * 0.122).round();
+    let y = (game_rect.top() + game_rect.height() * 0.112).round();
+    Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
+}
+
+pub fn show_turn_counter(
+    ctx: &egui::Context,
+    game_rect: Rect,
+    phase: OverlayPhase,
+    turn: u8,
+    opacity: f32,
+    compact: bool,
+) -> Option<Rect> {
+    show_turn_counter_in_lang(
+        ctx,
+        game_rect,
+        phase,
+        turn,
+        opacity,
+        compact,
+        current_lang(),
+    )
+}
+
+fn show_turn_counter_in_lang(
+    ctx: &egui::Context,
+    game_rect: Rect,
+    phase: OverlayPhase,
+    turn: u8,
+    opacity: f32,
+    compact: bool,
+    lang: Language,
+) -> Option<Rect> {
+    if turn == 0 || matches!(phase, OverlayPhase::HeroSelect | OverlayPhase::GameOver) {
+        return None;
+    }
+    let rect = turn_counter_rect(game_rect, turn, compact);
+    let theme = OddsBarTheme::of(true);
+    let alpha = opacity.clamp(0.2, 1.0);
+    let scale = (game_rect.height() / 1080.0).clamp(0.75, 1.45);
+    let label = if lang == Language::Ru {
+        format!("ХОД {turn}")
+    } else {
+        format!("TURN {turn}")
+    };
+
+    egui::Area::new(Id::new("hdt_turn_counter"))
+        .order(Order::Foreground)
+        .fixed_pos(rect.min)
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.set_opacity(alpha);
+            let (allocated, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(allocated, CornerRadius::ZERO, theme.panel_bg);
+            p.rect_stroke(
+                allocated,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, theme.divider),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                allocated.center(),
+                Align2::CENTER_CENTER,
+                label,
+                mono((if compact { 10.5 } else { 11.5 }) * scale),
+                theme.text_primary,
+            );
+        });
+    Some(rect)
+}
+
+/// Renders the top-center Tight Foveal Strip Odds HUD inline inside any `egui::Ui`.
+/// Shared verbatim between the live in-game HUD overlay (`dark_mode: true`, `extras: None`),
+/// Match Overview (`extras: Some(...)`), and the Simulator tabletop (`extras: Some(...)`).
 #[allow(clippy::too_many_arguments)]
 pub fn paint_odds_hud_in_ui(
     ui: &mut egui::Ui,
@@ -320,13 +681,11 @@ pub fn paint_odds_hud_in_ui(
     let theme = OddsBarTheme::of(style.dark_mode);
     let compact = style.compact;
 
-    let side_w = if compact { 62.0_f32 } else { 76.0_f32 };
-    let gap = if compact { 4.0_f32 } else { 6.0_f32 };
-    let cell_w = if compact { 56.0_f32 } else { 70.0_f32 };
-    let center_w = cell_w * 5.0;
-    let top_h = if compact { 38.0_f32 } else { 46.0_f32 };
-    let sub_h = if compact { 18.0_f32 } else { 22.0_f32 };
-    let hud_w = side_w + gap + center_w + gap + side_w;
+    let wing_w = if compact { 84.0_f32 } else { 96.0_f32 };
+    let center_w = if compact { 186.0_f32 } else { 216.0_f32 };
+    let top_h = if compact { 38.0_f32 } else { 44.0_f32 };
+    let sub_h = if compact { 16.0_f32 } else { 18.0_f32 };
+    let hud_w = wing_w * 2.0 + center_w;
     let total_hud_h = top_h + sub_h;
 
     let buckets = extras.map_or(&[][..], |e| e.damage_buckets);
@@ -349,136 +708,125 @@ pub fn paint_odds_hud_in_ui(
     let rounding = CornerRadius::ZERO;
 
     let hud_left = (outer.center().x - hud_w * 0.5).round();
-    let l_rect = Rect::from_min_size(Pos2::new(hud_left, outer.top()), Vec2::new(side_w, top_h));
-    let c_rect = Rect::from_min_size(
-        Pos2::new(l_rect.right() + gap, outer.top()),
-        Vec2::new(center_w, total_hud_h),
-    );
-    let r_rect = Rect::from_min_size(
-        Pos2::new(c_rect.right() + gap, outer.top()),
-        Vec2::new(side_w, top_h),
+    let panel_rect = Rect::from_min_size(
+        Pos2::new(hud_left, outer.top()),
+        Vec2::new(hud_w, total_hud_h),
     );
 
-    let label_y_off = if compact { 11.5 } else { 14.0 };
-    let val_y_off = if compact { 27.0 } else { 33.0 };
-    let label_size = if compact { 9.5 } else { 11.0 };
-    let val_size = if compact { 12.5 } else { 14.5 };
-
-    // Left detached AVG DMG (Dealt)
-    paint_avg_dmg_cell(
-        p,
-        l_rect,
-        rounding,
-        odds.avg_dealt,
-        odds.avg_dmg_dealt,
-        true,
-        alpha,
-        compact,
-        &theme,
-    );
-
-    // Center 5-cell block + sub-bar
-    p.rect_filled(c_rect, rounding, fade(theme.panel_bg));
+    p.rect_filled(panel_rect, rounding, fade(theme.panel_bg));
     p.rect_stroke(
-        c_rect,
+        panel_rect,
         rounding,
         Stroke::new(1.0, fade(theme.divider)),
         egui::StrokeKind::Inside,
     );
-    let chosen_status = extras
-        .and_then(|e| e.status_override)
-        .unwrap_or(base_status);
 
-    let lethal_win_label = if compact {
-        t("KILL", "УБИЛ")
-    } else {
-        t("YOU LETHAL", "ВЫ ЛЕТАЛ")
-    };
-    let lethal_loss_label = if compact {
-        t("DIE", "УМЕР")
-    } else {
-        t("OPP LETHAL", "ВРАГ ЛЕТАЛ")
-    };
-    let lethal_label_size = if compact { 8.5 } else { 9.5 };
-    let cells: [(&str, Color32, f32, Color32, f32); 5] = [
-        (
-            lethal_win_label,
-            if odds.lethal_win_pct > 0.05 {
-                theme.win_green
-            } else {
-                theme.win_muted
-            },
-            odds.lethal_win_pct,
-            if odds.lethal_win_pct > 0.05 {
-                theme.text_primary
-            } else {
-                theme.text_dim
-            },
-            lethal_label_size,
-        ),
+    let show_pending_dashes =
+        odds.calculating && odds.win_pct == 0.0 && odds.tie_pct == 0.0 && odds.loss_pct == 0.0;
+
+    // Wing geometry & horizontal row positions
+    let pad_x = if compact { 7.0_f32 } else { 9.0_f32 };
+    let row1_y = panel_rect.top() + top_h * 0.30;
+    let row2_y = panel_rect.top() + top_h * 0.72;
+    let wing_label_size = 8.5_f32;
+    let wing_val_size = if compact { 10.0_f32 } else { 11.0_f32 };
+
+    // Left wing: DEALT / KILL
+    let left_vx = (hud_left + wing_w).floor() + 0.5;
+    p.line_segment(
+        [
+            Pos2::new(left_vx, panel_rect.top() + 1.0),
+            Pos2::new(left_vx, panel_rect.top() + top_h),
+        ],
+        Stroke::new(1.0, fade(theme.row_sep)),
+    );
+    let (dealt_str, dealt_nonzero) = format_dmg_range(odds.avg_dealt, odds.avg_dmg_dealt);
+    p.text(
+        Pos2::new(hud_left + pad_x, row1_y),
+        Align2::LEFT_CENTER,
+        t("DEALT", "УРОН"),
+        sans_bold(wing_label_size),
+        fade(theme.text_light),
+    );
+    p.text(
+        Pos2::new(hud_left + wing_w - pad_x, row1_y),
+        Align2::RIGHT_CENTER,
+        if show_pending_dashes {
+            "—".to_owned()
+        } else {
+            dealt_str
+        },
+        mono(wing_val_size),
+        fade(if !show_pending_dashes && dealt_nonzero {
+            theme.text_primary
+        } else {
+            theme.text_dim
+        }),
+    );
+
+    p.text(
+        Pos2::new(hud_left + pad_x, row2_y),
+        Align2::LEFT_CENTER,
+        t("KILL", "УБИЛ"),
+        sans_bold(wing_label_size),
+        fade(theme.text_light),
+    );
+    p.text(
+        Pos2::new(hud_left + wing_w - pad_x, row2_y),
+        Align2::RIGHT_CENTER,
+        if show_pending_dashes {
+            "—".to_owned()
+        } else {
+            format_pct(odds.lethal_win_pct)
+        },
+        mono(wing_val_size),
+        fade(if !show_pending_dashes && odds.lethal_win_pct > 0.05 {
+            theme.win_green
+        } else {
+            theme.text_dim
+        }),
+    );
+
+    // Center trio: WIN / TIE / LOSS (3 equal columns, no inner dividers)
+    let center_left = hud_left + wing_w;
+    let col_w = center_w / 3.0;
+    let trio_label_y = panel_rect.top() + if compact { 11.0 } else { 12.5 };
+    let trio_val_y = panel_rect.top() + if compact { 26.5 } else { 30.5 };
+    let trio_label_size = if compact { 8.5 } else { 9.0 };
+    let trio: [(&str, Color32, f32, Color32, f32); 3] = [
         (
             t("WIN", "ПОБЕДА"),
             theme.win_green,
             odds.win_pct,
-            theme.text_primary,
-            label_size,
+            theme.win_green,
+            if compact { 14.0 } else { 16.0 },
         ),
         (
             t("TIE", "НИЧЬЯ"),
-            theme.tie_gray,
+            theme.text_light,
             odds.tie_pct,
-            theme.text_primary,
-            label_size,
+            theme.tie_gray,
+            if compact { 11.5 } else { 13.0 },
         ),
         (
             t("LOSS", "ПОРАЖ."),
             theme.loss_red,
             odds.loss_pct,
-            theme.text_primary,
-            label_size,
-        ),
-        (
-            lethal_loss_label,
-            if odds.lethal_loss_pct > 0.05 {
-                theme.loss_red
-            } else {
-                theme.loss_muted
-            },
-            odds.lethal_loss_pct,
-            if odds.lethal_loss_pct > 0.05 {
-                theme.text_primary
-            } else {
-                theme.text_dim
-            },
-            lethal_label_size,
+            theme.loss_red,
+            if compact { 14.0 } else { 16.0 },
         ),
     ];
-
-    let show_pending_dashes =
-        odds.calculating && odds.win_pct == 0.0 && odds.tie_pct == 0.0 && odds.loss_pct == 0.0;
-
-    for (idx, (label, label_col, pct, val_col, cell_label_size)) in cells.into_iter().enumerate() {
-        let cx0 = c_rect.left() + idx as f32 * cell_w;
-        let cell = Rect::from_min_size(Pos2::new(cx0, c_rect.top()), Vec2::new(cell_w, top_h));
-        if idx > 0 {
-            let vx = cx0.floor() + 0.5;
-            p.line_segment(
-                [
-                    Pos2::new(vx, c_rect.top() + 1.0),
-                    Pos2::new(vx, c_rect.top() + top_h),
-                ],
-                Stroke::new(1.0, fade(theme.row_sep)),
-            );
-        }
+    for (idx, (label, label_col, pct, val_col, val_size)) in trio.into_iter().enumerate() {
+        let cx = center_left + (idx as f32 + 0.5) * col_w;
         p.text(
-            Pos2::new(cell.center().x, cell.top() + label_y_off),
+            Pos2::new(cx, trio_label_y),
             Align2::CENTER_CENTER,
             label,
-            sans_bold(cell_label_size),
+            sans_bold(trio_label_size),
             fade(label_col),
         );
         p.text(
-            Pos2::new(cell.center().x, cell.top() + val_y_off),
+            Pos2::new(cx, trio_val_y),
             Align2::CENTER_CENTER,
             if show_pending_dashes {
                 "—".to_owned()
@@ -494,17 +842,77 @@ pub fn paint_odds_hud_in_ui(
         );
     }
 
-    // Sub-bar beneath center 5 cells
-    let sub_y = (c_rect.top() + top_h).floor() + 0.5;
+    // Right wing: TKN / DIE
+    let right_left = center_left + center_w;
+    let right_vx = right_left.floor() + 0.5;
+    p.line_segment(
+        [
+            Pos2::new(right_vx, panel_rect.top() + 1.0),
+            Pos2::new(right_vx, panel_rect.top() + top_h),
+        ],
+        Stroke::new(1.0, fade(theme.row_sep)),
+    );
+    let (taken_str, taken_nonzero) = format_dmg_range(odds.avg_taken, odds.avg_dmg_taken);
+    p.text(
+        Pos2::new(right_left + pad_x, row1_y),
+        Align2::LEFT_CENTER,
+        t("TKN", "ПОЛ."),
+        sans_bold(wing_label_size),
+        fade(theme.text_light),
+    );
+    p.text(
+        Pos2::new(panel_rect.right() - pad_x, row1_y),
+        Align2::RIGHT_CENTER,
+        if show_pending_dashes {
+            "—".to_owned()
+        } else {
+            taken_str
+        },
+        mono(wing_val_size),
+        fade(if !show_pending_dashes && taken_nonzero {
+            theme.text_primary
+        } else {
+            theme.text_dim
+        }),
+    );
+
+    p.text(
+        Pos2::new(right_left + pad_x, row2_y),
+        Align2::LEFT_CENTER,
+        t("DIE", "УМЕР"),
+        sans_bold(wing_label_size),
+        fade(theme.text_light),
+    );
+    p.text(
+        Pos2::new(panel_rect.right() - pad_x, row2_y),
+        Align2::RIGHT_CENTER,
+        if show_pending_dashes {
+            "—".to_owned()
+        } else {
+            format_pct(odds.lethal_loss_pct)
+        },
+        mono(wing_val_size),
+        fade(if !show_pending_dashes && odds.lethal_loss_pct > 0.05 {
+            theme.loss_red
+        } else {
+            theme.text_dim
+        }),
+    );
+
+    // Centered bottom sub-bar across full panel width
+    let chosen_status = extras
+        .and_then(|e| e.status_override)
+        .unwrap_or(base_status);
+    let sub_y = (panel_rect.top() + top_h).floor() + 0.5;
     let sub_rect = Rect::from_min_max(
-        Pos2::new(c_rect.left() + 1.0, sub_y),
-        Pos2::new(c_rect.right() - 1.0, c_rect.bottom() - 1.0),
+        Pos2::new(panel_rect.left() + 1.0, sub_y),
+        Pos2::new(panel_rect.right() - 1.0, panel_rect.bottom() - 1.0),
     );
     p.rect_filled(sub_rect, CornerRadius::ZERO, fade(theme.header_bg));
     p.line_segment(
         [
-            Pos2::new(c_rect.left(), sub_y),
-            Pos2::new(c_rect.right(), sub_y),
+            Pos2::new(panel_rect.left() + 1.0, sub_y),
+            Pos2::new(panel_rect.right() - 1.0, sub_y),
         ],
         Stroke::new(1.0, fade(theme.row_sep)),
     );
@@ -529,21 +937,8 @@ pub fn paint_odds_hud_in_ui(
         sub_rect.center(),
         Align2::CENTER_CENTER,
         status_text,
-        mono(if compact { 10.0 } else { 11.0 }),
+        mono(if compact { 9.5 } else { 10.5 }),
         status_color,
-    );
-
-    // Right detached AVG DMG (Taken)
-    paint_avg_dmg_cell(
-        p,
-        r_rect,
-        rounding,
-        odds.avg_taken,
-        odds.avg_dmg_taken,
-        false,
-        alpha,
-        compact,
-        &theme,
     );
 
     let pointer = external_cursor.or_else(|| ui.ctx().input(|i| i.pointer.hover_pos()));
@@ -561,10 +956,10 @@ pub fn paint_odds_hud_in_ui(
         ));
     }
 
-    let c_top_rect = Rect::from_min_size(c_rect.min, Vec2::new(center_w, top_h));
+    let top_body_rect = Rect::from_min_size(panel_rect.min, Vec2::new(hud_w, top_h));
     if let Some((first_pct, second_pct)) = extras.and_then(|e| e.coinflip_split)
         && (first_pct.is_some() || second_pct.is_some())
-        && pointer.is_some_and(|pos| c_top_rect.contains(pos))
+        && pointer.is_some_and(|pos| top_body_rect.contains(pos))
     {
         let fmt_pct = |v: Option<f32>| v.map_or_else(|| "—".to_owned(), |val| format!("{val:.1}%"));
         let tip_txt = format!(
@@ -574,13 +969,16 @@ pub fn paint_odds_hud_in_ui(
             t("Attack 2nd", "Атака 2-м"),
             fmt_pct(second_pct)
         );
-        paint_coinflip_tooltip(ui.ctx(), c_rect, &tip_txt, alpha, &theme);
+        paint_coinflip_tooltip(ui.ctx(), panel_rect, &tip_txt, alpha, &theme);
     }
 
     if has_damage_bar {
         let extra = extras.unwrap();
         let bar_rect = Rect::from_center_size(
-            Pos2::new(outer.center().x, c_rect.bottom() + dmg_gap + dmg_h * 0.5),
+            Pos2::new(
+                outer.center().x,
+                panel_rect.bottom() + dmg_gap + dmg_h * 0.5,
+            ),
             Vec2::new(dmg_w, dmg_h),
         );
         paint_inline_damage_bar(
@@ -817,40 +1215,8 @@ fn paint_inline_damage_bar(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_avg_dmg_cell(
-    p: &egui::Painter,
-    rect: Rect,
-    rounding: CornerRadius,
-    value: f32,
-    range: (u8, u8),
-    is_dealt: bool,
-    alpha: f32,
-    compact: bool,
-    theme: &OddsBarTheme,
-) {
-    let fade = |c: Color32| c.gamma_multiply(alpha);
-    p.rect_filled(rect, rounding, fade(theme.panel_bg));
-    p.rect_stroke(
-        rect,
-        rounding,
-        Stroke::new(1.0, fade(theme.divider)),
-        egui::StrokeKind::Inside,
-    );
-
+fn format_dmg_range(value: f32, range: (u8, u8)) -> (String, bool) {
     let nonzero = value >= 0.05 || range.0 > 0 || range.1 > 0;
-    let label_col = match (is_dealt, nonzero) {
-        (true, true) => theme.win_green,
-        (true, false) => theme.win_muted,
-        (false, true) => theme.loss_red,
-        (false, false) => theme.loss_muted,
-    };
-    let val_col = if nonzero {
-        theme.text_primary
-    } else {
-        theme.text_dim
-    };
-
     let display = if range.0 > 0 || range.1 > 0 {
         if range.0 == range.1 {
             format!("{}", range.0)
@@ -862,38 +1228,7 @@ fn paint_avg_dmg_cell(
     } else {
         "0".to_owned()
     };
-
-    let dmg_label = match (is_dealt, compact) {
-        (true, false) => t("DMG DEALT", "УРОН ВРАГУ"),
-        (false, false) => t("DMG TAKEN", "УРОН ВАМ"),
-        (true, true) => t("DEALT", "НАНЕС."),
-        (false, true) => t("TAKEN", "ПОЛУЧ."),
-    };
-    p.text(
-        Pos2::new(
-            rect.center().x,
-            rect.top() + if compact { 11.5 } else { 14.0 },
-        ),
-        Align2::CENTER_CENTER,
-        dmg_label,
-        sans_bold(if compact { 8.5 } else { 9.5 }),
-        fade(label_col),
-    );
-    let val_font = if display.len() >= 4 {
-        mono(if compact { 11.5 } else { 13.5 })
-    } else {
-        mono(if compact { 12.5 } else { 14.5 })
-    };
-    p.text(
-        Pos2::new(
-            rect.center().x,
-            rect.top() + if compact { 27.0 } else { 33.0 },
-        ),
-        Align2::CENTER_CENTER,
-        display,
-        val_font,
-        fade(val_col),
-    );
+    (display, nonzero)
 }
 
 fn format_pct(pct: f32) -> String {
@@ -964,8 +1299,8 @@ mod tests {
             "Friendly Secret: omitted".to_owned(),
         ];
 
-        // Hover directly over the center sub-bar (`y = 46..68`).
-        let hover_sub = Pos2::new(game_rect.center().x, 56.0);
+        // Hover directly over the center sub-bar (`y = 44..62`).
+        let hover_sub = Pos2::new(game_rect.center().x, 53.0);
         let run_frame = || {
             let input = egui::RawInput {
                 screen_rect: Some(game_rect),
@@ -995,10 +1330,15 @@ mod tests {
         assert!(texts.iter().any(|t| t == "61.3%"), "texts={texts:?}");
         assert!(texts.iter().any(|t| t == "10.2%"));
         assert!(texts.iter().any(|t| t == "28.5%"));
-        assert!(texts.iter().any(|t| t == "DMG DEALT"));
-        assert!(texts.iter().any(|t| t == "DMG TAKEN"));
-        assert!(texts.iter().any(|t| t == "YOU LETHAL"));
-        assert!(texts.iter().any(|t| t == "OPP LETHAL"));
+        assert!(texts.iter().any(|t| t == "12.5%"));
+        assert!(texts.iter().any(|t| t == "4.1%"));
+        assert!(texts.iter().any(|t| t == "DEALT"));
+        assert!(texts.iter().any(|t| t == "KILL"));
+        assert!(texts.iter().any(|t| t == "WIN"));
+        assert!(texts.iter().any(|t| t == "TIE"));
+        assert!(texts.iter().any(|t| t == "LOSS"));
+        assert!(texts.iter().any(|t| t == "TKN"));
+        assert!(texts.iter().any(|t| t == "DIE"));
         assert!(texts.iter().any(|t| t == "9-10"), "texts={texts:?}");
         assert!(texts.iter().any(|t| t == "3-4"), "texts={texts:?}");
         assert!(
@@ -1158,7 +1498,7 @@ mod tests {
                             out_hud = Some(paint_odds_hud_in_ui(
                                 ui,
                                 odds,
-                                "10k sims · 4.2 ms",
+                                "Simulated Combat",
                                 &[],
                                 Some(hover_center),
                                 OddsBarStyle {
@@ -1167,7 +1507,7 @@ mod tests {
                                     dark_mode,
                                 },
                                 Some(OddsBarExtras {
-                                    status_override: Some("10k sims · 4.2 ms"),
+                                    status_override: Some("Simulated Combat"),
                                     coinflip_split: Some((Some(71.0), Some(52.0))),
                                     damage_buckets: &buckets,
                                     opponent_hp: 15,
@@ -1183,11 +1523,354 @@ mod tests {
             let _ = run_once();
             let (output, hud_out) = run_once();
             let texts = collect_text(&output.shapes);
-            assert!(hud_out.total_rect.width() >= 514.0);
+            assert!(hud_out.total_rect.width() >= 408.0);
             assert!(texts.iter().any(|t| t == "68.4%"), "texts={texts:?}");
-            assert!(texts.iter().any(|t| t == "10k sims · 4.2 ms"));
+            assert!(texts.iter().any(|t| t == "Simulated Combat"));
             assert!(texts.iter().any(|t| t.contains("Attack 1st: 71.0%")));
             assert!(texts.iter().any(|t| t == "+18" || t == "+11"));
         }
+    }
+
+    #[test]
+    fn zero_lethal_renders_zero_percent_not_dash() {
+        let ctx = egui::Context::default();
+        super::super::style::install_overlay_theme(&ctx);
+        let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let odds = CombatOdds {
+            lethal_win_pct: 0.0,
+            win_pct: 52.3,
+            tie_pct: 11.4,
+            loss_pct: 36.3,
+            lethal_loss_pct: 0.0,
+            avg_dealt: 6.2,
+            avg_taken: 4.1,
+            bar_phase: CombatBarPhase::CurrentCombat,
+            avg_dmg_dealt: (5, 8),
+            avg_dmg_taken: (3, 5),
+            partial_effects: 0,
+            calculating: false,
+        };
+        let mut hit = OverlayHitRegions::new();
+        let mut run = || {
+            hit = OverlayHitRegions::new();
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(game_rect),
+                    ..Default::default()
+                },
+                |ctx| {
+                    show_odds_bar_with_style(
+                        ctx,
+                        game_rect,
+                        OverlayPhase::Combat,
+                        5,
+                        odds,
+                        &[],
+                        None,
+                        1.0,
+                        false,
+                        &mut hit,
+                    );
+                },
+            )
+        };
+        let _ = run();
+        let out = run();
+        let texts = collect_text(&out.shapes);
+        let zero_count = texts.iter().filter(|t| t.as_str() == "0%").count();
+        assert!(
+            zero_count >= 2,
+            "expected 0% for both kill and die: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|t| t == "—"),
+            "expected no em-dash when not calculating: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn odds_display_modes_respect_off_shop_only_and_hover_only() {
+        let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let combat_odds = CombatOdds {
+            bar_phase: CombatBarPhase::CurrentCombat,
+            ..CombatOdds::late_combat_sample()
+        };
+        let recruit_odds = CombatOdds {
+            bar_phase: CombatBarPhase::PreviousCombat,
+            ..CombatOdds::late_combat_sample()
+        };
+
+        // 1. Off: hidden in both Combat and Recruit
+        for (phase, odds) in [
+            (OverlayPhase::Combat, combat_odds),
+            (OverlayPhase::Recruit, recruit_odds),
+        ] {
+            let ctx = egui::Context::default();
+            super::super::style::install_overlay_theme(&ctx);
+            let mut hit = OverlayHitRegions::new();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(game_rect),
+                    ..Default::default()
+                },
+                |ctx| {
+                    show_odds_bar_with_mode(
+                        ctx,
+                        game_rect,
+                        phase,
+                        9,
+                        odds,
+                        &[],
+                        None,
+                        1.0,
+                        false,
+                        OddsDisplayMode::Off,
+                        &mut hit,
+                    );
+                },
+            );
+            assert!(out.shapes.is_empty());
+            assert!(hit.regions.is_empty());
+        }
+
+        // 2. ShopOnly: hidden during Combat, visible in Recruit
+        {
+            let ctx = egui::Context::default();
+            super::super::style::install_overlay_theme(&ctx);
+            let mut hit = OverlayHitRegions::new();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(game_rect),
+                    ..Default::default()
+                },
+                |ctx| {
+                    show_odds_bar_with_mode(
+                        ctx,
+                        game_rect,
+                        OverlayPhase::Combat,
+                        9,
+                        combat_odds,
+                        &[],
+                        None,
+                        1.0,
+                        false,
+                        OddsDisplayMode::ShopOnly,
+                        &mut hit,
+                    );
+                },
+            );
+            assert!(out.shapes.is_empty());
+            assert!(hit.regions.is_empty());
+
+            let mut run_recruit = || {
+                hit = OverlayHitRegions::new();
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(game_rect),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        show_odds_bar_with_mode(
+                            ctx,
+                            game_rect,
+                            OverlayPhase::Recruit,
+                            9,
+                            recruit_odds,
+                            &[],
+                            None,
+                            1.0,
+                            false,
+                            OddsDisplayMode::ShopOnly,
+                            &mut hit,
+                        );
+                    },
+                )
+            };
+            let _ = run_recruit();
+            let out_recruit = run_recruit();
+            let texts = collect_text(&out_recruit.shapes);
+            assert!(texts.iter().any(|t| t == "68.4%"), "texts={texts:?}");
+            assert!(texts.iter().any(|t| t == "Last Combat"), "texts={texts:?}");
+        }
+
+        // 3. HoverOnly: collapsed pill initially -> expands on pill hover -> stays expanded
+        // inside full strip -> collapses when cursor leaves.
+        {
+            let ctx = egui::Context::default();
+            super::super::style::install_overlay_theme(&ctx);
+            let run_cursor = |cursor: Option<Pos2>| {
+                let mut hit = OverlayHitRegions::new();
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(game_rect),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        show_odds_bar_with_mode(
+                            ctx,
+                            game_rect,
+                            OverlayPhase::Combat,
+                            9,
+                            combat_odds,
+                            &[],
+                            cursor,
+                            1.0,
+                            false,
+                            OddsDisplayMode::HoverOnly,
+                            &mut hit,
+                        );
+                    },
+                );
+                collect_text(&out.shapes)
+            };
+
+            let _ = run_cursor(None);
+            let collapsed = run_cursor(None);
+            assert!(
+                collapsed.iter().any(|t| t == "Hover for odds"),
+                "collapsed={collapsed:?}"
+            );
+            assert!(!collapsed.iter().any(|t| t == "68.4%"));
+
+            // Hover the pill at top center
+            let _ = run_cursor(Some(Pos2::new(game_rect.center().x, 10.0)));
+            let expanded = run_cursor(Some(Pos2::new(game_rect.center().x, 10.0)));
+            assert!(
+                expanded.iter().any(|t| t == "68.4%"),
+                "expanded={expanded:?}"
+            );
+            assert!(expanded.iter().any(|t| t == "Current Combat"));
+
+            // Move pointer lower inside full strip (y = 50, still inside 62px height strip)
+            let still_expanded = run_cursor(Some(Pos2::new(game_rect.center().x + 140.0, 50.0)));
+            assert!(
+                still_expanded.iter().any(|t| t == "68.4%"),
+                "still_expanded={still_expanded:?}"
+            );
+
+            // Move cursor outside strip -> collapses back to pill
+            let _ = run_cursor(Some(Pos2::new(100.0, 400.0)));
+            let recollapsed = run_cursor(Some(Pos2::new(100.0, 400.0)));
+            assert!(
+                recollapsed.iter().any(|t| t == "Hover for odds"),
+                "recollapsed={recollapsed:?}"
+            );
+            assert!(!recollapsed.iter().any(|t| t == "68.4%"));
+        }
+    }
+
+    #[test]
+    fn turn_counter_renders_in_both_languages_and_hides_when_inactive() {
+        let ctx = egui::Context::default();
+        super::super::style::install_overlay_theme(&ctx);
+        let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1080.0));
+        assert!(
+            show_turn_counter(&ctx, game_rect, OverlayPhase::HeroSelect, 1, 1.0, false).is_none()
+        );
+        assert!(show_turn_counter(&ctx, game_rect, OverlayPhase::Recruit, 0, 1.0, false).is_none());
+        assert!(
+            show_turn_counter(&ctx, game_rect, OverlayPhase::GameOver, 10, 1.0, false).is_none()
+        );
+
+        for (lang, expected) in [(Language::En, "TURN 11"), (Language::Ru, "ХОД 11")] {
+            let render = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(game_rect),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let rect = show_turn_counter_in_lang(
+                            ctx,
+                            game_rect,
+                            OverlayPhase::Recruit,
+                            11,
+                            0.92,
+                            false,
+                            lang,
+                        );
+                        assert!(rect.is_some());
+                    },
+                )
+            };
+            let _ = render();
+            let out = render();
+            let texts = collect_text(&out.shapes);
+            assert!(
+                texts.iter().any(|t| t == expected),
+                "expected {expected} in {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn combat_timer_renders_inline_and_standalone_and_respects_disable_toggle() {
+        let ctx = egui::Context::default();
+        super::super::style::install_overlay_theme(&ctx);
+        let game_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1080.0));
+        let odds = CombatOdds {
+            bar_phase: CombatBarPhase::CurrentCombat,
+            win_pct: 60.0,
+            tie_pct: 10.0,
+            loss_pct: 30.0,
+            ..CombatOdds::default()
+        };
+
+        let run_bar = |turn: u8, mode: OddsDisplayMode, show_timer: bool| {
+            let render = || {
+                let mut hr = OverlayHitRegions::new();
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(game_rect),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        show_odds_bar_full(
+                            ctx,
+                            game_rect,
+                            OverlayPhase::Combat,
+                            turn,
+                            odds,
+                            &[],
+                            None,
+                            1.0,
+                            false,
+                            mode,
+                            Some(42),
+                            show_timer,
+                            &mut hr,
+                        );
+                    },
+                );
+                (out, hr)
+            };
+            let _ = render();
+            render()
+        };
+
+        // Enabled + Always mode: renders inline "~42s" inside the odds bar sub-row.
+        let (out_inline, _) = run_bar(8, OddsDisplayMode::Always, true);
+        let texts_inline = collect_text(&out_inline.shapes);
+        assert!(
+            texts_inline.iter().any(|t| t == "~42s"),
+            "expected inline ~42s timer in {texts_inline:?}"
+        );
+
+        // Disabled in settings: timer text must not appear.
+        let (out_disabled, _) = run_bar(8, OddsDisplayMode::Always, false);
+        let texts_disabled = collect_text(&out_disabled.shapes);
+        assert!(
+            !texts_disabled.iter().any(|t| t.contains("42s")),
+            "timer must hide when disabled: {texts_disabled:?}"
+        );
+
+        // Enabled + Odds Off during Combat: renders standalone pill "Combat ~42s".
+        let (out_pill, hr_pill) = run_bar(9, OddsDisplayMode::Off, true);
+        assert!(!hr_pill.regions.is_empty());
+        let texts_pill = collect_text(&out_pill.shapes);
+        assert!(
+            texts_pill.iter().any(|t| t == "Combat ~42s"),
+            "expected standalone Combat ~42s pill in {texts_pill:?}"
+        );
     }
 }

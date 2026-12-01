@@ -65,9 +65,11 @@ OVERRIDES = {
     'BG36_MagicItem_417t': ('no_combat_effect', 'outside combat stat tracking (Recruit phase)'),
     'BG36_MagicItem_417te': ('no_combat_effect', 'outside combat stat tracking (Recruit phase)'),
     'BG36_MagicItem_450': ('no_combat_effect', 'Fishbait only spawns in the Tavern (Recruit phase)'),
-    # Hero Health does not change during a fight, so the logged stats already include this.
+    # Hero Health/damage taken does not change during a fight, so logged stats already include this.
     'BG36_372': ('no_combat_effect', 'stats depend on hero health, which is fixed in combat (logged as tags)'),
     'BG36_372_G': ('no_combat_effect', 'stats depend on hero health, which is fixed in combat (logged as tags)'),
+    'BG37_007': ('no_combat_effect', 'stats depend on hero damage taken this game, fixed in combat (logged as tags)'),
+    'BG37_007_G': ('no_combat_effect', 'stats depend on hero damage taken this game, fixed in combat (logged as tags)'),
     # Recruit-phase hero powers and lobby rules whose text mentions combat words.
     'TB_BaconShop_HP_068': ('no_combat_effect', 'locks a Tavern card in hand (Recruit phase)'),
     'BG28_HERO_400p': ('no_combat_effect', 'gold roll (Recruit phase)'),

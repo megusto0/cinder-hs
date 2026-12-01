@@ -693,6 +693,7 @@ mod unsupported_tests {
             observed_damage: None,
             combat_resolved: false,
             lookahead_revision: 0,
+            estimated_combat_secs: None,
             snapshot: snapshot.map(Arc::new),
             start: None,
         }
@@ -2435,4 +2436,645 @@ BLOCK_END";
             scenario_from_combat(&fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
         assert!(scenario.friendly.deity.is_none());
     }
+
+    #[test]
+    fn foul_egg_deathrattle_summons_undead_chicken() {
+        let normal = crate::rules::deathrattle("BG26_RLK_833").expect("Foul Egg DR modeled");
+        assert_eq!((normal.count, normal.attack, normal.health), (1, 3, 3));
+        assert_eq!(normal.tribes, vec![crate::Tribe::Undead]);
+
+        let golden =
+            crate::rules::deathrattle("BG26_RLK_833_G").expect("Golden Foul Egg DR modeled");
+        assert_eq!((golden.count, golden.attack, golden.health), (1, 6, 6));
+        assert_eq!(golden.tribes, vec![crate::Tribe::Undead]);
+
+        assert_eq!(
+            crate::coverage::mechanic_status_by_id("BG26_RLK_833", "DEATHRATTLE"),
+            crate::coverage::Status::Supported
+        );
+    }
+
+    #[test]
+    fn broodmother_uses_logged_script_data_num_1_and_clears_warning_when_present() {
+        let cards = demo_cards();
+        let mut fight = known_demo_fight();
+        if let Some(snap) = fight.snapshot.as_mut() {
+            let s = Arc::make_mut(snap);
+            s.opposing.hero_powers.push(entity_with_tags(
+                77,
+                "BG22_HERO_305p",
+                &[("TAG_SCRIPT_DATA_NUM_1", "6")],
+            ));
+        }
+
+        let scenario =
+            scenario_from_combat(&fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(
+            scenario
+                .opponent
+                .effects
+                .side_avenges
+                .iter()
+                .flatten()
+                .any(|avenge| {
+                    avenge.effect
+                        == crate::SideAvengeEffect::SummonAttackingWhelp {
+                            attack: 6,
+                            health: 6,
+                            step_attack: 1,
+                            step_health: 1,
+                        }
+                }),
+            "expected Broodmother to scale from TAG_SCRIPT_DATA_NUM_1=6, got: {:?}",
+            scenario.opponent.effects.side_avenges
+        );
+
+        let est = super::estimate(&fight, &cards, Settings::default()).unwrap();
+        assert!(
+            est.unsupported_effects.is_empty(),
+            "scaled Broodmother should not report partial warnings, got: {:?}",
+            est.unsupported_effects
+        );
+
+        let mut bare_fight = known_demo_fight();
+        if let Some(snap) = bare_fight.snapshot.as_mut() {
+            let s = Arc::make_mut(snap);
+            s.opposing
+                .hero_powers
+                .push(entity_with_tags(77, "BG22_HERO_305p", &[]));
+        }
+        let bare_est = super::estimate(&bare_fight, &cards, Settings::default()).unwrap();
+        assert!(
+            bare_est
+                .unsupported_effects
+                .iter()
+                .any(|e| e.card_id.as_deref() == Some("BG22_HERO_305p")),
+            "bare Broodmother without TAG_SCRIPT_DATA_NUM_1 must keep warning: {:?}",
+            bare_est.unsupported_effects
+        );
+    }
+
+    #[test]
+    fn putricide_creation_icc_828e_clears_for_keyword_stitch_and_warns_for_combat_stitch() {
+        let mut cards = demo_cards();
+        let mk_card =
+            |id: &str, dbf_id: u32, name: &str, races: Vec<String>, mechanics: Vec<String>| {
+                bg_card_db::Card {
+                    id: id.into(),
+                    dbf_id,
+                    name: name.into(),
+                    kind: "MINION".into(),
+                    tier: Some(3),
+                    attack: Some(1),
+                    health: Some(2),
+                    cost: None,
+                    pool_minion: false,
+                    pool_spell: false,
+                    duos_exclusive: false,
+                    buddy: false,
+                    hero_dbf_id: None,
+                    normal_dbf_id: None,
+                    golden_dbf_id: None,
+                    races,
+                    mechanics,
+                }
+            };
+        cards.push(mk_card(
+            "BG26_RLK_833",
+            99_116,
+            "Foul Egg",
+            vec!["UNDEAD".into()],
+            vec!["DEATHRATTLE".into()],
+        ));
+        cards.push(mk_card(
+            "BG_ULD_275",
+            99_524,
+            "Bone Wraith",
+            vec!["UNDEAD".into()],
+            vec!["REBORN".into(), "TAUNT".into()],
+        ));
+        cards.push(mk_card(
+            "BG25_010",
+            99_525,
+            "Handless Forsaken",
+            vec!["UNDEAD".into()],
+            vec!["DEATHRATTLE".into()],
+        ));
+        cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let build_putricide_fight = |ench_tags: &[(&str, &str)]| {
+            let mut fight = known_demo_fight();
+            let ench = entity_with_tags(22, "ICC_828e", ench_tags);
+            fight.opposing = vec![bg_state_engine::Minion {
+                entity_id: 21,
+                card_id: Some("BG26_RLK_833".into()),
+                position: 1,
+                attack: Some(2),
+                health: Some(7),
+                keywords: vec!["DEATHRATTLE".into(), "REBORN".into(), "TAUNT".into()],
+                golden: Some(false),
+                tavern_tier: Some(3),
+                enchantments: vec![ench.clone()],
+            }];
+            if let Some(snap) = fight.snapshot.as_mut() {
+                let s = Arc::make_mut(snap);
+                s.opposing.minions = vec![bg_state_engine::EntityState {
+                    entity_id: 21,
+                    card_id: Some("BG26_RLK_833".into()),
+                    enchantments: vec![ench],
+                    ..Default::default()
+                }];
+            }
+            fight
+        };
+
+        let keyword_fight = build_putricide_fight(&[
+            ("MODULAR_ENTITY_PART_1", "99524"),
+            ("MODULAR_ENTITY_PART_2", "99116"),
+        ]);
+        let kw_est = super::estimate(&keyword_fight, &cards, Settings::default()).unwrap();
+        assert!(
+            kw_est.unsupported_effects.is_empty(),
+            "Foul Egg + Bone Wraith stitch should clear cleanly, got: {:?}",
+            kw_est.unsupported_effects
+        );
+
+        let dr_fight = build_putricide_fight(&[
+            ("MODULAR_ENTITY_PART_1", "99525"),
+            ("MODULAR_ENTITY_PART_2", "99116"),
+        ]);
+        let dr_est = super::estimate(&dr_fight, &cards, Settings::default()).unwrap();
+        let icc_warn = dr_est
+            .unsupported_effects
+            .iter()
+            .find(|e| e.card_id.as_deref() == Some("ICC_828e"))
+            .expect("second Deathrattle stitched via ICC_828e must keep warning");
+        assert_eq!(icc_warn.name, "Putricide's Creation");
+        assert!(
+            icc_warn.detail.contains("Handless Forsaken"),
+            "expected Handless Forsaken in detail, got: {}",
+            icc_warn.detail
+        );
+    }
+
+    #[test]
+    fn safety_patch_and_eleventh_hour_prevent_lethal_only_while_secret_is_active() {
+        let cards = demo_cards();
+
+        let lethal_board =
+            |with_secret: Option<&str>, with_trinket: Option<&str>, anomaly: Option<&str>| {
+                let mut fight = known_demo_fight();
+                fight.setup.friendly.effective_health = Some(5);
+                fight.setup.friendly.tavern_tier = Some(5);
+                fight.friendly = vec![bg_state_engine::Minion {
+                    entity_id: 10,
+                    card_id: Some("BG26_805".into()),
+                    position: 1,
+                    attack: Some(1),
+                    health: Some(1),
+                    keywords: Vec::new(),
+                    golden: Some(false),
+                    tavern_tier: Some(1),
+                    enchantments: Vec::new(),
+                }];
+                fight.opposing = vec![bg_state_engine::Minion {
+                    entity_id: 20,
+                    card_id: Some("BG26_805".into()),
+                    position: 1,
+                    attack: Some(20),
+                    health: Some(20),
+                    keywords: Vec::new(),
+                    golden: Some(false),
+                    tavern_tier: Some(4),
+                    enchantments: Vec::new(),
+                }];
+                if let Some(snap) = fight.snapshot.as_mut() {
+                    let s = Arc::make_mut(snap);
+                    if let Some(trinket) = with_trinket {
+                        s.friendly.trinkets.push(entity_with_tags(31, trinket, &[]));
+                    }
+                    if let Some(sec_id) = with_secret {
+                        let mut sec = entity_with_tags(32, sec_id, &[]);
+                        sec.zone = Some("SECRET".into());
+                        s.friendly.other.push(sec);
+                    }
+                    if let Some(anom) = anomaly {
+                        s.anomalies.push(entity_with_tags(33, anom, &[]));
+                    }
+                }
+                fight
+            };
+
+        // 1. Safety Patch already popped (no Ice Block in SECRET zone) -> DIE must trigger.
+        let popped_patch = lethal_board(None, Some("BG35_MagicItem_820"), None);
+        let popped_sc =
+            scenario_from_combat(&popped_patch, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(!popped_sc.friendly.effects.prevents_lethal);
+        let popped_est = super::estimate(&popped_patch, &cards, Settings::default()).unwrap();
+        assert!(
+            popped_est.unsupported_effects.is_empty(),
+            "{:?}",
+            popped_est.unsupported_effects
+        );
+        assert!(
+            popped_est.simulation.death > 0,
+            "5 HP taking >= 9 damage with popped Ice Block must count deaths"
+        );
+
+        // 2. Active Ice Block in SECRET zone -> prevents_lethal = true (0 deaths).
+        let active_patch = lethal_board(
+            Some("TB_Bacon_Secrets_12"),
+            Some("BG35_MagicItem_820"),
+            None,
+        );
+        let active_sc =
+            scenario_from_combat(&active_patch, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(active_sc.friendly.effects.prevents_lethal);
+        let active_est = super::estimate(&active_patch, &cards, Settings::default()).unwrap();
+        assert_eq!(active_est.simulation.death, 0);
+
+        // 3. Eleventh Hour anomaly popped vs active in SECRET zone.
+        let popped_anom = lethal_board(None, None, Some("BG27_Anomaly_575"));
+        let popped_anom_sc =
+            scenario_from_combat(&popped_anom, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(!popped_anom_sc.friendly.effects.prevents_lethal);
+        let popped_anom_est = super::estimate(&popped_anom, &cards, Settings::default()).unwrap();
+        assert!(popped_anom_est.simulation.death > 0);
+        assert!(
+            popped_anom_est.unsupported_effects.is_empty(),
+            "{:?}",
+            popped_anom_est.unsupported_effects
+        );
+
+        let active_anom = lethal_board(Some("BG27_Anomaly_575t"), None, Some("BG27_Anomaly_575"));
+        let active_anom_sc =
+            scenario_from_combat(&active_anom, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(active_anom_sc.friendly.effects.prevents_lethal);
+        let active_anom_est = super::estimate(&active_anom, &cards, Settings::default()).unwrap();
+        assert_eq!(active_anom_est.simulation.death, 0);
+        assert!(
+            active_anom_est.unsupported_effects.is_empty(),
+            "{:?}",
+            active_anom_est.unsupported_effects
+        );
+    }
+
+    #[test]
+    fn simulation_resolved_pct_does_not_double_subtract_indeterminate() {
+        let mut sim = Simulation {
+            completed: 90,
+            indeterminate: 10,
+            wins: 54,
+            ties: 18,
+            losses: 18,
+            lethal: 9,
+            death: 0,
+            exact: false,
+            budget_reached: false,
+            converged: false,
+            win_margin_95_percentage_points: None,
+            elapsed_ms: 0.0,
+            worst_loss_trial: None,
+            worst_loss_damage: None,
+            best_win_trial: None,
+            best_win_damage: None,
+            first_attacker: Default::default(),
+            second_attacker: Default::default(),
+            damage: crate::DamageSummary {
+                mean: None,
+                minimum: None,
+                maximum: None,
+                p10: None,
+                p90: None,
+                distribution: Vec::new(),
+            },
+        };
+        assert_eq!(sim.resolved_trials(), 90);
+        assert!((sim.resolved_pct(sim.wins) - 60.0).abs() < 1e-4);
+        assert!((sim.resolved_pct(sim.ties) - 20.0).abs() < 1e-4);
+        assert!((sim.resolved_pct(sim.losses) - 20.0).abs() < 1e-4);
+        assert!((sim.unresolved_pct() - 10.0).abs() < 1e-4);
+
+        sim.completed = 0;
+        sim.wins = 0;
+        sim.ties = 0;
+        sim.losses = 0;
+        sim.indeterminate = 10;
+        assert_eq!(sim.resolved_pct(0), 0.0);
+        assert!((sim.unresolved_pct() - 100.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sanlayn_scribe_warns_when_death_counter_missing_and_clears_when_present() {
+        let mut cards = demo_cards();
+        cards.push(bg_card_db::Card {
+            id: "BGDUO31_208".into(),
+            dbf_id: 112_208,
+            name: "San'layn Scribe".into(),
+            kind: "MINION".into(),
+            tier: Some(4),
+            attack: Some(2),
+            health: Some(4),
+            cost: None,
+            pool_minion: false,
+            pool_spell: false,
+            duos_exclusive: true,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: vec!["UNDEAD".into()],
+            mechanics: vec!["AURA".into()],
+        });
+        cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let build_scribe_fight = |deaths: Option<u32>| {
+            let mut fight = known_demo_fight();
+            fight.friendly = vec![bg_state_engine::Minion {
+                entity_id: 10,
+                card_id: Some("BGDUO31_208".into()),
+                position: 1,
+                attack: Some(14),
+                health: Some(16),
+                keywords: vec!["AURA".into(), "REBORN".into()],
+                golden: Some(false),
+                tavern_tier: Some(4),
+                enchantments: Vec::new(),
+            }];
+            fight.setup.friendly.sanlayn_scribe_deaths = deaths;
+            if let Some(snap) = fight.snapshot.as_mut() {
+                let s = Arc::make_mut(snap);
+                s.friendly.minions = vec![bg_state_engine::EntityState {
+                    entity_id: 10,
+                    card_id: Some("BGDUO31_208".into()),
+                    ..Default::default()
+                }];
+                if let Some(n) = deaths {
+                    let ench = entity_with_tags(
+                        91,
+                        "BGDUO31_208pe",
+                        &[("TAG_SCRIPT_DATA_NUM_1", &n.to_string())],
+                    );
+                    if let Some(p) = s.friendly.player.as_mut() {
+                        p.enchantments.push(ench);
+                    } else {
+                        s.friendly.player = Some(bg_state_engine::EntityState {
+                            entity_id: 2,
+                            enchantments: vec![ench],
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            fight
+        };
+
+        let missing_est =
+            super::estimate(&build_scribe_fight(None), &cards, Settings::default()).unwrap();
+        assert!(
+            missing_est.unsupported_effects.iter().any(|e| e
+                .detail
+                .contains("San'layn Scribe death counter unavailable")),
+            "expected missing San'layn Scribe counter warning, got: {:?}",
+            missing_est.unsupported_effects
+        );
+
+        let present_est =
+            super::estimate(&build_scribe_fight(Some(3)), &cards, Settings::default()).unwrap();
+        assert!(
+            present_est.unsupported_effects.is_empty(),
+            "known San'layn Scribe counter must clear warning, got: {:?}",
+            present_est.unsupported_effects
+        );
+    }
+
+    #[test]
+    fn combat_effects_overflow_sets_flag_and_emits_warning() {
+        let mut effects = crate::CombatEffects::default();
+        for _ in 0..crate::MAX_SIDE_START_EFFECTS {
+            effects.push_start_effect(crate::SideStartEffect::SwattingInsects);
+        }
+        assert!(!effects.overflowed);
+        effects.push_start_effect(crate::SideStartEffect::SwattingInsects);
+        assert!(effects.overflowed);
+
+        let mut avenge_eff = crate::CombatEffects::default();
+        let sample_avenge = crate::SideAvenge {
+            deaths: std::num::NonZeroU8::new(4).unwrap(),
+            effect: crate::SideAvengeEffect::TriggerFriendlyBattlecry,
+        };
+        for _ in 0..6 {
+            avenge_eff.push_side_avenge(sample_avenge);
+        }
+        assert!(!avenge_eff.overflowed);
+        avenge_eff.push_side_avenge(sample_avenge);
+        assert!(avenge_eff.overflowed);
+
+        let mut sec_eff = crate::CombatEffects::default();
+        for _ in 0..5 {
+            sec_eff.push_secret(crate::CombatSecret::IceBlock);
+        }
+        assert!(!sec_eff.overflowed);
+        sec_eff.push_secret(crate::CombatSecret::IceBlock);
+        assert!(sec_eff.overflowed);
+
+        let cards = demo_cards();
+        let mut fight = known_demo_fight();
+        if let Some(snap) = fight.snapshot.as_mut() {
+            let s = Arc::make_mut(snap);
+            for i in 0..7 {
+                s.friendly
+                    .trinkets
+                    .push(entity_with_tags(50 + i, "BG30_MagicItem_545", &[]));
+            }
+        }
+        let est = super::estimate(&fight, &cards, Settings::default()).unwrap();
+        assert!(
+            est.unsupported_effects
+                .iter()
+                .any(|e| e.name == "Combat effects capacity"),
+            "overflowing side avenges must report Combat effects capacity warning, got: {:?}",
+            est.unsupported_effects
+        );
+    }
+}
+
+#[test]
+fn season_15_leviathan_uses_new_step_without_losing_logged_bonus() {
+    use crate::OnSummonEffect::LurkingLeviathan;
+    for (id, logged, step) in [("BG35_602", 3, 2), ("BG35_602_G", 6, 4)] {
+        let board = [bg_state_engine::Minion {
+            entity_id: 1,
+            card_id: Some(id.to_owned()),
+            position: 1,
+            attack: Some(3),
+            health: Some(8),
+            keywords: vec![],
+            golden: Some(id.ends_with("_G")),
+            tavern_tier: Some(5),
+            enchantments: vec![],
+        }];
+        let snapshot = [bg_state_engine::EntityState {
+            entity_id: 1,
+            tags: [("TAG_SCRIPT_DATA_NUM_2".into(), logged.to_string())].into(),
+            ..Default::default()
+        }];
+        let mut units = super::effects::board_minions_with_mode(
+            &board,
+            &[],
+            Default::default(),
+            None,
+            Some(&snapshot),
+            StartMode::FirstAttackSnapshot,
+        )
+        .unwrap();
+        units[0].apply_season_15_card_rules();
+        assert_eq!(
+            units[0].stats.on_summon,
+            Some(LurkingLeviathan {
+                bonus: logged,
+                step
+            })
+        );
+        let mut manual = crate::Minion {
+            on_summon: crate::rules::on_summon(id, None),
+            ..Default::default()
+        };
+        crate::apply_season_15_card_rules(id, &mut manual);
+        assert_eq!(
+            manual.on_summon,
+            Some(LurkingLeviathan {
+                bonus: i32::from(step),
+                step
+            })
+        );
+    }
+}
+
+#[test]
+fn season_15_rules_change_printed_values_without_replacing_observed_stats() {
+    let mut observed = crate::Minion {
+        attack: 42,
+        health: 16,
+        tier: 5,
+        base_attack: Some(7),
+        base_health: Some(7),
+        reborn_attack: Some(7),
+        golden_upgrade: Some(Box::new(crate::Minion {
+            attack: 14,
+            health: 14,
+            tier: 5,
+            golden: true,
+            base_attack: Some(14),
+            base_health: Some(14),
+            reborn_attack: Some(14),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BGS_018", &mut observed);
+    assert_eq!(
+        (observed.attack, observed.health, observed.tier),
+        (42, 16, 6)
+    );
+    assert_eq!(
+        (
+            observed.base_attack,
+            observed.base_health,
+            observed.reborn_attack
+        ),
+        (Some(5), Some(5), Some(5))
+    );
+    let golden = observed.golden_upgrade.unwrap();
+    assert_eq!((golden.attack, golden.health, golden.tier), (10, 10, 6));
+    assert_eq!(golden.reborn_attack, Some(10));
+}
+
+#[test]
+fn goldrinn_blessing_aura_and_patch_37_2_diremuck_extract_cleanly() {
+    let mut side = bg_state_engine::SideSnapshot::default();
+    side.minions.push(bg_state_engine::EntityState {
+        entity_id: 100,
+        card_id: Some("BG37_330".into()),
+        enchantments: vec![bg_state_engine::EntityState {
+            entity_id: 101,
+            card_id: Some("BG34_Giant_362e2".into()),
+            tags: [
+                ("TAG_SCRIPT_DATA_NUM_1".into(), "330".into()),
+                ("TAG_SCRIPT_DATA_NUM_2".into(), "90".into()),
+            ]
+            .into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert_eq!(super::side_persistent_beast_aura(Some(&side)), (330, 90));
+    assert_eq!(super::side_beast_aura_first_attack(Some(&side)), (330, 90));
+
+    // Patch 37.2 Diremuck Forager without BG27_556pe queues diremuck_summons on a full board.
+    let mut opp_side = bg_state_engine::SideSnapshot::default();
+    for id in 0..7 {
+        opp_side.minions.push(bg_state_engine::EntityState {
+            entity_id: 200 + id,
+            card_id: Some(if id == 5 { "BG27_556" } else { "BG32_330_G" }.into()),
+            ..Default::default()
+        });
+    }
+    let mut wb = crate::Warband {
+        minions: vec![crate::Minion::default(); 7],
+        ..Default::default()
+    };
+    let mut unsupported = Vec::new();
+    super::apply_side_snapshot_common(
+        &opp_side,
+        &[],
+        bg_state_engine::CombatSide::Opposing,
+        bg_state_engine::Fighter::default(),
+        &mut wb,
+        crate::StartMode::FirstAttackSnapshot,
+        &mut unsupported,
+    );
+    assert_eq!(wb.effects.diremuck_summons, 1);
+    assert!(unsupported.is_empty());
+
+    // Generic DEATHRATTLE tag fallback preserves has_any_deathrattle for Macaw/Shackled Shade
+    // while keeping unmodeled_effects accurate.
+    let unmodeled_dr_board = vec![bg_state_engine::Minion {
+        entity_id: 901,
+        card_id: Some("UNKNOWN_DR_CARD".into()),
+        position: 1,
+        attack: Some(4),
+        health: Some(4),
+        tavern_tier: Some(3),
+        keywords: vec!["DEATHRATTLE".into()],
+        golden: Some(false),
+        enchantments: Vec::new(),
+    }];
+    let decoded = super::effects::board_minions_with_carrier(
+        &unmodeled_dr_board,
+        &[],
+        bg_state_engine::Fighter::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        decoded[0]
+            .stats
+            .deathrattle
+            .as_ref()
+            .and_then(|d| d.friendly_effect),
+        Some(crate::FriendlyDeathrattle::NoOp)
+    );
+    assert!(
+        decoded[0]
+            .unmodeled_effects
+            .iter()
+            .any(|e| e == "Deathrattle")
+    );
+
+    // Unholy Ritual enchantment (BG37_900e) decodes as 2x 1/1 Undead Skeletons.
+    let ritual = crate::rules::enchantment_deathrattle("BG37_900e").expect("BG37_900e supported");
+    assert_eq!((ritual.count, ritual.attack, ritual.health), (2, 1, 1));
+    assert_eq!(ritual.tribes, vec![crate::Tribe::Undead]);
 }

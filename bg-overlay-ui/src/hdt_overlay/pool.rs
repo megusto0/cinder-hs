@@ -204,6 +204,9 @@ pub const MECHANIC_FILTERS: &[&str] = &[
     "Taunt",
     "End Of Turn",
     "Start Of Combat",
+    "Resilient",
+    "Mission",
+    "Activate",
 ];
 
 #[allow(dead_code)]
@@ -343,6 +346,63 @@ pub fn build_pool_from_cards(
     cards: &[bg_card_db::Card],
     card_texts: &HashMap<String, String>,
 ) -> Vec<PoolCard> {
+    build_catalog_pool(cards, card_texts, |card| {
+        card.pool_minion || card.pool_spell
+    })
+}
+
+#[cfg(feature = "cinder")]
+#[allow(dead_code)] // Used by Cinder's catalog loader.
+pub fn build_season_15_preview_pool(
+    cards: &[bg_card_db::Card],
+    card_texts: &HashMap<String, String>,
+) -> Vec<PoolCard> {
+    use bg_sim_core::season_15::{card_changes, returns_to_pool, rotates_out};
+
+    let mut pool = build_catalog_pool(cards, card_texts, |card| {
+        (card.pool_minion
+            || card.pool_spell
+            || returns_to_pool(&card.id)
+            || card.id == "BG34_Giant_362")
+            && !rotates_out(&card.id)
+    });
+    // Also filter the bundled fallback when a catalog could not be loaded.
+    pool.retain(|card| !rotates_out(&card.id));
+    for card in &mut pool {
+        let normal = card_changes(&card.id, false);
+        let golden = card_changes(&card.id, true);
+        card.tier = normal.tier.unwrap_or(card.tier);
+        card.attack = normal.attack.unwrap_or(card.attack);
+        card.health = normal.health.unwrap_or(card.health);
+        card.cost = normal.cost.unwrap_or(card.cost);
+        card.golden_attack = golden.attack.unwrap_or(card.golden_attack);
+        card.golden_health = golden.health.unwrap_or(card.golden_health);
+        if card.id == "BG34_Giant_362" {
+            card.rules = t(
+                "Deathrattle: Cast Goldrinn's Blessing twice.",
+                "Предсмертный хрип: дважды применяет «Благословение Голдринна».",
+            )
+            .to_owned();
+            card.golden_rules = t(
+                "Deathrattle: Cast Goldrinn's Blessing four times.",
+                "Предсмертный хрип: применяет «Благословение Голдринна» 4 раза.",
+            )
+            .to_owned();
+        } else if matches!(card.id.as_str(), "BG31_301" | "BGS_121") {
+            card.mechanics.retain(|tag| tag != "Battlecry");
+        } else if card.id == "BG36_854" && !card.mechanics.iter().any(|tag| tag == "Battlecry") {
+            card.mechanics.push("Battlecry".to_owned());
+        }
+    }
+    sort_pool(&mut pool);
+    pool
+}
+
+fn build_catalog_pool(
+    cards: &[bg_card_db::Card],
+    card_texts: &HashMap<String, String>,
+    in_pool: impl Fn(&bg_card_db::Card) -> bool,
+) -> Vec<PoolCard> {
     let bundled = load_bg36_pool();
     if cards.is_empty() {
         return bundled;
@@ -355,7 +415,7 @@ pub fn build_pool_from_cards(
 
     let mut out = Vec::new();
     for card in cards {
-        if !(card.pool_minion || card.pool_spell) || card.buddy {
+        if !in_pool(card) || card.buddy {
             continue;
         }
         let Some(tier) = card.tier else {
@@ -386,6 +446,16 @@ pub fn build_pool_from_cards(
             {
                 existing.golden_rules = g_txt;
             }
+            existing.tier = tier;
+            existing.cost = card.cost.unwrap_or(existing.cost);
+            existing.attack = card.attack.unwrap_or(existing.attack);
+            existing.health = card.health.unwrap_or(existing.health);
+            existing.golden_attack = golden
+                .and_then(|g| g.attack)
+                .unwrap_or(existing.golden_attack);
+            existing.golden_health = golden
+                .and_then(|g| g.health)
+                .unwrap_or(existing.golden_health);
             existing.golden_id = golden_id;
             existing.duos_exclusive = card.duos_exclusive;
             enrich_card_mechanics(
@@ -397,7 +467,7 @@ pub fn build_pool_from_cards(
             out.push(existing);
             continue;
         }
-        let is_spell = card.pool_spell && !card.pool_minion;
+        let is_spell = (card.pool_spell && !card.pool_minion) || card.kind == "BATTLEGROUND_SPELL";
         let races: Vec<String> = if is_spell {
             vec!["SPELL".to_owned()]
         } else {
@@ -454,19 +524,24 @@ pub fn build_pool_from_cards(
     if out.is_empty() {
         return load_bg36_pool();
     }
-    out.sort_unstable_by(|a, b| {
+    sort_pool(&mut out);
+    out
+}
+
+fn sort_pool(pool: &mut [PoolCard]) {
+    pool.sort_unstable_by(|a, b| {
         a.tier
             .cmp(&b.tier)
             .then_with(|| a.is_spell.cmp(&b.is_spell))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.id.cmp(&b.id))
     });
-    out
 }
 
 #[cfg(feature = "cinder")]
 fn clean_hs_rules_text(raw: &str) -> String {
-    let cleaned = raw
+    let base = raw.split('@').next().unwrap_or(raw);
+    let cleaned = base
         .replace("[x]", "")
         .replace("<b>", "")
         .replace("</b>", "")
@@ -497,6 +572,9 @@ fn enrich_card_mechanics(
             "BACON_RALLY" => "Rally",
             "DIVINE_SHIELD" => "Divine Shield",
             "TAUNT" => "Taunt",
+            "RESILIENT" | "KEYWORD_RESILIENT" | "BACON_RESILIENT" => "Resilient",
+            "MISSION" | "BACON_MISSION" => "Mission",
+            "ACTIVATE" | "HAS_ACTIVATE_POWER" => "Activate",
             "END_OF_TURN" | "END_OF_TURN_TRIGGER" => "End Of Turn",
             "START_OF_COMBAT" => "Start Of Combat",
             _ => continue,
@@ -504,6 +582,22 @@ fn enrich_card_mechanics(
         push_unique_mechanic(out, label);
     }
     let lower = rules.to_lowercase();
+    for (prefix, label) in [
+        ("resilient.", "Resilient"),
+        ("стойкость.", "Resilient"),
+        ("mission:", "Mission"),
+        ("миссия:", "Mission"),
+        ("activate (", "Activate"),
+        ("активация (", "Activate"),
+    ] {
+        if lower
+            .split(". ")
+            .any(|sentence| sentence.starts_with(prefix))
+            || lower == prefix.trim_end_matches('.')
+        {
+            push_unique_mechanic(out, label);
+        }
+    }
     if card_id == "BG26_ICC_901"
         || lower.contains("end of turn")
         || lower.contains("end of your turn")
@@ -597,6 +691,7 @@ pub struct LeaderboardOpponent {
     pub armor: u16,
     pub turns_ago: Option<u8>,
     pub is_next_opponent: bool,
+    pub is_last_opponent: bool,
     pub is_local: bool,
     pub board: Vec<Minion>,
     pub tier_history: [Option<TierProgress>; 6],
@@ -612,6 +707,7 @@ impl PartialEq for LeaderboardOpponent {
             && self.armor == other.armor
             && self.turns_ago == other.turns_ago
             && self.is_next_opponent == other.is_next_opponent
+            && self.is_last_opponent == other.is_last_opponent
             && self.is_local == other.is_local
             && self.tier_history == other.tier_history
             && self.board.len() == other.board.len()
@@ -651,6 +747,8 @@ pub struct OverlayState {
     pub leaderboard: Vec<LeaderboardOpponent>,
     pub counters: Vec<OverlayCounter>,
     pub choice_open: bool,
+    pub highlight_last_opponent: bool,
+    pub combat_est_secs: Option<u16>,
 }
 
 impl OverlayState {
@@ -692,6 +790,8 @@ impl OverlayState {
                 },
             ],
             choice_open: false,
+            highlight_last_opponent: false,
+            combat_est_secs: Some(38),
         }
     }
 }
@@ -732,6 +832,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 8,
             turns_ago: Some(2),
             is_next_opponent: false,
+            is_last_opponent: false,
             is_local: false,
             board: vec![
                 mk(1, "BG36_245", 42, 68, true, 4, &["DIVINE_SHIELD"]),
@@ -760,6 +861,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 5,
             turns_ago: Some(1),
             is_next_opponent: false,
+            is_last_opponent: true,
             is_local: false,
             board: vec![
                 mk(1, "BG26_817", 74, 56, true, 4, &["CLEAVE", "WINDFURY"]),
@@ -787,6 +889,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 3,
             turns_ago: Some(3),
             is_next_opponent: false,
+            is_last_opponent: false,
             is_local: false,
             board: vec![
                 mk(
@@ -813,6 +916,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 0,
             turns_ago: None,
             is_next_opponent: false,
+            is_last_opponent: false,
             is_local: false,
             board: Vec::new(),
             tier_history: [tp(1, 0), tp(3, 0), tp(5, 1), tp(7, 1), None, None],
@@ -826,6 +930,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 4,
             turns_ago: Some(1),
             is_next_opponent: true,
+            is_last_opponent: false,
             is_local: false,
             board: vec![
                 mk(1, "BG34_322", 64, 88, true, 5, &["TAUNT", "REBORN"]),
@@ -846,6 +951,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 12,
             turns_ago: Some(0),
             is_next_opponent: false,
+            is_last_opponent: false,
             is_local: true,
             board: vec![
                 mk(1, "BG36_245", 24, 38, true, 4, &["DIVINE_SHIELD"]),
@@ -864,6 +970,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 0,
             turns_ago: None,
             is_next_opponent: false,
+            is_last_opponent: false,
             is_local: false,
             board: Vec::new(),
             tier_history: [tp(1, 0), tp(2, 0), tp(5, 0), tp(7, 2), None, None],
@@ -877,6 +984,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
             armor: 0,
             turns_ago: Some(4),
             is_next_opponent: false,
+            is_last_opponent: false,
             is_local: false,
             board: vec![
                 mk(1, "BG35_814", 26, 28, false, 1, &[]),

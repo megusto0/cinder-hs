@@ -24,6 +24,7 @@ use eframe::egui::{
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
+        Arc,
         atomic::{AtomicU64, Ordering},
         mpsc::Sender,
     },
@@ -201,7 +202,76 @@ const GREATER_RING: Color32 = Color32::from_rgb(0xE2, 0xB7, 0x4B);
 const TIMEWARP_RING: Color32 = Color32::from_rgb(0x9E, 0x7B, 0xE0);
 const MAX_MOD_MEDALLIONS: usize = 4;
 
-const EDIT_KEYWORDS: [(&str, &str, &str); 8] = [
+fn edit_sandbox_deity(
+    ui: &mut egui::Ui,
+    idx: usize,
+    label: &str,
+    deity: &mut Option<bg_sim_core::Deity>,
+) -> bool {
+    use bg_sim_core::{Deity, DeityKind};
+    let name = |kind| match kind {
+        Some(DeityKind::CThun) => "C'Thun",
+        Some(DeityKind::YShaarj) => "Y'Shaarj",
+        Some(DeityKind::NZoth) => "N'Zoth",
+        None => t("None", "Нет"),
+    };
+    ui.label(label);
+    let original = deity.map(|d| d.kind);
+    let mut kind = original;
+    egui::ComboBox::from_id_salt(("sandbox_deity", idx))
+        .selected_text(name(kind))
+        .show_ui(ui, |ui| {
+            for option in [
+                None,
+                Some(DeityKind::CThun),
+                Some(DeityKind::YShaarj),
+                Some(DeityKind::NZoth),
+            ] {
+                ui.selectable_value(&mut kind, option, name(option));
+            }
+        });
+    let mut changed = kind != original;
+    if changed {
+        *deity = kind.map(|kind| Deity {
+            kind,
+            golden: false,
+            remaining: kind.awakening_threshold(),
+            attack: 1,
+            health: 1,
+        });
+    }
+    if let Some(d) = deity {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Deaths left", "Осталось гибелей"));
+            changed |= ui
+                .add(egui::DragValue::new(&mut d.remaining).range(0..=d.kind.awakening_threshold()))
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut d.attack)
+                        .range(0..=i32::MAX)
+                        .suffix(" ATK"),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut d.health)
+                        .range(1..=i32::MAX)
+                        .suffix(" HP"),
+                )
+                .changed();
+        });
+        if d.kind == DeityKind::NZoth {
+            ui.label(t("Awakening preview", "Предпоказ пробуждения"));
+        } else {
+            changed |= ui.checkbox(&mut d.golden, t("Golden", "Золотое")).changed();
+        }
+    }
+    changed
+}
+
+const EDIT_KEYWORDS: [(&str, &str, &str); 9] = [
+    ("RESILIENT", "Resil.", "Стойк."),
     ("TAUNT", "Taunt", "Провок."),
     ("DIVINE_SHIELD", "DS", "Щит"),
     ("REBORN", "Reborn", "Перерожд."),
@@ -221,6 +291,7 @@ const PRINTED_KEYWORDS: &[&str] = &[
     "WINDFURY",
     "CLEAVE",
     "STEALTH",
+    "RESILIENT",
     "DEATHRATTLE",
     "BACON_RALLY",
 ];
@@ -771,6 +842,9 @@ pub struct SimulatorView {
     pub opponent_modifiers: Vec<String>,
     pub friendly_modifiers: Vec<String>,
     base_ctx: Option<SimBaseContext>,
+    sandbox_season_15: bool,
+    sandbox_preview_pool: Arc<Vec<PoolCard>>,
+    sandbox_deities: [Option<bg_sim_core::Deity>; 2],
     pub selected: Option<(Side, u64)>,
     pub summary: Option<SimSummary>,
     pub optimize_result: Option<OptimizeOutcome>,
@@ -799,9 +873,13 @@ pub struct SimulatorView {
     slot_deltas: Option<(u64, usize, Vec<SlotDelta>)>,
     pending_slot_sweep_gen: Option<u64>,
     tech_suggestions: Option<Vec<TechSuggestion>>,
+    tech_cache_key: Option<(u64, usize)>,
     pending_tech_gen: Option<u64>,
+    pending_tech_target: Option<usize>,
+    tech_popout_open: bool,
     pre_tech_friendly: Option<Vec<SimMinion>>,
     applied_tech_idx: Option<usize>,
+    review_hydrated: bool,
     pre_opt_friendly: Option<Vec<SimMinion>>,
     is_order_optimal: bool,
     initial_load: Option<SimInitialSnapshot>,
@@ -851,6 +929,9 @@ impl Default for SimulatorView {
             opponent_modifiers: Vec::new(),
             friendly_modifiers: Vec::new(),
             base_ctx: None,
+            sandbox_season_15: true,
+            sandbox_preview_pool: Arc::default(),
+            sandbox_deities: [None; 2],
             selected: None,
             summary: None,
             optimize_result: None,
@@ -879,9 +960,13 @@ impl Default for SimulatorView {
             slot_deltas: None,
             pending_slot_sweep_gen: None,
             tech_suggestions: None,
+            tech_cache_key: None,
             pending_tech_gen: None,
+            pending_tech_target: None,
+            tech_popout_open: false,
             pre_tech_friendly: None,
             applied_tech_idx: None,
+            review_hydrated: false,
             pre_opt_friendly: None,
             is_order_optimal: false,
             initial_load: None,
@@ -908,7 +993,31 @@ impl Default for SimulatorView {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum TechButtonState {
+    ScanningForeground,
+    HasGains {
+        count: usize,
+        top_delta: f32,
+        top_label: String,
+    },
+    NoGains,
+    Idle,
+}
+
 impl SimulatorView {
+    fn clear_tech_state(&mut self, keep_pre_tech: bool) {
+        self.tech_suggestions = None;
+        self.tech_cache_key = None;
+        self.pending_tech_gen = None;
+        self.pending_tech_target = None;
+        self.tech_popout_open = false;
+        if !keep_pre_tech {
+            self.pre_tech_friendly = None;
+            self.applied_tech_idx = None;
+        }
+    }
+
     pub fn has_edits(&self) -> bool {
         self.has_edits
     }
@@ -927,9 +1036,8 @@ impl SimulatorView {
         self.prev_summary_win_pct = None;
         self.last_win_delta = None;
         self.optimize_result = None;
-        self.tech_suggestions = None;
-        self.pre_tech_friendly = None;
-        self.applied_tech_idx = None;
+        self.clear_tech_state(false);
+        self.review_hydrated = false;
         self.pre_opt_friendly = None;
         self.replay_steps = None;
         self.replay_step_idx = 0;
@@ -939,7 +1047,6 @@ impl SimulatorView {
         self.selected = None;
         self.pending_sim_req = None;
         self.pending_opt_req = None;
-        self.pending_tech_gen = None;
         self.pending_replay_req = None;
         self.pending_slot_sweep_gen = None;
         self.active_sim_gen = None;
@@ -975,6 +1082,7 @@ impl SimulatorView {
         self.opponent_modifiers.clear();
         self.friendly_modifiers.clear();
         self.base_ctx = None;
+        self.sandbox_deities = [None; 2];
         self.loaded_audit = None;
         self.played_friendly_snapshot.clear();
         self.played_friendly_compiled = None;
@@ -1136,6 +1244,7 @@ impl SimulatorView {
                     self.drag = None;
                     self.slot_deltas = None;
                     self.pending_slot_sweep_gen = None;
+                    self.clear_tech_state(true);
                     self.order_anim = Some(OrderAnimState {
                         current: first,
                         remaining: rest.iter().copied().collect(),
@@ -1155,6 +1264,7 @@ impl SimulatorView {
         self.drag = None;
         self.slot_deltas = None;
         self.pending_slot_sweep_gen = None;
+        self.clear_tech_state(true);
         self.schedule_progressive_sim(ctx, cards, sim_tx, sim_gen, true);
     }
 
@@ -1179,6 +1289,7 @@ impl SimulatorView {
                 self.drag = None;
                 self.slot_deltas = None;
                 self.pending_slot_sweep_gen = None;
+                self.clear_tech_state(true);
                 self.is_order_optimal = true;
                 self.order_anim = Some(OrderAnimState {
                     current: first,
@@ -1207,15 +1318,98 @@ impl SimulatorView {
         sim_tx: &Sender<SimJob>,
         sim_gen: &AtomicU64,
     ) {
-        self.dispatch_tech_scan(cards, sim_tx, sim_gen);
+        self.tech_popout_open = true;
+        if self.friendly.is_empty() || self.opponent.is_empty() {
+            return;
+        }
+        let generation = sim_gen.load(Ordering::Acquire);
+        let target_idx = self.pick_tech_target_idx();
+        let has_cached = (self.pre_tech_friendly.is_some() && self.tech_suggestions.is_some())
+            || (self.tech_suggestions.is_some()
+                && self.tech_cache_key == Some((generation, target_idx)));
+        if has_cached {
+            self.last_active_at = Some(Instant::now());
+            return;
+        }
+        if self.pending_tech_gen == Some(generation) && self.pending_tech_target == Some(target_idx)
+        {
+            self.last_active_at = Some(Instant::now());
+            return;
+        }
+        self.dispatch_tech_scan_internal(cards, sim_tx, sim_gen, false);
     }
 
     pub(crate) fn is_tech_popout_open(&self) -> bool {
-        self.tech_suggestions.is_some() || self.pending_tech_gen.is_some()
+        self.tech_popout_open
     }
 
-    pub(crate) fn is_tech_scanning(&self) -> bool {
-        self.pending_tech_gen.is_some()
+    pub(crate) fn tech_button_state(&self, sim_gen: &AtomicU64) -> TechButtonState {
+        if self.pending_tech_gen.is_some() && self.tech_popout_open {
+            return TechButtonState::ScanningForeground;
+        }
+        if let Some(list) = self.tech_suggestions.as_ref() {
+            let valid = self.pre_tech_friendly.is_some()
+                || self.tech_cache_key
+                    == Some((sim_gen.load(Ordering::Acquire), self.pick_tech_target_idx()));
+            if valid {
+                if let Some(first) = list.first() {
+                    return TechButtonState::HasGains {
+                        count: list.len(),
+                        top_delta: first.delta_win_pct,
+                        top_label: first.label.clone(),
+                    };
+                }
+                if !self.can_revert_tech() {
+                    return TechButtonState::NoGains;
+                }
+            }
+        }
+        TechButtonState::Idle
+    }
+
+    pub(crate) fn ensure_tech_precalc(
+        &mut self,
+        cards: &[Card],
+        sim_tx: &Sender<SimJob>,
+        sim_gen: &AtomicU64,
+        allow_live_precalc: bool,
+    ) {
+        if self.friendly.is_empty()
+            || self.opponent.is_empty()
+            || self.drag.is_some()
+            || self.order_anim.is_some()
+            || self.pending_sim_req.is_some()
+            || self.pending_refine_at.is_some()
+            || self.pending_opt_req.is_some()
+            || self.replay_steps.is_some()
+            || self.pre_tech_friendly.is_some()
+            || (self.loaded_review_key.is_some() && !self.review_hydrated)
+            || !allow_live_precalc
+            || (self.live_sync && self.last_live_phase == Some(bg_state_engine::Phase::Combat))
+        {
+            return;
+        }
+        let generation = sim_gen.load(Ordering::Acquire);
+        let target_idx = self.pick_tech_target_idx();
+        if self.tech_cache_key == Some((generation, target_idx)) {
+            return;
+        }
+        if self.pending_tech_gen == Some(generation) && self.pending_tech_target == Some(target_idx)
+        {
+            return;
+        }
+        if self
+            .summary
+            .as_ref()
+            .is_some_and(|s| !s.is_preview && s.win_pct >= 99.5)
+        {
+            self.tech_suggestions = Some(Vec::new());
+            self.tech_cache_key = Some((generation, target_idx));
+            self.pending_tech_gen = None;
+            self.pending_tech_target = None;
+            return;
+        }
+        self.dispatch_tech_scan_internal(cards, sim_tx, sim_gen, true);
     }
 
     pub(crate) fn can_revert_tech(&self) -> bool {
@@ -1223,8 +1417,7 @@ impl SimulatorView {
     }
 
     pub(crate) fn close_tech_popout(&mut self) {
-        self.tech_suggestions = None;
-        self.pending_tech_gen = None;
+        self.tech_popout_open = false;
     }
 
     pub(crate) fn revert_tech(
@@ -1238,6 +1431,7 @@ impl SimulatorView {
             self.friendly = prev;
             reindex_positions(&mut self.friendly);
             self.applied_tech_idx = None;
+            self.tech_cache_key = None;
             self.optimize_result = None;
             self.is_order_optimal = false;
             self.showing_optimal = false;
@@ -1314,7 +1508,7 @@ impl SimulatorView {
             || self.order_anim.is_some()
             || self.pending_sim_req.is_some()
             || self.pending_opt_req.is_some()
-            || self.pending_tech_gen.is_some()
+            || (self.pending_tech_gen.is_some() && self.tech_popout_open)
             || self.pending_replay_req.is_some()
             || self.pending_refine_at.is_some()
             || self
@@ -1391,12 +1585,13 @@ impl SimulatorView {
         self.pending_sim_gen = None;
         self.pending_sim_req = None;
         self.pending_opt_req = None;
-        self.pending_tech_gen = None;
         self.pending_replay_req = None;
         self.pending_slot_sweep_gen = None;
         self.active_sim_gen = None;
         self.prev_summary_win_pct = None;
         self.last_win_delta = None;
+        self.clear_tech_state(false);
+        self.review_hydrated = !req.round.has_combat;
 
         let cap = if req.round.round >= 11 { 15 } else { 10 };
         let ru = current_lang() == Language::Ru;
@@ -1510,9 +1705,7 @@ impl SimulatorView {
         self.drag = None;
         self.order_anim = None;
         self.slot_deltas = None;
-        self.tech_suggestions = None;
-        self.pre_tech_friendly = None;
-        self.applied_tech_idx = None;
+        self.clear_tech_state(false);
         self.pre_opt_friendly = None;
         self.is_order_optimal = false;
         self.replay_steps = None;
@@ -1758,6 +1951,9 @@ impl SimulatorView {
             }
         }
 
+        self.review_hydrated = true;
+        let _ = sim_gen.fetch_add(1, Ordering::AcqRel);
+        self.clear_tech_state(false);
         match pending_action {
             Some(ReviewAction::BestOrder) => self.trigger_best_order(cards, sim_tx),
             Some(ReviewAction::TestTech) => self.trigger_tech_scan(cards, sim_tx, sim_gen),
@@ -1771,6 +1967,41 @@ impl SimulatorView {
             }
             Some(ReviewAction::Edit) | None => {}
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wrap_board_test_only(&mut self, minions: Vec<Minion>) -> Vec<SimMinion> {
+        self.wrap_board(minions)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_order_optimal_test_only(&mut self, can_revert: bool) {
+        self.is_order_optimal = true;
+        self.pre_opt_friendly = can_revert.then(|| self.friendly.clone());
+        self.optimize_result = can_revert.then(|| OptimizeOutcome {
+            best_order: (0..self.friendly.len()).collect(),
+            reordered_friendly: Vec::new(),
+            baseline_win_pct: 48.0,
+            delta_win_pct: 8.0,
+            delta_avg_dmg_taken: -0.7,
+            best_summary: SimSummary::default(),
+            note: String::new(),
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_tech_no_gains_test_only(&mut self, generation: u64) {
+        self.pre_tech_friendly = None;
+        self.tech_suggestions = Some(Vec::new());
+        self.tech_cache_key = Some((generation, self.pick_tech_target_idx()));
+        self.pending_tech_gen = None;
+        self.pending_tech_target = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_tech_applied_test_only(&mut self) {
+        self.pre_tech_friendly = Some(self.friendly.clone());
+        self.tech_popout_open = false;
     }
 
     #[cfg(test)]
@@ -2061,10 +2292,8 @@ impl SimulatorView {
         self.pending_sim_gen = None;
         self.slot_deltas = None;
         self.pending_slot_sweep_gen = None;
-        self.tech_suggestions = None;
-        self.pending_tech_gen = None;
-        self.pre_tech_friendly = None;
-        self.applied_tech_idx = None;
+        self.clear_tech_state(false);
+        self.review_hydrated = true;
         self.pre_opt_friendly = None;
         self.is_order_optimal = false;
         self.replay_steps = None;
@@ -2334,10 +2563,8 @@ impl SimulatorView {
         self.pending_sim_gen = None;
         self.slot_deltas = None;
         self.pending_slot_sweep_gen = None;
-        self.tech_suggestions = None;
-        self.pending_tech_gen = None;
-        self.pre_tech_friendly = None;
-        self.applied_tech_idx = None;
+        self.clear_tech_state(false);
+        self.review_hydrated = true;
         self.pre_opt_friendly = None;
         self.is_order_optimal = false;
         self.replay_steps = None;
@@ -2479,10 +2706,7 @@ impl SimulatorView {
         self.selected = None;
         self.optimize_result = None;
         self.pending_opt_req = None;
-        self.tech_suggestions = None;
-        self.pending_tech_gen = None;
-        self.pre_tech_friendly = None;
-        self.applied_tech_idx = None;
+        self.clear_tech_state(false);
         self.pre_opt_friendly = None;
         self.is_order_optimal = false;
         self.error_message = None;
@@ -2543,6 +2767,7 @@ impl SimulatorView {
                         self.drag = None;
                         self.slot_deltas = None;
                         self.pending_slot_sweep_gen = None;
+                        self.clear_tech_state(true);
                         self.order_anim = Some(OrderAnimState {
                             current: first,
                             remaining: rest.iter().copied().collect(),
@@ -2575,14 +2800,17 @@ impl SimulatorView {
             }
             SimOutput::TechScanResult {
                 generation,
-                target_idx: _,
+                target_idx,
                 suggestions,
             } => {
                 if self.pending_tech_gen == Some(generation)
+                    && self.pending_tech_target == Some(target_idx)
                     && generation == sim_gen.load(Ordering::Acquire)
                 {
                     self.pending_tech_gen = None;
+                    self.pending_tech_target = None;
                     self.tech_suggestions = Some(suggestions);
+                    self.tech_cache_key = Some((generation, target_idx));
                     self.applied_tech_idx = None;
                     self.error_message = None;
                 }
@@ -2590,6 +2818,7 @@ impl SimulatorView {
             SimOutput::TechScanCancelled { generation } => {
                 if self.pending_tech_gen == Some(generation) {
                     self.pending_tech_gen = None;
+                    self.pending_tech_target = None;
                 }
             }
             SimOutput::ReplayStepsResult {
@@ -2628,6 +2857,10 @@ impl SimulatorView {
         }
     }
 
+    pub(crate) fn set_season_15_preview_pool(&mut self, pool: Arc<Vec<PoolCard>>) {
+        self.sandbox_preview_pool = pool;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn show_sandbox(
         &mut self,
@@ -2641,6 +2874,7 @@ impl SimulatorView {
     ) -> bool {
         let mut back_clicked = false;
         let mut do_swap = false;
+        let mut rules_changed = false;
         let mut do_clear = false;
         let full = ui.available_rect_before_wrap();
         let pad_x = f32::from(super::theme::PAGE_PAD_X);
@@ -2702,6 +2936,27 @@ impl SimulatorView {
                     } else {
                         t("Library ▸", "Библиотека ▸")
                     };
+                    if hairline_action(ui, t("Season 15", "Сезон 15"), self.sandbox_season_15, true)
+                        .clicked()
+                    {
+                        self.sandbox_season_15 = !self.sandbox_season_15;
+                        rules_changed = true;
+                    }
+                    if self.sandbox_season_15 {
+                        ui.menu_button(t("Deities", "Божества"), |ui| {
+                            for (idx, label) in [t("You", "Вы"), t("Opponent", "Противник")]
+                                .into_iter()
+                                .enumerate()
+                            {
+                                rules_changed |= edit_sandbox_deity(
+                                    ui,
+                                    idx,
+                                    label,
+                                    &mut self.sandbox_deities[idx],
+                                );
+                            }
+                        });
+                    }
                     if hairline_action(ui, lib_lbl, *drawer_open, true).clicked() {
                         *drawer_open = !*drawer_open;
                     }
@@ -2723,13 +2978,20 @@ impl SimulatorView {
                 self.clear_sandbox(sim_gen);
             } else if do_swap {
                 self.swap_sides();
+                self.sandbox_deities.swap(0, 1);
                 self.mark_manual_edit(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen, true);
             }
 
+            if rules_changed && !do_clear && !do_swap {
+                self.mark_manual_edit(Some(ui.ctx()), assets.cards(), sim_tx, sim_gen, true);
+            }
             let scene_h = (inner.bottom() - ui.cursor().top()).max(220.0);
             let (scene_rect, _) =
                 ui.allocate_exact_size(Vec2::new(avail_w, scene_h), Sense::hover());
             let mut editing = true;
+            let preview_pool = (self.sandbox_season_15 && !self.sandbox_preview_pool.is_empty())
+                .then(|| Arc::clone(&self.sandbox_preview_pool));
+            let pool = preview_pool.as_deref().map_or(pool, Vec::as_slice);
             self.show_embedded_scene(
                 ui,
                 scene_rect,
@@ -3941,10 +4203,7 @@ impl SimulatorView {
         self.pending_opt_req = None;
         self.order_anim = None;
         self.is_order_optimal = false;
-        self.tech_suggestions = None;
-        self.pending_tech_gen = None;
-        self.pre_tech_friendly = None;
-        self.applied_tech_idx = None;
+        self.clear_tech_state(false);
         self.showing_optimal = false;
         self.has_edits = true;
         self.error_message = None;
@@ -3978,10 +4237,18 @@ impl SimulatorView {
             scenario.opponent.hero_health =
                 self.opponent_hp.saturating_add(self.opponent_armor).max(1);
             scenario.damage_cap = (self.damage_cap > 0).then_some(self.damage_cap);
-            scenario.friendly.minions =
-                compile_sim_board(&friendly_items, base.friendly_fighter, cards);
-            scenario.opponent.minions =
-                compile_sim_board(&opponent_items, base.opponent_fighter, cards);
+            scenario.friendly.minions = compile_sim_board(
+                &friendly_items,
+                base.friendly_fighter,
+                cards,
+                scenario.friendly.effects.season_15,
+            );
+            scenario.opponent.minions = compile_sim_board(
+                &opponent_items,
+                base.opponent_fighter,
+                cards,
+                scenario.opponent.effects.season_15,
+            );
             let (f_eff, o_eff) = recompute_effects_from_snapshot(
                 base.snapshot.as_ref(),
                 &base.friendly_base_modifiers,
@@ -3990,10 +4257,12 @@ impl SimulatorView {
                 &self.opponent_modifiers,
                 cards,
             );
-            if let Some(effects) = f_eff {
+            if let Some(mut effects) = f_eff {
+                effects.season_15 = scenario.friendly.effects.season_15;
                 scenario.friendly.effects = effects;
             }
-            if let Some(effects) = o_eff {
+            if let Some(mut effects) = o_eff {
+                effects.season_15 = scenario.opponent.effects.season_15;
                 scenario.opponent.effects = effects;
             }
             return (scenario, base.start_mode);
@@ -4007,7 +4276,7 @@ impl SimulatorView {
         for (i, m) in opponent_raw.iter_mut().enumerate() {
             m.position = i as u8 + 1;
         }
-        let scenario = super::models::build_scenario_from_ui(
+        let mut scenario = super::models::build_scenario_from_ui(
             &friendly_raw,
             &opponent_raw,
             self.friendly_tier,
@@ -4019,6 +4288,23 @@ impl SimulatorView {
             &self.opponent_modifiers,
             cards,
         );
+        if self.sandbox_season_15 {
+            for (idx, (warband, board)) in [
+                (&mut scenario.friendly, &friendly_raw),
+                (&mut scenario.opponent, &opponent_raw),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                warband.effects.season_15 = true;
+                warband.deity = self.sandbox_deities[idx];
+                for (unit, raw) in warband.minions.iter_mut().zip(board) {
+                    if let Some(id) = raw.card_id.as_deref() {
+                        bg_sim_core::apply_season_15_card_rules(id, unit);
+                    }
+                }
+            }
+        }
         (scenario, StartMode::PreCombat)
     }
 
@@ -4048,6 +4334,7 @@ impl SimulatorView {
         self.replay_step_idx = 0;
         self.pending_replay_req = None;
         self.pending_tech_gen = None;
+        self.pending_tech_target = None;
         self.pending_slot_sweep_gen = None;
         self.last_active_at = Some(Instant::now());
         if self.friendly.is_empty() || self.opponent.is_empty() {
@@ -4089,14 +4376,66 @@ impl SimulatorView {
         }
     }
 
+    fn is_partial_effect_simulated_in_warband(
+        card_id: &str,
+        warband: &bg_sim_core::Warband,
+        start_mode: StartMode,
+    ) -> bool {
+        let mut side_avenges = warband
+            .effects
+            .side_avenges
+            .iter()
+            .take(usize::from(warband.effects.side_avenge_len));
+        match card_id {
+            "TB_BaconShop_HP_069" => {
+                warband.effects.wingmen || start_mode == StartMode::FirstAttackSnapshot
+            }
+            "BG20_HERO_282p" => warband.effects.fragrant_phylactery.is_some(),
+            "BG23_HERO_201p" => {
+                warband.effects.tentacular.is_some() || start_mode == StartMode::FirstAttackSnapshot
+            }
+            "BG22_HERO_000p_Alt" => {
+                start_mode == StartMode::FirstAttackSnapshot
+                    || warband
+                        .space_queue
+                        .iter()
+                        .any(|s| matches!(s, bg_sim_core::SpaceSummon::LockAndLoadSaved { .. }))
+            }
+            "BG22_HERO_305p" => side_avenges.any(|a| {
+                a.as_ref().is_some_and(|sa| {
+                    matches!(
+                        sa.effect,
+                        bg_sim_core::SideAvengeEffect::SummonAttackingWhelp { .. }
+                    )
+                })
+            }),
+            "BG35_MagicItem_732" => {
+                !warband.soul_fermenter_minions.is_empty()
+                    || (start_mode == StartMode::PreCombat
+                        && warband
+                            .effects
+                            .start_effects
+                            .iter()
+                            .take(usize::from(warband.effects.start_effects_len))
+                            .any(|e| {
+                                matches!(e, Some(bg_sim_core::SideStartEffect::SoulFermenter))
+                            }))
+            }
+            _ => false,
+        }
+    }
+
     fn collect_manual_sim_partial_effects(
         &self,
+        scenario: &bg_sim_core::Scenario,
         start_mode: StartMode,
         cards: &[Card],
     ) -> (u32, Vec<String>) {
         let mut details = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let mut check_id = |side_label: &'static str, raw_id: &str| {
+        let mut check_id = |side_label: &'static str,
+                            warband: &bg_sim_core::Warband,
+                            raw_id: &str| {
             let Some(card) = find_card(cards, raw_id).or_else(|| {
                 let base = super::assets::base_card_id(raw_id);
                 (base != raw_id).then(|| find_card(cards, base)).flatten()
@@ -4104,10 +4443,15 @@ impl SimulatorView {
                 return;
             };
             let (sup, reason) = bg_sim_core::support::status(&card.id, &card.kind, &card.mechanics);
+            if sup == bg_sim_core::support::Support::Partial
+                && Self::is_partial_effect_simulated_in_warband(&card.id, warband, start_mode)
+            {
+                return;
+            }
             let partial = matches!(
                 sup,
                 bg_sim_core::support::Support::Partial | bg_sim_core::support::Support::Missing
-            ) || (start_mode == StartMode::FirstAttackSnapshot
+            ) || (start_mode == StartMode::PreCombat
                 && sup == bg_sim_core::support::Support::BeforeFirstAttack);
             if !partial {
                 return;
@@ -4120,9 +4464,10 @@ impl SimulatorView {
             let why = if reason.is_empty() {
                 match sup {
                     bg_sim_core::support::Support::Missing => t("not simulated", "не симулируется"),
-                    bg_sim_core::support::Support::BeforeFirstAttack => {
-                        t("needs start-of-combat snapshot", "нужен снимок начала боя")
-                    }
+                    bg_sim_core::support::Support::BeforeFirstAttack => t(
+                        "not simulated before first attack",
+                        "не симулируется до первой атаки",
+                    ),
                     _ => t("partially simulated", "частично симулируется"),
                 }
             } else {
@@ -4142,25 +4487,25 @@ impl SimulatorView {
 
         for item in &self.friendly {
             if let Some(cid) = item.minion.card_id.as_deref() {
-                check_id("Friendly", cid);
+                check_id("Friendly", &scenario.friendly, cid);
             }
         }
         for item in &self.opponent {
             if let Some(cid) = item.minion.card_id.as_deref() {
-                check_id("Opponent", cid);
+                check_id("Opponent", &scenario.opponent, cid);
             }
         }
         for cid in &self.friendly_modifiers {
-            check_id("Friendly", cid);
+            check_id("Friendly", &scenario.friendly, cid);
         }
         for cid in &self.opponent_modifiers {
-            check_id("Opponent", cid);
+            check_id("Opponent", &scenario.opponent, cid);
         }
         if let Some(hp) = self.friendly_hero_power.as_deref() {
-            check_id("Friendly", hp);
+            check_id("Friendly", &scenario.friendly, hp);
         }
         if let Some(hp) = self.opponent_hero_power.as_deref() {
-            check_id("Opponent", hp);
+            check_id("Opponent", &scenario.opponent, hp);
         }
         let count = details.len() as u32;
         (count, details)
@@ -4180,7 +4525,7 @@ impl SimulatorView {
         }
         let (scenario, start_mode) = self.build_scenario_and_mode(cards);
         let (partial_effects, partial_details) =
-            self.collect_manual_sim_partial_effects(start_mode, cards);
+            self.collect_manual_sim_partial_effects(&scenario, start_mode, cards);
         let request_id = self.alloc_request_id();
         if bump_seed {
             self.seed_counter = self.seed_counter.wrapping_add(1);
@@ -4243,7 +4588,13 @@ impl SimulatorView {
             .unwrap_or(0)
     }
 
-    fn dispatch_tech_scan(&mut self, cards: &[Card], sim_tx: &Sender<SimJob>, sim_gen: &AtomicU64) {
+    fn dispatch_tech_scan_internal(
+        &mut self,
+        cards: &[Card],
+        sim_tx: &Sender<SimJob>,
+        sim_gen: &AtomicU64,
+        low_priority: bool,
+    ) {
         if self.friendly.is_empty() || self.opponent.is_empty() {
             return;
         }
@@ -4254,8 +4605,11 @@ impl SimulatorView {
         self.seed_counter = self.seed_counter.wrapping_add(1);
         let seed = self.seed_counter;
 
-        self.last_active_at = Some(Instant::now());
+        if !low_priority {
+            self.last_active_at = Some(Instant::now());
+        }
         self.pending_tech_gen = Some(generation);
+        self.pending_tech_target = Some(target_idx);
         self.applied_tech_idx = None;
         let _ = sim_tx.send(SimJob::TechScan {
             generation,
@@ -4264,6 +4618,7 @@ impl SimulatorView {
             target_idx,
             baseline_win_pct,
             seed,
+            low_priority,
         });
     }
 
@@ -4458,23 +4813,12 @@ impl SimulatorView {
         if let Some(summary) = &self.summary {
             let odds = self.summary_to_combat_odds(summary, sim_running);
             let ru = current_lang() == Language::Ru;
-            let sims_word = if ru { "сим." } else { "sims" };
-            let trial_label = if summary.completed >= 1_000 {
-                let k = summary.completed as f32 / 1_000.0;
-                if (k - k.round()).abs() < 0.05 {
-                    format!("{:.0}k {sims_word}", k.round())
-                } else {
-                    format!("{k:.1}k {sims_word}")
-                }
+            let status_override = if sim_running {
+                t("Simulating…", "Симуляция…").to_owned()
+            } else if self.live_sync && self.live_match_available {
+                t("Current Combat", "Текущий бой").to_owned()
             } else {
-                format!("{} {sims_word}", summary.completed)
-            };
-            let status_override = if sim_running && !summary.is_preview {
-                t("refining…", "уточнение…").to_owned()
-            } else if sim_running {
-                format!("~{trial_label}")
-            } else {
-                trial_label
+                t("Simulated Combat", "Симуляция боя").to_owned()
             };
             let hud_out = ui
                 .vertical_centered(|ui| {
@@ -5320,6 +5664,18 @@ impl SimulatorView {
                 );
                 let display_minion = replay_unit_to_minion(idx, unit, orig_board);
                 assets.paint_sim_minion_token_in_rect(ui, token_rect, &display_minion, false);
+                if unit.shield_hits > 1 {
+                    let center = token_rect.min + Vec2::new(token_w * 0.24, token_h * 0.25);
+                    let painter = ui.painter();
+                    painter.circle_filled(center, 7.0, Color32::from_rgb(0x4d, 0x38, 0x13));
+                    painter.text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        unit.shield_hits,
+                        mono(10.0),
+                        Color32::from_rgb(0xff, 0xe0, 0x66),
+                    );
+                }
                 if step_data.active_attacker == Some((side_idx, idx)) {
                     SharedAssets::paint_token_highlight_ring(
                         ui.painter(),
@@ -6349,7 +6705,9 @@ impl SimulatorView {
 
         let solver_h = if !show_solver_footer {
             0.0_f32
-        } else if self.tech_suggestions.is_some() || self.pre_tech_friendly.is_some() {
+        } else if (self.tech_popout_open && self.tech_suggestions.is_some())
+            || self.pre_tech_friendly.is_some()
+        {
             168.0_f32
         } else if self.optimize_result.is_some()
             || self.pre_opt_friendly.is_some()
@@ -6993,9 +7351,11 @@ impl SimulatorView {
         pal: Palette,
     ) -> EditTrigger {
         let edit_mode = EditTrigger::None;
+        self.ensure_tech_precalc(assets.cards(), sim_tx, sim_gen, true);
         let opt_running = self.pending_opt_req.is_some();
         let opt_animating = self.order_anim.is_some();
-        let tech_running = self.pending_tech_gen.is_some();
+        let tech_state = self.tech_button_state(sim_gen);
+        let tech_running = matches!(tech_state, TechButtonState::ScanningForeground);
         let can_opt = self.friendly.len() >= 2
             && !self.opponent.is_empty()
             && !opt_running
@@ -7005,9 +7365,11 @@ impl SimulatorView {
         let can_tech = !self.friendly.is_empty()
             && !self.opponent.is_empty()
             && !tech_running
+            && !matches!(tech_state, TechButtonState::NoGains)
             && !opt_animating
             && self.replay_steps.is_none();
 
+        let btn_w = ((ui.available_width() - 8.0) * 0.5).max(80.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let opt_label = if opt_running {
@@ -7019,24 +7381,32 @@ impl SimulatorView {
             } else {
                 t("Optimize Order", "Лучший порядок")
             };
-            if tonal_action(ui, opt_label, false, can_opt, pal).clicked() {
+            if tonal_action_sized(ui, opt_label, false, can_opt, Some(btn_w), pal).clicked() {
                 self.dispatch_optimize_order(assets.cards(), sim_tx);
             }
-            let tech_label = if tech_running {
-                t("Scanning...", "Поиск...")
-            } else {
-                t("Test Tech", "Проверить тех")
+            let ru = current_lang() == Language::Ru;
+            let tech_label: String = match &tech_state {
+                TechButtonState::ScanningForeground => t("Scanning...", "Поиск...").to_owned(),
+                TechButtonState::HasGains { top_delta, .. } => {
+                    let pct = format_tech_gain_pct(*top_delta);
+                    if ru {
+                        format!("Тех {pct}")
+                    } else {
+                        format!("Test Tech {pct}")
+                    }
+                }
+                TechButtonState::NoGains => t("No tech gains", "Нет тех-плюса").to_owned(),
+                TechButtonState::Idle => t("Test Tech", "Проверить тех").to_owned(),
             };
-            if tonal_action(
-                ui,
-                tech_label,
-                self.tech_suggestions.is_some(),
-                can_tech,
-                pal,
-            )
-            .clicked()
+            let tech_accent = self.tech_popout_open && self.tech_suggestions.is_some();
+            if tonal_action_sized(ui, &tech_label, tech_accent, can_tech, Some(btn_w), pal)
+                .clicked()
             {
-                self.dispatch_tech_scan(assets.cards(), sim_tx, sim_gen);
+                if self.tech_popout_open {
+                    self.close_tech_popout();
+                } else {
+                    self.trigger_tech_scan(assets.cards(), sim_tx, sim_gen);
+                }
             }
         });
 
@@ -7137,7 +7507,9 @@ impl SimulatorView {
             }
         }
 
-        if self.tech_suggestions.is_some() || self.pre_tech_friendly.is_some() {
+        if (self.tech_popout_open && self.tech_suggestions.is_some())
+            || self.pre_tech_friendly.is_some()
+        {
             ui.add_space(6.0);
             let mut try_sug: Option<TechSuggestion> = None;
             let mut revert_tech = false;
@@ -7258,10 +7630,10 @@ fn tech_suggestion_preview_minion(
             .map(entry_from_card)
             .unwrap_or_else(|| {
                 let (tier, attack, health, kws): (u8, i32, i32, &[&str]) = match cid.as_str() {
-                    "BG23_318" => (6, 2, 5, &["DEATHRATTLE"]),
-                    "BGS_131" => (1, 1, 3, &["VENOMOUS"]),
-                    "BG25_016" => (3, 4, 4, &["DIVINE_SHIELD", "WINDFURY", "BACON_RALLY"]),
-                    "BG36_620" => (5, 10, 4, &["TAUNT"]),
+                    "BG23_318" => (5, 6, 2, &["DEATHRATTLE"]),
+                    "BGS_131" => (3, 1, 1, &["VENOMOUS"]),
+                    "BG25_016" => (4, 3, 4, &["DIVINE_SHIELD", "WINDFURY", "BACON_RALLY"]),
+                    "BG36_620" => (4, 5, 10, &["TAUNT"]),
                     _ => (4, 1, 1, &[]),
                 };
                 MinionEntry {
@@ -7464,6 +7836,14 @@ fn scrub_u16_token(
     false
 }
 
+pub(crate) fn format_tech_gain_pct(delta: f32) -> String {
+    if delta < 1.0 {
+        format!("+{delta:.1}%")
+    } else {
+        format!("+{delta:.0}%")
+    }
+}
+
 fn tonal_action(
     ui: &mut egui::Ui,
     label: &str,
@@ -7471,11 +7851,22 @@ fn tonal_action(
     enabled: bool,
     pal: Palette,
 ) -> Response {
+    tonal_action_sized(ui, label, accent, enabled, None, pal)
+}
+
+fn tonal_action_sized(
+    ui: &mut egui::Ui,
+    label: &str,
+    accent: bool,
+    enabled: bool,
+    min_width: Option<f32>,
+    pal: Palette,
+) -> Response {
     let font = mono(TYPE_EYEBROW);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), pal.text_primary);
-    let size = Vec2::new(galley.size().x + 14.0, 24.0);
+    let size = Vec2::new((galley.size().x + 14.0).max(min_width.unwrap_or(0.0)), 24.0);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -7972,6 +8363,7 @@ fn keyword_to_tag(kw: Keyword) -> Option<&'static str> {
         Keyword::Poisonous => Some("POISONOUS"),
         Keyword::Windfury => Some("WINDFURY"),
         Keyword::Stealth => Some("STEALTH"),
+        Keyword::Resilient => Some("RESILIENT"),
         Keyword::Cleave => Some("CLEAVE"),
         Keyword::TorethShield | Keyword::ImmuneWhileAttacking => None,
     }
@@ -7987,6 +8379,7 @@ fn sync_editable_keywords(sim: &mut bg_sim_core::Minion, ui_keywords: &[String])
         ("WINDFURY", Keyword::Windfury),
         ("CLEAVE", Keyword::Cleave),
         ("STEALTH", Keyword::Stealth),
+        ("RESILIENT", Keyword::Resilient),
     ];
     for &(tag, kw) in MAP {
         let present = ui_keywords.iter().any(|k| k == tag);
@@ -8005,6 +8398,7 @@ fn compile_sim_board(
     items: &[SimMinion],
     side_fighter: Fighter,
     cards: &[Card],
+    season_15: bool,
 ) -> Vec<bg_sim_core::Minion> {
     items
         .iter()
@@ -8030,7 +8424,11 @@ fn compile_sim_board(
                 }
                 sim
             } else {
-                compile_single_ui_minion(&item.minion, idx, side_fighter, cards)
+                let mut sim = compile_single_ui_minion(&item.minion, idx, side_fighter, cards);
+                if season_15 && let Some(id) = item.minion.card_id.as_deref() {
+                    bg_sim_core::apply_season_15_card_rules(id, &mut sim);
+                }
+                sim
             }
         })
         .collect()
@@ -8119,6 +8517,17 @@ mod tests {
     use super::*;
     use bg_state_engine::{CombatSetup, CombatStart};
     use std::sync::{Arc, mpsc::channel};
+
+    #[test]
+    fn resilient_roundtrips_through_simulator_keyboard_and_snapshot_labels() {
+        let mut minion = bg_sim_core::Minion::default();
+        sync_editable_keywords(&mut minion, &["RESILIENT".into(), "STEALTH".into()]);
+        assert!(minion.keywords.contains(&Keyword::Resilient));
+        assert!(minion.keywords.contains(&Keyword::Stealth));
+        assert_eq!(keyword_to_tag(Keyword::Resilient), Some("RESILIENT"));
+        sync_editable_keywords(&mut minion, &[]);
+        assert!(!minion.keywords.contains(&Keyword::Resilient));
+    }
 
     fn test_cards() -> Vec<Card> {
         vec![
@@ -8323,6 +8732,7 @@ mod tests {
             start: Some(start),
             combat_resolved: true,
             lookahead_revision: 0,
+            estimated_combat_secs: None,
         };
         OpenSimRequest {
             hero: "Forest Lord Cenarius".to_owned(),
@@ -8754,6 +9164,72 @@ mod tests {
         sim.mark_manual_edit(None, &[], &sim_tx, &sim_gen, true);
         assert!(!sim.is_order_optimal);
         assert!(sim.optimize_result.is_none());
+    }
+
+    #[test]
+    fn season_15_gallery_uses_verified_rotation_and_printed_values() {
+        use crate::hdt_overlay::pool::{build_pool_from_cards, build_season_15_preview_pool};
+
+        let cards: Vec<_> = bg_card_db::import_with_text_slice(include_bytes!(
+            "../../../assets/cards_snapshot.json"
+        ))
+        .unwrap()
+        .into_iter()
+        .map(|(card, _)| card)
+        .collect();
+        let texts = HashMap::new();
+        let live_pool = build_pool_from_cards(&cards, &texts);
+        let preview = build_season_15_preview_pool(&cards, &texts);
+        assert!(
+            !live_pool
+                .iter()
+                .any(|card| card.name == "Relentless Deflector")
+        );
+        assert!(
+            !preview
+                .iter()
+                .any(|card| card.name == "Relentless Deflector")
+        );
+        assert!(live_pool.iter().any(|card| card.id == "BGS_078"));
+        assert!(live_pool.iter().any(|card| card.id == "BG37_005"));
+        assert!(
+            preview
+                .iter()
+                .any(|card| card.id == "BG35_149" && card.is_spell)
+        );
+        let macaw = preview.iter().find(|card| card.id == "BGS_078").unwrap();
+        assert_eq!((macaw.tier, macaw.attack, macaw.health), (3, 4, 3));
+        assert_eq!((macaw.golden_attack, macaw.golden_health), (8, 6));
+
+        let mut sim = SimulatorView {
+            sandbox_season_15: true,
+            ..SimulatorView::default()
+        };
+        assert!(sim.apply_gallery_insert(
+            Side::Friendly,
+            0,
+            &payload_from_pool_card(macaw),
+            true,
+            &cards,
+        ));
+        sim.friendly[0].minion.health = Some(15);
+        let (scenario, _) = sim.build_scenario_and_mode(&cards);
+        let unit = &scenario.friendly.minions[0];
+        assert_eq!((unit.tier, unit.attack, unit.health), (3, 8, 15));
+        assert_eq!(unit.base_health, Some(6));
+
+        let mut updated = cards;
+        let gunner = updated
+            .iter_mut()
+            .find(|card| card.id == "BG31_149")
+            .unwrap();
+        gunner.health = Some(2);
+        let updated_pool = build_pool_from_cards(&updated, &texts);
+        let gunner = updated_pool
+            .iter()
+            .find(|card| card.id == "BG31_149")
+            .unwrap();
+        assert_eq!(gunner.health, 2);
     }
 
     #[test]
@@ -10182,6 +10658,7 @@ mod tests {
             new_win_pct: 51.6,
         };
         sim.tech_suggestions = Some(vec![leeroy.clone(), spore.clone()]);
+        sim.tech_popout_open = true;
 
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
         let anchor = Rect::from_min_size(Pos2::new(112.0, 660.0), Vec2::new(76.0, 22.0));
@@ -10239,5 +10716,283 @@ mod tests {
             .collect();
         assert_eq!(restored_cards, orig_cards);
         assert!(sim.pre_tech_friendly.is_none());
+    }
+
+    #[test]
+    fn tech_precalc_stays_closed_until_clicked_and_caches_per_target() {
+        let ctx = egui::Context::default();
+        let cards = Arc::new(test_cards());
+        let mut assets = SharedAssets::new(ctx.clone(), cards.clone(), Arc::new(HashMap::new()));
+        let (sim_tx, sim_rx) = channel();
+        let sim_gen = AtomicU64::new(1);
+
+        let mut sim = SimulatorView::default();
+        sim.load_round(make_beetle_round_request(), &cards, &sim_tx, &sim_gen);
+        // Drain initial ManualSim jobs scheduled by load_round
+        while sim_rx.try_recv().is_ok() {}
+        sim.pending_sim_req = None;
+        sim.summary = Some(SimSummary {
+            completed: 1_000,
+            win_pct: 52.0,
+            ..SimSummary::default()
+        });
+
+        let cur_gen = sim_gen.load(Ordering::Acquire);
+        sim.ensure_tech_precalc(&cards, &sim_tx, &sim_gen, true);
+        let (job_gen, job_target, job_low_prio) = match sim_rx.try_recv().expect("precalc TechScan")
+        {
+            SimJob::TechScan {
+                generation,
+                target_idx,
+                low_priority,
+                ..
+            } => (generation, target_idx, low_priority),
+            _ => panic!("expected SimJob::TechScan"),
+        };
+        assert_eq!(job_gen, cur_gen);
+        assert!(job_low_prio, "precalc scan must run at low priority");
+        assert!(!sim.is_tech_popout_open());
+
+        // Calling ensure_tech_precalc again while in-flight must not enqueue a second job
+        sim.ensure_tech_precalc(&cards, &sim_tx, &sim_gen, true);
+        assert!(sim_rx.try_recv().is_err());
+
+        let sug = TechSuggestion {
+            label: "Leeroy the Reckless".to_owned(),
+            card_id: Some("BG23_318".to_owned()),
+            add_keyword: None,
+            slot: 0,
+            target_idx: job_target,
+            delta_win_pct: 4.2,
+            new_win_pct: 56.2,
+        };
+        sim.handle_sim_output(
+            SimOutput::TechScanResult {
+                generation: job_gen,
+                target_idx: job_target,
+                suggestions: vec![sug],
+            },
+            &sim_gen,
+        );
+        // Precalculated result must stay quiet (popout closed) while button reports gain
+        assert!(!sim.is_tech_popout_open());
+        assert_eq!(
+            sim.tech_button_state(&sim_gen),
+            TechButtonState::HasGains {
+                count: 1,
+                top_delta: 4.2,
+                top_label: "Leeroy the Reckless".to_owned(),
+            }
+        );
+
+        let anchor = Rect::from_min_size(Pos2::new(112.0, 660.0), Vec2::new(76.0, 22.0));
+        let mut pop_before_click = None;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pop_before_click = sim.show_tech_token_popout(
+                        ui,
+                        anchor,
+                        &mut assets,
+                        &sim_tx,
+                        &sim_gen,
+                        Palette::of(ctx),
+                    );
+                });
+            },
+        );
+        assert!(pop_before_click.is_none());
+
+        // Clicking opens instantly using cache with zero extra SimJobs
+        sim.trigger_tech_scan(&cards, &sim_tx, &sim_gen);
+        assert!(sim.is_tech_popout_open());
+        assert!(sim_rx.try_recv().is_err());
+
+        // Closing popout keeps cached precalculation intact
+        sim.close_tech_popout();
+        assert!(!sim.is_tech_popout_open());
+        assert!(matches!(
+            sim.tech_button_state(&sim_gen),
+            TechButtonState::HasGains { .. }
+        ));
+
+        // Selecting a different target minion invalidates cache and scans the new target
+        let other_idx = if job_target == 0 { 1 } else { 0 };
+        sim.selected = Some((Side::Friendly, sim.friendly[other_idx].id));
+        assert_eq!(sim.tech_button_state(&sim_gen), TechButtonState::Idle);
+        sim.ensure_tech_precalc(&cards, &sim_tx, &sim_gen, true);
+        match sim_rx.try_recv().expect("scan for newly selected target") {
+            SimJob::TechScan {
+                target_idx,
+                low_priority,
+                ..
+            } => {
+                assert_eq!(target_idx, other_idx);
+                assert!(low_priority);
+            }
+            _ => panic!("expected SimJob::TechScan"),
+        }
+    }
+
+    #[test]
+    fn tech_precalc_short_circuits_at_high_winrate_with_zero_jobs() {
+        let cards = test_cards();
+        let (sim_tx, sim_rx) = channel();
+        let sim_gen = AtomicU64::new(1);
+
+        let mut sim = SimulatorView::default();
+        sim.load_round(make_beetle_round_request(), &cards, &sim_tx, &sim_gen);
+        while sim_rx.try_recv().is_ok() {}
+        sim.pending_sim_req = None;
+        sim.summary = Some(SimSummary {
+            completed: 1_000,
+            win_pct: 99.6,
+            ..SimSummary::default()
+        });
+
+        sim.ensure_tech_precalc(&cards, &sim_tx, &sim_gen, true);
+        assert!(
+            sim_rx.try_recv().is_err(),
+            "winrate >= 99.5% must short-circuit without dispatching SimJob::TechScan"
+        );
+        assert!(!sim.is_tech_popout_open());
+        assert_eq!(sim.tech_button_state(&sim_gen), TechButtonState::NoGains);
+    }
+
+    #[test]
+    fn manual_sim_partial_effects_checks_compiled_warband_and_polarity() {
+        let mk_card = |id: &str, name: &str, kind: &str| Card {
+            dbf_id: 1,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            tier: None,
+            cost: None,
+            attack: None,
+            health: None,
+            pool_minion: false,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: Vec::new(),
+            mechanics: Vec::new(),
+        };
+        let cards = vec![
+            mk_card("TB_BaconShop_HP_069", "Wingmen", "HERO_POWER"),
+            mk_card("BG20_HERO_282p", "Fragrant Phylactery", "HERO_POWER"),
+            mk_card("BG22_HERO_305p", "Broodmother", "HERO_POWER"),
+            mk_card(
+                "BG35_MagicItem_732",
+                "Soul Fermenter",
+                "BATTLEGROUND_TRINKET",
+            ),
+            mk_card("BG22_HERO_000p", "Deadeye", "HERO_POWER"),
+        ];
+
+        let mut sim = SimulatorView::default();
+        let (sim_tx, _sim_rx) = channel();
+        let sim_gen = AtomicU64::new(1);
+        sim.load_round(make_beetle_round_request(), &cards, &sim_tx, &sim_gen);
+        sim.opponent_hero_power = Some("TB_BaconShop_HP_069".to_owned());
+
+        let (mut scenario, _) = sim.build_scenario_and_mode(&cards);
+
+        // 1. Wingmen: suppressed when compiled into scenario.opponent.effects.wingmen, warned otherwise
+        scenario.opponent.effects.wingmen = true;
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards),
+            (0, Vec::new())
+        );
+        scenario.opponent.effects.wingmen = false;
+        let (cnt, details) =
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards);
+        assert_eq!(cnt, 1);
+        assert!(details[0].contains("Opponent Wingmen"));
+
+        // 2. Fragrant Phylactery, Broodmother, and Soul Fermenter
+        sim.opponent_hero_power = None;
+        sim.friendly_hero_power = Some("BG20_HERO_282p".to_owned());
+        scenario.friendly.effects.fragrant_phylactery =
+            Some(bg_sim_core::FragrantPhylactery::LowestAttack);
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards)
+                .0,
+            0
+        );
+        scenario.friendly.effects.fragrant_phylactery = None;
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards)
+                .0,
+            1
+        );
+
+        sim.friendly_hero_power = Some("BG22_HERO_305p".to_owned());
+        scenario.friendly.effects.side_avenges[0] = Some(bg_sim_core::SideAvenge {
+            deaths: std::num::NonZeroU8::new(4).unwrap(),
+            effect: bg_sim_core::SideAvengeEffect::SummonAttackingWhelp {
+                attack: 2,
+                health: 2,
+                step_attack: 0,
+                step_health: 0,
+            },
+        });
+        scenario.friendly.effects.side_avenge_len = 1;
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards)
+                .0,
+            0
+        );
+        scenario.friendly.effects.side_avenge_len = 0;
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards)
+                .0,
+            1
+        );
+
+        sim.friendly_hero_power = None;
+        sim.friendly_modifiers = vec!["BG35_MagicItem_732".to_owned()];
+        scenario.friendly.effects.start_effects[0] =
+            Some(bg_sim_core::SideStartEffect::SoulFermenter);
+        scenario.friendly.effects.start_effects_len = 1;
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards)
+                .0,
+            0
+        );
+        // In FirstAttackSnapshot mode, Soul Fermenter needs carryover stored minions
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(
+                &scenario,
+                StartMode::FirstAttackSnapshot,
+                &cards
+            )
+            .0,
+            1
+        );
+
+        // 3. BeforeFirstAttack polarity: simulated on FirstAttackSnapshot, warned on PreCombat
+        sim.friendly_modifiers.clear();
+        sim.opponent_hero_power = Some("BG22_HERO_000p".to_owned());
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(
+                &scenario,
+                StartMode::FirstAttackSnapshot,
+                &cards
+            )
+            .0,
+            0
+        );
+        assert_eq!(
+            sim.collect_manual_sim_partial_effects(&scenario, StartMode::PreCombat, &cards)
+                .0,
+            1
+        );
     }
 }

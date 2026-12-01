@@ -19,6 +19,7 @@ const KEYWORDS: [(Keyword, &str); 9] = [
     (Keyword::Poisonous, "Poisonous"),
     (Keyword::Windfury, "Windfury"),
     (Keyword::Stealth, "Stealth"),
+    (Keyword::Resilient, "Resilient"),
     (Keyword::Cleave, "Cleave"),
     (Keyword::ImmuneWhileAttacking, "Immune while attacking"),
 ];

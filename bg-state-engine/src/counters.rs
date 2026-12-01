@@ -33,6 +33,15 @@ pub struct LiveBgCounterState {
     pub board_entities: Vec<BoardCounterEntity>,
     /// Card IDs currently in the local player's hand.
     pub hand_card_ids: Vec<String>,
+    /// Card ID of the local player's active in-play Hero Power.
+    #[serde(default)]
+    pub local_hero_power_card_id: Option<String>,
+    /// Card IDs currently offered in Bob's Tavern shop (Recruit phase only).
+    #[serde(default)]
+    pub shop_card_ids: Vec<String>,
+    /// Card IDs currently offered in an active local Discover / Choice modal.
+    #[serde(default)]
+    pub choice_card_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

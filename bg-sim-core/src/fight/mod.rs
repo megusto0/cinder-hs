@@ -28,6 +28,7 @@ const MAX_HAND_SIZE: usize = 10;
 
 #[derive(Clone, Copy)]
 enum CombatSpell {
+    GoldrinnBlessing,
     ShinyRing,
     ChefsChoice { target: usize },
     MightyDragonbreath,
@@ -270,7 +271,7 @@ impl Board {
         attack: i32,
         health: i32,
         templates: &[UnitTemplate],
-    ) -> (i32, i32) {
+    ) -> (i32, i32, bool) {
         let (attack, health) = if self.should_double_combat_stats(target, templates) {
             (
                 if attack > 0 {
@@ -287,17 +288,21 @@ impl Board {
         } else {
             (attack, health)
         };
-        self.slots[target].add_stats(attack, health);
-        (attack, health)
+        let threshold_shield = self.slots[target].add_stats(attack, health);
+        (attack, health, threshold_shield)
     }
 
     fn grant_stats(&mut self, target: usize, attack: i32, health: i32, templates: &[UnitTemplate]) {
         if target >= self.len() || (attack == 0 && health == 0) {
             return;
         }
-        let (attack, health) = self.add_stats_with_doubler(target, attack, health, templates);
+        let (attack, health, threshold_shield) =
+            self.add_stats_with_doubler(target, attack, health, templates);
         if (attack > 0 || health > 0) && (self.active_hooks & hooks::ALLY_STAT_GAIN) != 0 {
             self.notify_stat_gain(target, attack, health, true, templates);
+        }
+        if threshold_shield && (self.active_hooks & hooks::BONUS_KEYWORD_GAINED) != 0 {
+            self.notify_bonus_keyword_gained(templates, None, 0);
         }
     }
 
@@ -312,6 +317,16 @@ impl Board {
         let len = self.len();
         if target >= len || (!allow_secondary && health <= 0 && attack <= 0) {
             return;
+        }
+        if let Some(OnAllyStatGainEffect::SelfStatsToDeity { multiplier }) =
+            self.slots[target].tpl(templates).on_ally_stat_gain
+        {
+            let mult = i32::from(multiplier.get());
+            self.buff_deity_stat_delta(
+                attack.max(0).saturating_mul(mult),
+                health.max(0).saturating_mul(mult),
+                templates,
+            );
         }
         let target_is_all = self.slots[target].tribes & Tribe::All.bit() != 0;
         let mut attacker_health_bonus = 0_i32;
@@ -359,14 +374,17 @@ impl Board {
             }
         }
         if attacker_health_bonus > 0 {
-            let (_, gained_hp) =
+            let (_, gained_hp, _) =
                 self.add_stats_with_doubler(target, 0, attacker_health_bonus, templates);
             if allow_secondary && gained_hp > 0 {
                 self.notify_stat_gain(target, 0, gained_hp, false, templates);
             }
         }
         for &(idx, a, h) in &gains[..gain_len] {
-            let (_, gained_hp) = self.add_stats_with_doubler(idx, a, h, templates);
+            let (_, gained_hp, gained_shield) = self.add_stats_with_doubler(idx, a, h, templates);
+            if gained_shield {
+                self.notify_bonus_keyword_gained(templates, None, 0);
+            }
             if allow_secondary && gained_hp > 0 {
                 self.notify_stat_gain(idx, 0, gained_hp, false, templates);
             }
@@ -398,16 +416,20 @@ impl Board {
     }
 
     fn buff_deity_stats(&mut self, attack: u16, health: u16, templates: &[UnitTemplate]) {
+        self.buff_deity_stat_delta(i32::from(attack), i32::from(health), templates);
+    }
+
+    fn buff_deity_stat_delta(&mut self, attack: i32, health: i32, templates: &[UnitTemplate]) {
         if attack == 0 && health == 0 {
             return;
         }
         if !self.bbit(bbits::DEITY_AWAKENED) && self.deity_packed != 0 {
-            self.deity_attack = self.deity_attack.saturating_add(i32::from(attack));
-            self.deity_health = self.deity_health.saturating_add(i32::from(health));
+            self.deity_attack = self.deity_attack.saturating_add(attack);
+            self.deity_health = self.deity_health.saturating_add(health);
         }
         for idx in 0..self.len() {
             if !self.slots[idx].is_dead() && self.slots[idx].deity().is_some() {
-                self.grant_stats(idx, i32::from(attack), i32::from(health), templates);
+                self.grant_stats(idx, attack, health, templates);
             }
         }
     }
@@ -597,6 +619,23 @@ impl Board {
         }
     }
 
+    fn improve_beasts_wherever(&mut self, attack: i32, health: i32, templates: &[UnitTemplate]) {
+        self.beast_aura_attack = self.beast_aura_attack.saturating_add(attack);
+        self.beast_aura_health = self.beast_aura_health.saturating_add(health);
+        self.beast_aura_in_hand.0 = self.beast_aura_in_hand.0.saturating_add(attack);
+        self.beast_aura_in_hand.1 = self.beast_aura_in_hand.1.saturating_add(health);
+        for index in 0..self.len() {
+            if !self.slots[index].is_dead() && self.slots[index].is_tribe(Tribe::Beast) {
+                self.grant_stats(index, attack, health, templates);
+            }
+        }
+        for index in 0..usize::from(self.hand_len) {
+            if self.hand[index].is_tribe(Tribe::Beast) {
+                self.grant_hand_stats(index, attack, health, templates);
+            }
+        }
+    }
+
     fn improve_tavern_spells(&mut self, attack: u16, health: u16) {
         self.tavern_spell_bonus.0 = self.tavern_spell_bonus.0.saturating_add(attack);
         self.tavern_spell_bonus.1 = self.tavern_spell_bonus.1.saturating_add(health);
@@ -659,7 +698,7 @@ impl Board {
                 attack: atk,
                 reborn_attack: atk,
                 health: hp,
-                tier: 2,
+                tier_and_dr_len: 2,
                 tribes: Tribe::Mech.bit(),
                 template: TPL_VOLUMIZER,
                 ..Unit::default()
@@ -681,7 +720,7 @@ impl Board {
                 attack: atk,
                 reborn_attack: atk,
                 health: hp,
-                tier: 3,
+                tier_and_dr_len: 3,
                 tribes: Tribe::Dragon.bit(),
                 template: TPL_CHROMADRAKE,
                 ..Unit::default()
@@ -692,7 +731,7 @@ impl Board {
 
     fn gain_random_tier6(&mut self, count: u8, pools: CombatPools<'_>, random: &mut TrialRandom) {
         for _ in 0..count {
-            if let Some(unit) = pick_pool_unit(pools.shop, |u| u.tier == 6, random) {
+            if let Some(unit) = pick_pool_unit(pools.shop, |u| u.tier() == 6, random) {
                 let unit = self.prepare_pool_unit(unit, pools.templates);
                 self.add_to_hand(unit, pools);
             }
@@ -755,7 +794,9 @@ impl Board {
             CombatSpell::ChefsChoice { target } | CombatSpell::ShiftingTide { target } => {
                 Some(target)
             }
-            CombatSpell::ShinyRing | CombatSpell::MightyDragonbreath => None,
+            CombatSpell::GoldrinnBlessing
+            | CombatSpell::ShinyRing
+            | CombatSpell::MightyDragonbreath => None,
         };
         let (board_extra, targeted_extra) = if (self.active_hooks & hooks::SPELL_AURA_OR_EXTRA) != 0
         {
@@ -812,6 +853,13 @@ impl Board {
 
             let bonus = self.live_tavern_spell_bonus(templates);
             match spell {
+                CombatSpell::GoldrinnBlessing => {
+                    self.improve_beasts_wherever(
+                        1_i32.saturating_add(bonus.0),
+                        1_i32.saturating_add(bonus.1),
+                        templates,
+                    );
+                }
                 CombatSpell::ShinyRing => {
                     let atk = 1_i32.saturating_add(bonus.0);
                     let hp = 1_i32.saturating_add(bonus.1);
@@ -887,6 +935,20 @@ impl Board {
                         continue;
                     }
                     match self.slots[pos].tpl(templates).on_tavern_spell_cast {
+                        Some(OnTavernSpellEffect::BuffPirates { attack, health }) => {
+                            for index in 0..self.len() {
+                                if !self.slots[index].is_dead()
+                                    && self.slots[index].is_tribe(Tribe::Pirate)
+                                {
+                                    self.grant_stats(
+                                        index,
+                                        i32::from(attack),
+                                        i32::from(health),
+                                        templates,
+                                    );
+                                }
+                            }
+                        }
                         Some(OnTavernSpellEffect::BuffWarband {
                             attack,
                             health,
@@ -1083,7 +1145,7 @@ impl Board {
             attack: atk,
             reborn_attack: atk,
             health: hp,
-            tier: 2,
+            tier_and_dr_len: 2,
             tribes: Tribe::Mech.bit(),
             template: if golden {
                 TPL_AUTOMATON_GOLDEN
@@ -1192,6 +1254,9 @@ impl Board {
         let static_effects = pools.static_effects[usize::from(self.side_index)];
         let templates = pools.templates;
         self.apply_tribe_auras(&mut unit, static_effects, templates);
+        if self.beast_aura_in_hand != (0, 0) && unit.is_tribe(Tribe::Beast) {
+            unit.add_stats(self.beast_aura_in_hand.0, self.beast_aura_in_hand.1);
+        }
         self.hand[idx] = unit;
         self.hand_owners[idx] = owner_serial;
         self.hand_len += 1;
@@ -1273,7 +1338,7 @@ impl Board {
             attack: atk,
             reborn_attack: atk,
             health: hp,
-            tier: 5,
+            tier_and_dr_len: 5,
             tribes: Tribe::Elemental.bit(),
             ..Unit::default()
         }
@@ -1285,7 +1350,7 @@ impl Board {
             attack: atk,
             reborn_attack: atk,
             health: hp,
-            tier: 1,
+            tier_and_dr_len: 1,
             tribes: Tribe::Pirate.bit(),
             ..Unit::default()
         };
@@ -1345,6 +1410,60 @@ impl Board {
         let templates = pools.templates;
         let static_effects = pools.static_effects[usize::from(self.side_index)];
         if self.len() == MAX_BOARD_SIZE {
+            if unit.is_tribe(Tribe::Undead) && (self.active_hooks & hooks::SUMMON) != 0 {
+                for index in 0..self.len() {
+                    if !self.slots[index].is_dead()
+                        && let Some(OnSummonEffect::BuffSelfOnUndeadSummon { scale }) =
+                            self.slots[index].tpl(templates).on_summon
+                    {
+                        let gain = 6 * i32::from(scale.get());
+                        self.grant_stats(index, gain, gain, templates);
+                    }
+                }
+            }
+            if (self.active_hooks & hooks::EXCESS_SUMMON) != 0 {
+                for index in 0..self.len() {
+                    if self.slots[index].is_dead() {
+                        continue;
+                    }
+                    match self.slots[index].tpl(templates).on_excess_summon {
+                        Some(crate::OnExcessSummonEffect::BuffWarband { attack, health }) => {
+                            for pos in 0..self.len() {
+                                if !self.slots[pos].is_dead() {
+                                    self.grant_stats(
+                                        pos,
+                                        i32::from(attack),
+                                        i32::from(health),
+                                        templates,
+                                    );
+                                }
+                            }
+                        }
+                        Some(crate::OnExcessSummonEffect::BuffHighestHealthAlly {
+                            attack,
+                            health,
+                        }) => {
+                            if let Some(pos) = self.slots[..self.len()]
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, target)| !target.is_dead())
+                                .max_by_key(|(idx, target)| {
+                                    (target.health, std::cmp::Reverse(*idx))
+                                })
+                                .map(|(idx, _)| idx)
+                            {
+                                self.grant_stats(
+                                    pos,
+                                    i32::from(attack),
+                                    i32::from(health),
+                                    templates,
+                                );
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
             let overflow_atk = static_effects.overflow_attack_buff;
             if overflow_atk > 0 {
                 for idx in 0..self.len() {
@@ -1405,6 +1524,27 @@ impl Board {
                 }
             }
         }
+        if unit.is_tribe(Tribe::Aberration) && self.active_hooks & hooks::SUMMON != 0 {
+            for index in 0..self.len() {
+                if self.slots[index].is_dead() {
+                    continue;
+                }
+                match self.slots[index].tpl(templates).on_summon {
+                    Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
+                        base,
+                        per_discard,
+                    }) => {
+                        let bonus = scaled_stat(base, per_discard, self.discarded_this_game);
+                        unit.add_stats(bonus, 0);
+                    }
+                    Some(OnSummonEffect::BuffSelfAndDeityOnAberration { attack, health }) => {
+                        self.grant_stats(index, i32::from(attack), i32::from(health), templates);
+                        self.buff_deity_stats(attack, health, templates);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let unit_is_automaton = unit.tpl(templates).is_automaton;
         if unit_is_automaton {
             self.automaton_count = self.automaton_count.saturating_add(1);
@@ -1427,7 +1567,7 @@ impl Board {
         }
         let inserted = self.insert_raw(position, unit, templates)?;
         let summoned_serial = self.slots[inserted].serial;
-        let summoned_tier = self.slots[inserted].tier;
+        let summoned_tier = self.slots[inserted].tier();
         let summoned_is_whelp = self.slots[inserted].tpl(templates).is_whelp;
         if summoned_is_whelp && (self.active_hooks & hooks::SUMMON) != 0 {
             for idx in 0..self.len() {
@@ -1449,19 +1589,49 @@ impl Board {
             }
         }
         if static_effects.bassgill_portrait && self.slots[inserted].is_tribe(Tribe::Murloc) {
-            self.slots[inserted].grant_divine_shield();
+            self.grant_bonus_keyword_depth(inserted, Keyword::DivineShield, templates, None, 0);
         }
         if static_effects.blingtron_sunglasses && self.slots[inserted].is_tribe(Tribe::Mech) {
             if !self.slots[inserted].has(Keyword::DivineShield, templates) {
-                self.slots[inserted].grant_divine_shield();
+                self.grant_bonus_keyword_depth(inserted, Keyword::DivineShield, templates, None, 0);
             } else {
                 let len = self.len();
-                if let Some(target) = self.slots[..len].iter_mut().find(|u| {
+                if let Some(pos) = self.slots[..len].iter().position(|u| {
                     !u.is_dead()
                         && u.is_tribe(Tribe::Mech)
                         && !u.has(Keyword::DivineShield, templates)
                 }) {
-                    target.grant_divine_shield();
+                    self.grant_bonus_keyword_depth(pos, Keyword::DivineShield, templates, None, 0);
+                }
+            }
+        }
+        if self.slots[inserted].is_tribe(Tribe::Undead) && (self.active_hooks & hooks::SUMMON) != 0
+        {
+            for index in 0..self.len() {
+                if !self.slots[index].is_dead()
+                    && let Some(OnSummonEffect::BuffSelfOnUndeadSummon { scale }) =
+                        self.slots[index].tpl(templates).on_summon
+                {
+                    let gain = 2 * i32::from(scale.get());
+                    self.grant_stats(index, gain, gain, templates);
+                }
+            }
+        }
+        if self.slots[inserted].is_tribe(Tribe::Mech) && (self.active_hooks & hooks::SUMMON) != 0 {
+            for index in 0..self.len() {
+                if !self.slots[index].is_dead()
+                    && self.slots[index].serial != summoned_serial
+                    && let Some(OnSummonEffect::DeflectOBot { attack }) =
+                        self.slots[index].tpl(templates).on_summon
+                {
+                    self.grant_stats(index, i32::from(attack), 0, templates);
+                    self.grant_bonus_keyword_depth(
+                        index,
+                        Keyword::DivineShield,
+                        templates,
+                        None,
+                        0,
+                    );
                 }
             }
         }
@@ -1531,7 +1701,11 @@ impl Board {
             if multiplier > 1 {
                 let target = &mut self.slots[inserted];
                 target.attack = target.attack.saturating_mul(multiplier);
-                target.check_attack_threshold();
+                if target.check_attack_threshold()
+                    && (self.active_hooks & hooks::BONUS_KEYWORD_GAINED) != 0
+                {
+                    self.notify_bonus_keyword_gained(templates, None, 0);
+                }
             }
         }
         Some(inserted)
@@ -1545,7 +1719,7 @@ impl Board {
             attack,
             reborn_attack: attack,
             health,
-            tier: 1,
+            tier_and_dr_len: 1,
             tribes: Tribe::Beast.bit(),
             template: TPL_BEETLE,
             ..Unit::default()
@@ -1586,7 +1760,13 @@ impl Board {
                         }
                     }
                     Some(OnRebornEffect::BarrierBanshee { attack, health }) => {
-                        self.slots[index].grant_divine_shield();
+                        self.grant_bonus_keyword_depth(
+                            index,
+                            Keyword::DivineShield,
+                            templates,
+                            None,
+                            0,
+                        );
                         self.grant_stats(index, i32::from(attack), i32::from(health), templates);
                     }
                     Some(OnRebornEffect::Arfus { multiplier }) => {
@@ -1626,8 +1806,7 @@ impl Board {
                 drs: source.drs,
                 template: source.template,
                 tribes: source.tribes,
-                tier: source.tier,
-                dr_len: source.dr_len,
+                tier_and_dr_len: (source.dr_len() << 3) | source.tier(),
                 dr_overflow_slot: (source.dr_overflow_slot & 0x0F) | 0xF0,
                 salvage_slots: [NO_SLOT; 2],
                 ..Unit::default()
@@ -1731,7 +1910,13 @@ impl Board {
         {
             match effect {
                 OnBloodGemEffect::GainDivineShield => {
-                    self.slots[target].grant_divine_shield();
+                    self.grant_bonus_keyword_depth(
+                        target,
+                        Keyword::DivineShield,
+                        templates,
+                        Some(random),
+                        depth + 1,
+                    );
                 }
                 OnBloodGemEffect::BuffOtherMinionsAttack { attack } => {
                     let count_i32 = i32::try_from(count).unwrap_or(i32::MAX);
@@ -1794,12 +1979,21 @@ impl Board {
         summoned
     }
 
-    fn remove_hand(&mut self, index: usize) -> Unit {
+    fn take_hand_for_summon(&mut self, index: usize) -> Unit {
         let len = usize::from(self.hand_len);
         let unit = self.hand[index];
         self.hand.copy_within(index + 1..len, index);
         self.hand_owners.copy_within(index + 1..len, index);
         self.hand_len -= 1;
+        self.before_summoning_from_hand(unit)
+    }
+
+    fn before_summoning_from_hand(&self, mut unit: Unit) -> Unit {
+        // The summon path reapplies the total Beast aura, including gains already in hand.
+        if self.beast_aura_in_hand != (0, 0) && unit.is_tribe(Tribe::Beast) {
+            unit.attack = unit.attack.saturating_sub(self.beast_aura_in_hand.0);
+            unit.health = unit.health.saturating_sub(self.beast_aura_in_hand.1);
+        }
         unit
     }
 
@@ -1820,7 +2014,7 @@ impl Board {
                     attack: stats,
                     health: stats,
                     reborn_attack: stats,
-                    tier: 1,
+                    tier_and_dr_len: 1,
                     tribes: Tribe::Beast.bit(),
                     ..Unit::default()
                 };
@@ -1848,7 +2042,7 @@ impl Board {
                     }
                 }
                 let chosen = ties[random.choose(tie_count as u8) as usize];
-                let unit = self.remove_hand(chosen);
+                let unit = self.take_hand_for_summon(chosen);
                 Some(self.insert(self.len(), unit, pools).is_some())
             }
             SpaceSummon::HighestStatCopy { by_health } => {
@@ -1908,19 +2102,38 @@ impl Board {
                     attack,
                     health,
                     reborn_attack: attack,
-                    tier: 2,
+                    tier_and_dr_len: 2,
                     tribes: Tribe::Mech.bit(),
                     template: TPL_AUTOMATON,
                     ..Unit::default()
                 };
                 Some(self.insert(self.len(), unit, pools).is_some())
             }
+            SpaceSummon::PrototypeAutomaton { builder_serial } => {
+                let Some(builder) = self.slots[..self.len()]
+                    .iter()
+                    .find(|unit| unit.serial == builder_serial && !unit.is_dead())
+                else {
+                    return Some(false);
+                };
+                let builder = *builder;
+                let unit = self.make_automaton(false);
+                let Some(inserted) = self.insert(self.len(), unit, pools) else {
+                    return Some(false);
+                };
+                for keyword in crate::SEASON_15_BONUS_KEYWORDS {
+                    if builder.has(keyword, pools.templates) {
+                        self.grant_bonus_keyword(inserted, keyword, pools.templates, random);
+                    }
+                }
+                Some(true)
+            }
             SpaceSummon::Amalgam5050 => {
                 let unit = Unit {
                     attack: 50,
                     health: 50,
                     reborn_attack: 50,
-                    tier: 1,
+                    tier_and_dr_len: 1,
                     tribes: Tribe::All.bit(),
                     ..Unit::default()
                 };
@@ -1935,6 +2148,9 @@ impl Board {
         random: &mut TrialRandom,
         issued: &mut u16,
     ) -> bool {
+        if self.bbit(bbits::DEFER_SPACE_SUMMONS) {
+            return false;
+        }
         let mut summoned = self.summon_tentacle(pools);
         let mut write = 0_usize;
         let len = usize::from(self.space_queue_len);
@@ -1981,7 +2197,7 @@ impl Board {
                 }
             }
             let chosen = ties[random.choose(tie_count as u8) as usize];
-            let unit = self.remove_hand(chosen);
+            let unit = self.take_hand_for_summon(chosen);
             self.diremuck_summons -= 1;
             if self.insert(self.len(), unit, pools).is_some() {
                 summoned = true;
@@ -2043,7 +2259,7 @@ impl Board {
                                 attack: atk,
                                 reborn_attack: atk,
                                 health: hp,
-                                tier: 1,
+                                tier_and_dr_len: 1,
                                 tribes: Tribe::Dragon.bit(),
                                 template: TPL_WHELP,
                                 ..Unit::default()
@@ -2121,7 +2337,7 @@ impl Board {
                 attack: stats,
                 health: stats,
                 reborn_attack: stats,
-                tier: 1,
+                tier_and_dr_len: 1,
                 tribes: Tribe::Beast.bit(),
                 ..Unit::default()
             };
@@ -2204,6 +2420,84 @@ impl Board {
         (count > 0).then(|| candidates[random.choose(count as u8) as usize])
     }
 
+    fn trigger_grant_undead_nightmare(
+        &mut self,
+        golden: bool,
+        pools: CombatPools<'_>,
+        random: &mut TrialRandom,
+    ) {
+        if let Some(target) = self.tribe_targets(Tribe::Undead, None, 1, random).next() {
+            let dr_id = find_granted_dr_id(
+                pools.granted_drs,
+                GrantedDeathrattleKind::SummonNightmare { golden },
+            );
+            if dr_id != 0 {
+                let mut u = self.slots[target];
+                self.push_unit_granted_dr(&mut u, dr_id);
+                self.slots[target] = u;
+            }
+        }
+    }
+
+    fn trigger_summon_nightmare(
+        &mut self,
+        golden: bool,
+        insert_pos: usize,
+        pools: CombatPools<'_>,
+    ) -> bool {
+        if self.len() >= MAX_BOARD_SIZE {
+            return false;
+        }
+        let scale = if golden { 2 } else { 1 };
+        let mut token = Unit {
+            attack: 8 * scale,
+            health: 5 * scale,
+            tribes: Tribe::Undead.bit(),
+            tier_and_dr_len: 5,
+            ..Unit::default()
+        };
+        token.set_bit(ubits::GOLDEN, golden);
+        let dr_id = find_granted_dr_id(
+            pools.granted_drs,
+            GrantedDeathrattleKind::GrantNightmare { golden },
+        );
+        self.push_unit_granted_dr(&mut token, dr_id);
+        self.insert(insert_pos.min(self.len()), token, pools)
+            .is_some()
+    }
+
+    fn trigger_discard_two_summon_replicator(
+        &mut self,
+        golden: bool,
+        insert_pos: usize,
+        pools: CombatPools<'_>,
+    ) -> bool {
+        if self.hand_len < 2 {
+            return false;
+        }
+        self.hand_len -= 2;
+        self.discarded_this_game = self.discarded_this_game.saturating_add(2);
+        if self.len() >= MAX_BOARD_SIZE {
+            return false;
+        }
+        let scale = if golden { 2 } else { 1 };
+        let mut token = Unit {
+            attack: 12 * scale,
+            health: 4 * scale,
+            tribes: Tribe::Aberration.bit(),
+            tier_and_dr_len: 5,
+            ..Unit::default()
+        };
+        token.set_bit(ubits::GOLDEN, golden);
+        let dr_id = find_granted_dr_id(
+            pools.granted_drs,
+            GrantedDeathrattleKind::Replicator { golden },
+        );
+        self.push_unit_granted_dr(&mut token, dr_id);
+        self.insert(insert_pos.min(self.len()), token, pools)
+            .is_some()
+    }
+
     fn trigger_leapfrogger(
         &mut self,
         attack: u16,
@@ -2255,7 +2549,7 @@ impl Board {
         let has_dr_trinkets = static_effects.unholy_sanctum_bonus != (0, 0)
             || static_effects.blood_amulet_count > 0
             || static_effects.thornspike_pauldron_count > 0;
-        for dr_idx in 0..usize::from(unit.dr_len) {
+        for dr_idx in 0..usize::from(unit.dr_len()) {
             let Some(slot) = self.unit_dr_at(&unit, dr_idx) else {
                 continue;
             };
@@ -2269,7 +2563,8 @@ impl Board {
                         attack: spawn.attack,
                         reborn_attack: spawn.attack,
                         health: spawn.health,
-                        tier: spawn.tier,
+                        tier_and_dr_len: (u8::from(spawn.summoned_deathrattle.is_some()) << 3)
+                            | spawn.tier,
                         drs: [
                             spawn
                                 .summoned_deathrattle
@@ -2277,7 +2572,6 @@ impl Board {
                                 .unwrap_or(0),
                             0,
                         ],
-                        dr_len: u8::from(spawn.summoned_deathrattle.is_some()),
                         ..Unit::default()
                     };
                     token.set_flags(spawn.flags);
@@ -2341,7 +2635,8 @@ impl Board {
                     && spawn.friendly_attack_buff == 0
                     && spawn.friendly_effect.is_none()
                     && !spawn.destroy_killer
-                    && (self.active_hooks & hooks::DEATHRATTLE_SCALING) == 0
+                    && (self.active_hooks & (hooks::DEATHRATTLE_SCALING | hooks::EXCESS_SUMMON))
+                        == 0
                 {
                     break;
                 }
@@ -2372,7 +2667,7 @@ impl Board {
                             attack: atk,
                             reborn_attack: atk,
                             health: 1,
-                            tier: 1,
+                            tier_and_dr_len: 1,
                             tribes: Tribe::Pirate.bit(),
                             template: TPL_SKY_PIRATE,
                             ..Unit::default()
@@ -2421,7 +2716,7 @@ impl Board {
                             attack: atk,
                             reborn_attack: atk,
                             health: hp,
-                            tier: 1,
+                            tier_and_dr_len: 1,
                             tribes: Tribe::Pirate.bit(),
                             template: TPL_SKY_PIRATE,
                             ..Unit::default()
@@ -2437,6 +2732,23 @@ impl Board {
                     }
                     GrantedDeathrattleKind::Leapfrogger { attack, health } => {
                         self.trigger_leapfrogger(attack, health, pools, random);
+                    }
+                    GrantedDeathrattleKind::SummonNightmare { golden } => {
+                        if self.trigger_summon_nightmare(golden, insert_pos + spawned, pools) {
+                            spawned += 1;
+                        }
+                    }
+                    GrantedDeathrattleKind::GrantNightmare { golden } => {
+                        self.trigger_grant_undead_nightmare(golden, pools, random);
+                    }
+                    GrantedDeathrattleKind::Replicator { golden } => {
+                        if self.trigger_discard_two_summon_replicator(
+                            golden,
+                            insert_pos + spawned,
+                            pools,
+                        ) {
+                            spawned += 1;
+                        }
                     }
                 }
                 self.on_deathrattle_triggered(pools, random);
@@ -2470,6 +2782,14 @@ impl Board {
                         spawned += 1;
                     }
                 }
+                self.on_deathrattle_triggered(pools, random);
+            }
+        }
+        if matches!(unit.deity(), Some((DeityKind::NZoth, _))) {
+            let dr_repeats = repeats.saturating_add(consume_phylactery(self));
+            for _ in 0..dr_repeats {
+                self.set_bbit(bbits::DEITY_AWAKENED, false);
+                self.deity_remaining = 3;
                 self.on_deathrattle_triggered(pools, random);
             }
         }
@@ -2597,7 +2917,18 @@ impl Board {
         let templates = pools.templates;
         let static_effects = pools.static_effects[usize::from(self.side_index)];
         let opp_static = pools.static_effects[usize::from(opposing.side_index)];
-        for &(_, unit) in &wave.units[..wave.len] {
+        if wave.len > 0 && self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            for idx in 0..self.len() {
+                self.advance_mission(
+                    idx,
+                    crate::CombatMissionEvent::FriendlyDeath,
+                    wave.len as u16,
+                    pools,
+                    false,
+                );
+            }
+        }
+        for &(position, unit) in &wave.units[..wave.len] {
             self.friendly_deaths_this_combat = self.friendly_deaths_this_combat.saturating_add(1);
             let ritual_dagger_bonus = if static_effects.ritual_dagger && unit.has_any_deathrattle()
             {
@@ -2606,7 +2937,7 @@ impl Board {
                 0
             };
             if unit.is_tribe(Tribe::Aberration) {
-                self.aberration_died(unit);
+                self.aberration_died(position, unit);
             }
             if unit.is_tribe(Tribe::Mech) {
                 self.mechs_died_this_combat = self.mechs_died_this_combat.saturating_add(1);
@@ -2768,6 +3099,11 @@ impl Board {
                             self.slots[idx].mut_b -= 1;
                             self.grant_stats(idx, dead_atk, dead_max_hp, templates);
                         }
+                        Some(OnFriendlyDeathEffect::ImproveUndeadAttackOnDeathrattle {
+                            attack,
+                        }) if unit.has_any_deathrattle() => {
+                            self.improve_undead_attack(u32::from(attack));
+                        }
                         _ => {}
                     }
                 }
@@ -2830,7 +3166,7 @@ impl Board {
                     attack: atk,
                     reborn_attack: atk,
                     health: hp,
-                    tier: 1,
+                    tier_and_dr_len: 1,
                     tribes: Tribe::Quilboar.bit(),
                     ..Unit::default()
                 };
@@ -2855,7 +3191,7 @@ impl Board {
                 spawned += added;
                 if (self.active_hooks & hooks::FISH_COPIES) != 0 {
                     let mut dr_ids = [0_u16; MAX_UNIT_DEATHRATTLES];
-                    let dr_cnt = usize::from(unit.dr_len).min(MAX_UNIT_DEATHRATTLES);
+                    let dr_cnt = usize::from(unit.dr_len()).min(MAX_UNIT_DEATHRATTLES);
                     for (i, slot) in dr_ids.iter_mut().enumerate().take(dr_cnt) {
                         *slot = self.unit_dr_at(&unit, i).map_or(0, |n| n.get() as u16);
                     }
@@ -2958,8 +3294,9 @@ impl Board {
             };
             let triggered = match secret {
                 CombatSecret::Effigy if self.len() < MAX_BOARD_SIZE => {
-                    let chosen = pick_pool_unit(pools.shop, |u| u.tier == dead_unit.tier, random)
-                        .or_else(|| pick_pool_unit(pools.shop, |_| true, random));
+                    let chosen =
+                        pick_pool_unit(pools.shop, |u| u.tier() == dead_unit.tier(), random)
+                            .or_else(|| pick_pool_unit(pools.shop, |_| true, random));
                     if let Some(u) = chosen {
                         let unit = self.prepare_pool_unit(u, pools.templates);
                         self.insert(
@@ -3155,6 +3492,9 @@ impl Board {
             copy.blood_gem_atk = 0;
             copy.blood_gem_hp = 0;
             Unit::init_mut_fields(&mut copy, tpl);
+            if tpl.combat_mission.is_some() {
+                copy.mut_b = unit.mut_b;
+            }
             if tpl.eternal_knight.is_some() || tpl.sanlayn_scribe.is_some() {
                 copy.mut_a = unit.mut_a;
             }
@@ -3191,8 +3531,9 @@ impl Board {
         self.awaken_deity(pools, random);
     }
 
-    fn aberration_died(&mut self, unit: Unit) {
+    fn aberration_died(&mut self, position: usize, unit: Unit) {
         if self.deity_packed != 0 {
+            self.last_aberration_death_slot = position as u8;
             self.deity_remaining = self.deity_remaining.saturating_sub(1);
         }
         let index = usize::from(self.dead_aberration_count);
@@ -3205,7 +3546,7 @@ impl Board {
         }
     }
 
-    /// Secret Deity: once enough Aberrations died, the Deity awakens at the right end.
+    /// Secret Deity: once enough Aberrations die, awaken at the position for this ruleset.
     fn awaken_deity(&mut self, pools: CombatPools<'_>, random: &mut TrialRandom) {
         let Some(deity) = self.deity() else {
             return;
@@ -3224,6 +3565,9 @@ impl Board {
             }
         }
         let mut deity_flags = 0_u16;
+        if deity.kind == DeityKind::NZoth {
+            deity_flags |= Keyword::Taunt.bit();
+        }
         if pools.static_effects[usize::from(self.side_index)].evil_experiment {
             deity_flags |= Keyword::Reborn.bit();
         }
@@ -3232,14 +3576,19 @@ impl Board {
             attack,
             reborn_attack: if deity.golden { 2 } else { 1 },
             health: deity.health.max(1),
-            tier: 1,
+            tier_and_dr_len: 1,
             ..Unit::default()
         };
         deity_unit.set_flags(deity_flags);
         deity_unit.set_initial_flags(deity_flags);
         deity_unit.set_bit(ubits::GOLDEN, deity.golden);
         deity_unit.set_deity(Some((deity.kind, deity.golden)));
-        let Some(inserted_idx) = self.insert(self.len(), deity_unit, pools) else {
+        let position = if pools.static_effects[usize::from(self.side_index)].season_15 {
+            self.len().min(usize::from(self.last_aberration_death_slot))
+        } else {
+            self.len()
+        };
+        let Some(inserted_idx) = self.insert(position, deity_unit, pools) else {
             return;
         };
         if deity.kind != DeityKind::CThun || others == 0 {
@@ -3272,7 +3621,8 @@ impl Board {
             let a = atk_gains[index];
             let h = hp_gains[index];
             if a > 0 || h > 0 {
-                self.grant_stats(index, a, h, pools.templates);
+                let current = index + usize::from(index >= inserted_idx);
+                self.grant_stats(current, a, h, pools.templates);
             }
         }
     }
@@ -3338,11 +3688,7 @@ impl Board {
                 count,
             } => {
                 for index in self.tribe_targets(tribe, None, count.get().into(), random) {
-                    if keyword == Keyword::DivineShield {
-                        self.slots[index].grant_divine_shield();
-                    } else {
-                        self.slots[index].add_flag_bits(keyword.bit());
-                    }
+                    self.grant_bonus_keyword(index, keyword, templates, random);
                 }
             }
             FriendlyDeathrattle::ImproveBloodGems { attack, health } => {
@@ -3405,7 +3751,7 @@ impl Board {
                         attack,
                         reborn_attack: attack,
                         health,
-                        tier: 1,
+                        tier_and_dr_len: 1,
                         ..Unit::default()
                     };
                     if self
@@ -3436,12 +3782,11 @@ impl Board {
                 }
             }
             FriendlyDeathrattle::BuffBeastsThisCombat { attack, health } => {
-                self.beast_aura_attack = self.beast_aura_attack.saturating_add(i32::from(attack));
-                self.beast_aura_health = self.beast_aura_health.saturating_add(i32::from(health));
-                for idx in 0..self.len() {
-                    if !self.slots[idx].is_dead() && self.slots[idx].is_tribe(Tribe::Beast) {
-                        self.grant_stats(idx, i32::from(attack), i32::from(health), templates);
-                    }
+                self.improve_beasts_wherever(i32::from(attack), i32::from(health), templates);
+            }
+            FriendlyDeathrattle::CastGoldrinnBlessing { count } => {
+                for _ in 0..count.get() {
+                    self.cast_combat_spell(CombatSpell::GoldrinnBlessing, pools, random, true);
                 }
             }
             FriendlyDeathrattle::TastyLobster { golden } => {
@@ -3462,7 +3807,7 @@ impl Board {
                 let mut idx = 0;
                 while idx < usize::from(self.hand_len) && self.len() < MAX_BOARD_SIZE {
                     if self.hand_owners[idx] == source.serial {
-                        let unit = self.remove_hand(idx);
+                        let unit = self.take_hand_for_summon(idx);
                         if self
                             .insert((insert_pos + spawned).min(self.len()), unit, pools)
                             .is_some()
@@ -3502,7 +3847,7 @@ impl Board {
                         }
                     }
                     let chosen = ties[random.choose(tie_count as u8) as usize];
-                    let mut unit = self.remove_hand(chosen);
+                    let mut unit = self.take_hand_for_summon(chosen);
                     if give_divine_shield {
                         unit.grant_divine_shield();
                     }
@@ -3530,9 +3875,9 @@ impl Board {
                 }
             }
             FriendlyDeathrattle::SummonLowerTier => {
-                let target_tier = source.tier.saturating_sub(1).max(1);
-                if let Some(unit) = pick_pool_unit(pools.shop, |u| u.tier == target_tier, random)
-                    .or_else(|| pick_pool_unit(pools.shop, |u| u.tier <= target_tier, random))
+                let target_tier = source.tier().saturating_sub(1).max(1);
+                if let Some(unit) = pick_pool_unit(pools.shop, |u| u.tier() == target_tier, random)
+                    .or_else(|| pick_pool_unit(pools.shop, |u| u.tier() <= target_tier, random))
                 {
                     let unit = self.prepare_pool_unit(unit, templates);
                     if self
@@ -3564,6 +3909,55 @@ impl Board {
             FriendlyDeathrattle::BuffDeity { attack, health } => {
                 self.buff_deity_stats(attack, health, templates);
             }
+            FriendlyDeathrattle::BuffDeityByDiscards { base, per_discard } => {
+                let gain = scaled_stat(base, per_discard, self.discarded_this_game);
+                self.buff_deity_stat_delta(gain, gain, templates);
+            }
+            FriendlyDeathrattle::GiveMaxStatsToDeity { multiplier } => {
+                let mult = i32::from(multiplier.get());
+                let max_atk = source.attack.max(0).saturating_mul(mult);
+                let max_hp = source
+                    .health
+                    .saturating_add(source.damage)
+                    .max(0)
+                    .saturating_mul(mult);
+                self.buff_deity_stat_delta(max_atk, max_hp, templates);
+            }
+            FriendlyDeathrattle::SummonTentaclesWithOwnAttack {
+                count,
+                attack_multiplier,
+            } => {
+                let mult = i32::from(attack_multiplier.get());
+                let atk = 1_i32.saturating_add(source.attack.max(0).saturating_mul(mult));
+                for _ in 0..count.get() {
+                    if self.len() >= MAX_BOARD_SIZE {
+                        break;
+                    }
+                    let token = Unit {
+                        attack: atk,
+                        reborn_attack: atk,
+                        health: 1,
+                        tier_and_dr_len: 1,
+                        tribes: Tribe::Aberration.bit(),
+                        ..Unit::default()
+                    };
+                    if self
+                        .insert((insert_pos + spawned).min(self.len()), token, pools)
+                        .is_some()
+                    {
+                        spawned += 1;
+                    }
+                }
+            }
+            FriendlyDeathrattle::BuffEachTribe { attack, health } => {
+                self.buff_random_per_distinct_tribe(
+                    i32::from(attack),
+                    i32::from(health),
+                    None,
+                    templates,
+                    random,
+                );
+            }
             FriendlyDeathrattle::ElementiumSquirrelBomb { damage_per_mech } => {
                 let damage = i32::from(damage_per_mech);
                 for _ in 0..self.mechs_died_this_combat {
@@ -3579,12 +3973,7 @@ impl Board {
                         break;
                     }
                     let target = candidates[usize::from(random.choose(count as u8))];
-                    deal_damage(
-                        &mut opposing.slots[target],
-                        damage,
-                        source.serial,
-                        templates,
-                    );
+                    opposing.receive_effect_damage(target, damage, source.serial, pools);
                 }
             }
             FriendlyDeathrattle::GrantWindfuryShieldTaunt { count } => {
@@ -3600,9 +3989,10 @@ impl Board {
                 for pick in 0..picks {
                     let choice = pick + usize::from(random.choose((total - pick) as u8));
                     candidates.swap(pick, choice);
-                    let target = &mut self.slots[candidates[pick]];
-                    target.add_flag_bits(Keyword::Windfury.bit() | Keyword::Taunt.bit());
-                    target.grant_divine_shield();
+                    let pos = candidates[pick];
+                    for kw in [Keyword::Windfury, Keyword::Taunt, Keyword::DivineShield] {
+                        self.grant_bonus_keyword(pos, kw, templates, random);
+                    }
                 }
             }
             FriendlyDeathrattle::MakeRightmostGolden { count } => {
@@ -3658,7 +4048,7 @@ impl Board {
                         attack: atk,
                         reborn_attack: atk,
                         health: hp,
-                        tier: 1,
+                        tier_and_dr_len: 1,
                         tribes: Tribe::Pirate.bit(),
                         template: TPL_SKY_PIRATE,
                         ..Unit::default()
@@ -3764,6 +4154,39 @@ impl Board {
                     }
                 }
             }
+            FriendlyDeathrattle::BuffElementalsByPlayed {
+                base,
+                per_elemental,
+            } => {
+                let gain = scaled_stat(base, per_elemental, self.elementals_played);
+                for index in 0..self.len() {
+                    if !self.slots[index].is_dead() && self.slots[index].is_tribe(Tribe::Elemental)
+                    {
+                        self.grant_stats(index, gain, gain, templates);
+                    }
+                }
+            }
+            FriendlyDeathrattle::SummonBeastByTavernSpells {
+                base,
+                per_spell,
+                tier,
+            } => {
+                let stats = scaled_stat(base, per_spell, self.tavern_spells_cast_this_game);
+                let token = Unit {
+                    attack: stats,
+                    reborn_attack: stats,
+                    health: stats.max(1),
+                    tier_and_dr_len: tier.min(7),
+                    tribes: Tribe::Beast.bit(),
+                    ..Unit::default()
+                };
+                if self
+                    .insert(insert_pos.min(self.len()), token, pools)
+                    .is_some()
+                {
+                    spawned += 1;
+                }
+            }
             FriendlyDeathrattle::FacelessConverter {
                 base_attack,
                 base_health,
@@ -3796,11 +4219,11 @@ impl Board {
                     for idx in 0..self.len() {
                         if !self.slots[idx].is_dead() {
                             self.grant_stats(idx, 0, i32::from(health), templates);
-                            deal_damage(
-                                &mut self.slots[idx],
+                            self.receive_effect_damage(
+                                idx,
                                 i32::from(damage),
                                 source.serial,
-                                templates,
+                                pools,
                             );
                         }
                     }
@@ -3821,12 +4244,7 @@ impl Board {
                         break;
                     }
                     let target = candidates[usize::from(random.choose(count as u8))];
-                    deal_damage(
-                        &mut opposing.slots[target],
-                        total_dmg,
-                        source.serial,
-                        templates,
-                    );
+                    opposing.receive_effect_damage(target, total_dmg, source.serial, pools);
                 }
             }
             FriendlyDeathrattle::ImpulsiveTrickster { repeats } => {
@@ -3900,6 +4318,38 @@ impl Board {
                     }
                 }
             }
+            FriendlyDeathrattle::TriggerAdjacentBattlecryTwice => {
+                let (adj, adj_count) = self.adjacent_living_slots(source.serial, insert_pos);
+                let mut targets = [0_usize; 2];
+                let mut count = 0_usize;
+                for &pos in &adj[..adj_count] {
+                    if self.slots[pos].tpl(templates).has_battlecry {
+                        targets[count] = pos;
+                        count += 1;
+                    }
+                }
+                for _ in 0..2 {
+                    for &pos in &targets[..count] {
+                        if pos < self.len() && !self.slots[pos].is_dead() {
+                            self.trigger_unit_battlecry(pos, pools, random);
+                        }
+                    }
+                }
+            }
+            FriendlyDeathrattle::PlayBloodGemsOnQuilboars { gems } => {
+                let gems = u32::from(gems.get());
+                for pos in 0..self.len() {
+                    if !self.slots[pos].is_dead() && self.slots[pos].is_tribe(Tribe::Quilboar) {
+                        self.play_blood_gem(pos, gems, templates, random, 0);
+                    }
+                }
+            }
+            FriendlyDeathrattle::GrantUndeadNightmare { golden } => {
+                self.trigger_grant_undead_nightmare(golden, pools, random);
+            }
+            FriendlyDeathrattle::DiscardTwoSummonReplicator { golden } => {
+                self.trigger_discard_two_summon_replicator(golden, insert_pos, pools);
+            }
             FriendlyDeathrattle::GainHandCards { count } => {
                 for _ in 0..count.get() {
                     self.trigger_non_minion_hand_add(templates);
@@ -3910,6 +4360,16 @@ impl Board {
             }
             FriendlyDeathrattle::GainRandomTier6 { count } => {
                 self.gain_random_tier6(count.get(), pools, random);
+            }
+            FriendlyDeathrattle::GainRandomElemental { count } => {
+                for _ in 0..count.get() {
+                    if let Some(unit) =
+                        pick_pool_unit(pools.shop, |u| u.is_tribe(Tribe::Elemental), random)
+                    {
+                        let unit = self.prepare_pool_unit(unit, templates);
+                        self.add_to_hand(unit, pools);
+                    }
+                }
             }
             FriendlyDeathrattle::GainRandomChromadrake { count } => {
                 self.gain_random_chromadrake(count.get(), pools, random);
@@ -3982,11 +4442,16 @@ impl Board {
                 for pick in 0..picks {
                     let choice = pick + usize::from(random.choose((total - pick) as u8));
                     candidates.swap(pick, choice);
-                    self.slots[candidates[pick]].grant_divine_shield();
+                    self.grant_bonus_keyword(
+                        candidates[pick],
+                        Keyword::DivineShield,
+                        templates,
+                        random,
+                    );
                 }
             }
             FriendlyDeathrattle::SummonRandomLegendary => {
-                if let Some(unit) = pick_pool_unit(pools.shop, |u| u.tier >= 5, random) {
+                if let Some(unit) = pick_pool_unit(pools.shop, |u| u.tier() >= 5, random) {
                     let unit = self.prepare_pool_unit(unit, templates);
                     if self
                         .insert((insert_pos + spawned).min(self.len()), unit, pools)
@@ -4006,7 +4471,295 @@ impl Board {
         self.blood_gem.health = self.blood_gem.health.saturating_add(health.into());
     }
 
-    fn resolve_shield_loss(&mut self, pools: CombatPools<'_>) {
+    const fn is_bonus_keyword(keyword: Keyword) -> bool {
+        matches!(
+            keyword,
+            Keyword::Taunt
+                | Keyword::DivineShield
+                | Keyword::Reborn
+                | Keyword::Windfury
+                | Keyword::Venomous
+                | Keyword::Stealth
+                | Keyword::Resilient
+        )
+    }
+
+    fn grant_bonus_keyword(
+        &mut self,
+        index: usize,
+        keyword: Keyword,
+        templates: &[UnitTemplate],
+        random: &mut TrialRandom,
+    ) {
+        self.grant_bonus_keyword_depth(index, keyword, templates, Some(random), 0);
+    }
+
+    fn grant_bonus_keyword_depth(
+        &mut self,
+        index: usize,
+        keyword: Keyword,
+        templates: &[UnitTemplate],
+        random: Option<&mut TrialRandom>,
+        depth: u8,
+    ) {
+        let unit = &mut self.slots[index];
+        if unit.has(keyword, templates) {
+            return;
+        }
+        if keyword == Keyword::DivineShield {
+            unit.grant_divine_shield();
+        } else {
+            unit.add_flag_bits(keyword.bit());
+        }
+        if Self::is_bonus_keyword(keyword)
+            && depth < 4
+            && (self.active_hooks & hooks::BONUS_KEYWORD_GAINED) != 0
+        {
+            self.notify_bonus_keyword_gained(templates, random, depth);
+        }
+    }
+
+    fn notify_bonus_keyword_gained(
+        &mut self,
+        templates: &[UnitTemplate],
+        mut random: Option<&mut TrialRandom>,
+        depth: u8,
+    ) {
+        use crate::OnBonusKeywordGainedEffect::*;
+        for listener in 0..self.len() {
+            if self.slots[listener].is_dead() {
+                continue;
+            }
+            match self.slots[listener].tpl(templates).on_bonus_keyword_gained {
+                Some(BuffSelf { attack, health }) => {
+                    self.grant_stats(listener, i32::from(attack), i32::from(health), templates);
+                }
+                Some(BuffWarband { attack, health }) => {
+                    for idx in 0..self.len() {
+                        if !self.slots[idx].is_dead() {
+                            self.grant_stats(idx, i32::from(attack), i32::from(health), templates);
+                        }
+                    }
+                }
+                Some(PlayWarbandBloodGems { count }) => {
+                    let mut fallback = TrialRandom::seeded(
+                        u64::from(self.slots[listener].serial) ^ 0x517c_c1b7_2722_0a95,
+                    );
+                    let rng = match random.as_deref_mut() {
+                        Some(rng) => rng,
+                        None => &mut fallback,
+                    };
+                    for idx in 0..self.len() {
+                        if !self.slots[idx].is_dead() {
+                            self.play_blood_gem(
+                                idx,
+                                u32::from(count.get()),
+                                templates,
+                                rng,
+                                depth + 1,
+                            );
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn notify_shield_prevented_damage(&mut self, damage: i32, templates: &[UnitTemplate]) {
+        for idx in 0..self.len() {
+            let mult = self.slots[idx].tpl(templates).shield_prevented_attack_mult;
+            if !self.slots[idx].is_dead() && mult > 0 {
+                let gain = damage.saturating_mul(i32::from(mult));
+                self.grant_stats(idx, gain, 0, templates);
+            }
+        }
+    }
+
+    #[inline]
+    fn receive_effect_damage(
+        &mut self,
+        target: usize,
+        damage: i32,
+        source: u16,
+        pools: CombatPools<'_>,
+    ) -> bool {
+        let templates = pools.templates;
+        let was_dead = self.slots[target].is_dead();
+        let dealt = deal_damage(&mut self.slots[target], damage, source, templates);
+        if !dealt
+            && self.active_hooks & hooks::SHIELD_PREVENTED_DAMAGE != 0
+            && damage > 0
+            && !self.slots[target].is_dead()
+        {
+            self.notify_shield_prevented_damage(damage, templates);
+        }
+        if dealt && !was_dead && self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            self.advance_mission(
+                target,
+                crate::CombatMissionEvent::DamageTaken,
+                damage.clamp(0, i32::from(u16::MAX)) as u16,
+                pools,
+                true,
+            );
+        }
+        dealt
+    }
+
+    #[inline]
+    fn strike(
+        &mut self,
+        source_index: usize,
+        enemy: &mut Self,
+        target: usize,
+        primary: bool,
+        pools: CombatPools<'_>,
+    ) -> (bool, i32) {
+        self.strike_with(
+            source_index,
+            self.slots[source_index],
+            enemy,
+            target,
+            primary,
+            pools,
+        )
+    }
+
+    #[inline]
+    fn strike_with(
+        &mut self,
+        source_index: usize,
+        source: Unit,
+        enemy: &mut Self,
+        target: usize,
+        primary: bool,
+        pools: CombatPools<'_>,
+    ) -> (bool, i32) {
+        let mut damage = source.attack;
+        if primary && self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            damage = resilient_damage(enemy.slots[target], damage, pools.templates);
+        }
+        let result = enemy.receive_strike(target, source, primary, pools);
+        if result.0 && self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            self.advance_mission(
+                source_index,
+                crate::CombatMissionEvent::StrikeDamageDealt,
+                damage.clamp(0, i32::from(u16::MAX)) as u16,
+                pools,
+                true,
+            );
+        }
+        result
+    }
+
+    #[inline]
+    fn receive_strike(
+        &mut self,
+        target: usize,
+        source: Unit,
+        primary: bool,
+        pools: CombatPools<'_>,
+    ) -> (bool, i32) {
+        let templates = pools.templates;
+        let was_dead = self.slots[target].is_dead();
+        let (dealt, excess) = if primary {
+            attack_hit(&mut self.slots[target], source, templates)
+        } else {
+            hit(&mut self.slots[target], source, templates)
+        };
+        if !dealt
+            && self.active_hooks & hooks::SHIELD_PREVENTED_DAMAGE != 0
+            && source.attack > 0
+            && !self.slots[target].is_dead()
+        {
+            let damage = if primary {
+                resilient_damage(self.slots[target], source.attack, templates)
+            } else {
+                source.attack
+            };
+            self.notify_shield_prevented_damage(damage, templates);
+        }
+        if dealt && !was_dead && self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            let damage = if primary {
+                resilient_damage(self.slots[target], source.attack, templates)
+            } else {
+                source.attack
+            };
+            self.advance_mission(
+                target,
+                crate::CombatMissionEvent::DamageTaken,
+                damage.clamp(0, i32::from(u16::MAX)) as u16,
+                pools,
+                true,
+            );
+        }
+        (dealt, excess)
+    }
+
+    #[inline]
+    fn credit_effect_damage(&mut self, source: usize, damage: i32, pools: CombatPools<'_>) {
+        if self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            self.advance_mission(
+                source,
+                crate::CombatMissionEvent::DamageDealt,
+                damage.clamp(0, i32::from(u16::MAX)) as u16,
+                pools,
+                false,
+            );
+        }
+    }
+
+    fn advance_mission(
+        &mut self,
+        index: usize,
+        event: crate::CombatMissionEvent,
+        amount: u16,
+        pools: CombatPools<'_>,
+        allow_dying: bool,
+    ) {
+        let unit = &mut self.slots[index];
+        let Some(mission) = unit.tpl(pools.templates).combat_mission else {
+            return;
+        };
+        let applies = mission.event == event
+            || matches!(
+                (mission.event, event),
+                (
+                    crate::CombatMissionEvent::DamageDealt,
+                    crate::CombatMissionEvent::StrikeDamageDealt
+                )
+            );
+        if (!allow_dying && unit.is_dead()) || !applies || unit.mut_b == 0 {
+            return;
+        }
+        unit.mut_b = unit.mut_b.saturating_sub(amount);
+        if unit.mut_b == 0 {
+            let dead = unit.is_dead();
+            match mission.reward {
+                crate::CombatMissionReward::GainHandCards { count } => {
+                    for _ in 0..count.get() {
+                        self.add_to_hand(Unit::default(), pools);
+                    }
+                }
+                crate::CombatMissionReward::ImproveUndeadAttack { attack } => {
+                    self.improve_undead_attack(u32::from(attack));
+                }
+                crate::CombatMissionReward::GainDivineShield => {
+                    if !dead {
+                        self.grant_bonus_keyword_depth(
+                            index,
+                            Keyword::DivineShield,
+                            pools.templates,
+                            None,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_shield_loss(&mut self, pools: CombatPools<'_>, random: &mut TrialRandom) {
         let templates = pools.templates;
         let mut lost_slots = [0_usize; MAX_BOARD_SIZE];
         let mut losses = 0_usize;
@@ -4021,24 +4774,52 @@ impl Board {
         if losses == 0 {
             return;
         }
-        // Hopebringer improves its still-pending Start-of-Combat buff; mid-combat shield loss
-        // after SoC fires persists across rounds and never buffs allies mid-combat.
+        if self.active_hooks & hooks::COMBAT_MISSION != 0 {
+            for idx in 0..len {
+                self.advance_mission(
+                    idx,
+                    crate::CombatMissionEvent::FriendlyShieldLost,
+                    losses as u16,
+                    pools,
+                    false,
+                );
+            }
+        }
         if (self.active_hooks & hooks::LOSE_SHIELD) != 0 {
             let len = self.len();
-            for unit in &mut self.slots[..len] {
-                if !unit.is_dead()
-                    && !unit.bit(ubits::SOC_CONSUMED)
-                    && let Some(OnLoseShieldEffect::ImprovePendingStartOfCombat { attack, health }) =
-                        unit.tpl(templates).on_lose_shield
-                    && matches!(
-                        unit.tpl(templates).start_of_combat,
-                        Some(StartOfCombat::BuffWarband { .. })
-                    )
-                {
-                    let delta_a = attack.saturating_mul(losses as u16);
-                    let delta_h = health.saturating_mul(losses as u16);
-                    unit.mut_a = unit.mut_a.saturating_add(i32::from(delta_a));
-                    unit.mut_b = unit.mut_b.saturating_add(delta_h);
+            for pos in 0..len {
+                if self.slots[pos].is_dead() {
+                    continue;
+                }
+                match self.slots[pos].tpl(templates).on_lose_shield {
+                    Some(OnLoseShieldEffect::ImprovePendingStartOfCombat { attack, health })
+                        if !self.slots[pos].bit(ubits::SOC_CONSUMED)
+                            && matches!(
+                                self.slots[pos].tpl(templates).start_of_combat,
+                                Some(StartOfCombat::BuffWarband { .. })
+                            ) =>
+                    {
+                        let delta_a = attack.saturating_mul(losses as u16);
+                        let delta_h = health.saturating_mul(losses as u16);
+                        self.slots[pos].mut_a =
+                            self.slots[pos].mut_a.saturating_add(i32::from(delta_a));
+                        self.slots[pos].mut_b = self.slots[pos].mut_b.saturating_add(delta_h);
+                    }
+                    Some(OnLoseShieldEffect::GainDivineShieldOnOther)
+                        if lost_slots[..losses].iter().any(|&slot| slot != pos) =>
+                    {
+                        self.grant_bonus_keyword(pos, Keyword::DivineShield, templates, random);
+                    }
+                    Some(OnLoseShieldEffect::BuffWarband { attack, health }) => {
+                        let total_atk = i32::from(attack).saturating_mul(losses as i32);
+                        let total_hp = i32::from(health).saturating_mul(losses as i32);
+                        for idx in 0..len {
+                            if !self.slots[idx].is_dead() {
+                                self.grant_stats(idx, total_atk, total_hp, templates);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -4048,7 +4829,7 @@ impl Board {
                 && self.slots[idx].is_tribe(Tribe::Mech)
             {
                 self.mechagon_adapter_charges -= 1;
-                self.slots[idx].grant_divine_shield();
+                self.grant_bonus_keyword(idx, Keyword::DivineShield, templates, random);
             }
             if self.divine_signet_charges > 0 {
                 self.divine_signet_charges -= 1;
@@ -4076,7 +4857,7 @@ impl Board {
             health: health
                 .saturating_add(bonus_health)
                 .saturating_add(self.eternal_knight_bonus.1),
-            tier: 2,
+            tier_and_dr_len: 2,
             template,
             tribes: Tribe::Undead.bit(),
             ..Unit::default()
@@ -4170,7 +4951,7 @@ impl Board {
                             attack: atk,
                             reborn_attack: atk,
                             health: hp,
-                            tier: 1,
+                            tier_and_dr_len: 1,
                             tribes: Tribe::Dragon.bit(),
                             template: TPL_WHELP,
                             ..Unit::default()
@@ -4200,12 +4981,7 @@ impl Board {
                         }
                         if tie_count > 0 {
                             let target = ties[usize::from(random.choose(tie_count as u8))];
-                            deal_damage(
-                                &mut opposing.slots[target],
-                                i32::from(damage),
-                                0,
-                                templates,
-                            );
+                            opposing.receive_effect_damage(target, i32::from(damage), 0, pools);
                         }
                     }
                 }
@@ -4261,7 +5037,7 @@ impl Board {
                     for idx in 0..self.len() {
                         if !self.slots[idx].is_dead() {
                             self.grant_stats(idx, i32::from(attack), i32::from(health), templates);
-                            deal_damage(&mut self.slots[idx], i32::from(damage), 0, templates);
+                            self.receive_effect_damage(idx, i32::from(damage), 0, pools);
                         }
                     }
                 }
@@ -4307,25 +5083,27 @@ impl Board {
             }
         }
         for index in 0..self.len() {
-            let survivor = &mut self.slots[index];
-            let Some(avenge) = survivor
-                .tpl(templates)
-                .avenge
-                .filter(|_| !survivor.is_dead() && survivor.serial <= last_survivor_serial)
-            else {
+            let Some(avenge) = self.slots[index].tpl(templates).avenge.filter(|_| {
+                !self.slots[index].is_dead() && self.slots[index].serial <= last_survivor_serial
+            }) else {
                 continue;
             };
-            survivor.deaths_since_avenge =
-                (survivor.deaths_since_avenge & 0x80) | ((survivor.deaths_since_avenge & 0x7F) + 1);
-            if (survivor.deaths_since_avenge & 0x7F) < avenge.deaths.get() {
-                continue;
+            {
+                let survivor = &mut self.slots[index];
+                survivor.deaths_since_avenge = (survivor.deaths_since_avenge & 0x80)
+                    | ((survivor.deaths_since_avenge & 0x7F) + 1);
+                if (survivor.deaths_since_avenge & 0x7F) < avenge.deaths.get() {
+                    continue;
+                }
+                survivor.deaths_since_avenge &= 0x80;
             }
-            survivor.deaths_since_avenge &= 0x80;
             match avenge.effect {
-                AvengeEffect::DivineShield => survivor.grant_divine_shield(),
+                AvengeEffect::DivineShield => {
+                    self.grant_bonus_keyword(index, Keyword::DivineShield, templates, random);
+                }
                 AvengeEffect::ShieldAndAttack { attacks } => {
-                    survivor.grant_divine_shield();
-                    survivor.queue_attacks(attacks.get(), issued);
+                    self.grant_bonus_keyword(index, Keyword::DivineShield, templates, random);
+                    self.slots[index].queue_attacks(attacks.get(), issued);
                 }
                 AvengeEffect::SummonEternalKnight(knight) => {
                     if self.len() < MAX_BOARD_SIZE {
@@ -4334,9 +5112,13 @@ impl Board {
                         self.insert(self.len(), unit, pools);
                     }
                 }
-                AvengeEffect::Reborn => survivor.add_flag_bits(Keyword::Reborn.bit()),
+                AvengeEffect::Reborn => {
+                    self.grant_bonus_keyword(index, Keyword::Reborn, templates, random);
+                }
                 AvengeEffect::TauntAndReborn => {
-                    survivor.add_flag_bits(Keyword::Taunt.bit() | Keyword::Reborn.bit())
+                    for kw in [Keyword::Taunt, Keyword::Reborn] {
+                        self.grant_bonus_keyword(index, kw, templates, random);
+                    }
                 }
                 AvengeEffect::BuffSelf { attack, health } => {
                     self.grant_stats(index, i32::from(attack), i32::from(health), templates);
@@ -4380,7 +5162,7 @@ impl Board {
                     let eligible = pools
                         .undead
                         .iter()
-                        .filter(|unit| unit.tier <= self.tier)
+                        .filter(|unit| unit.tier() <= self.tier)
                         .count();
                     if eligible > 0 {
                         let eligible_u8 = eligible.min(u8::MAX as usize) as u8;
@@ -4392,7 +5174,7 @@ impl Board {
                             if let Some(&template) = pools
                                 .undead
                                 .iter()
-                                .filter(|unit| unit.tier <= self.tier)
+                                .filter(|unit| unit.tier() <= self.tier)
                                 .nth(pick)
                             {
                                 let mut unit = template;
@@ -4412,6 +5194,37 @@ impl Board {
                             self.play_blood_gem(pos, gems, templates, random, 0);
                         }
                     }
+                }
+                AvengeEffect::DamageHighestHealthEnemyByAttack => {
+                    let dmg = self.slots[index].attack.max(0);
+                    let source_serial = self.slots[index].serial;
+                    if dmg > 0 {
+                        let mut best_hp = i32::MIN;
+                        let mut ties = [0_usize; MAX_BOARD_SIZE];
+                        let mut tie_count = 0_usize;
+                        for (pos, enemy) in opposing.slots[..opposing.len()].iter().enumerate() {
+                            if enemy.is_dead() {
+                                continue;
+                            }
+                            if enemy.health > best_hp {
+                                best_hp = enemy.health;
+                                ties[0] = pos;
+                                tie_count = 1;
+                            } else if enemy.health == best_hp {
+                                ties[tie_count] = pos;
+                                tie_count += 1;
+                            }
+                        }
+                        if tie_count > 0 {
+                            let target = ties[usize::from(random.choose(tie_count as u8))];
+                            if opposing.receive_effect_damage(target, dmg, source_serial, pools) {
+                                self.credit_effect_damage(index, dmg, pools);
+                            }
+                        }
+                    }
+                }
+                AvengeEffect::BuffDeity { attack, health } => {
+                    self.buff_deity_stats(attack, health, templates);
                 }
                 AvengeEffect::GainStartingCopy { count } => {
                     let start = pools.starting_boards[usize::from(self.side_index)];
@@ -4464,7 +5277,7 @@ impl Board {
     fn minion_damage(&self) -> i16 {
         self.slots[..self.len()]
             .iter()
-            .map(|unit| i16::from(unit.tier))
+            .map(|unit| i16::from(unit.tier()))
             .sum()
     }
 }
@@ -4547,7 +5360,9 @@ impl Combat {
             board.side_index = side_idx as u8;
             if let Some(deity) = warband.deity {
                 ensure!(
-                    deity.remaining <= 4 && deity.health >= 0 && deity.attack >= 0,
+                    deity.remaining <= deity.kind.awakening_threshold()
+                        && deity.health >= 0
+                        && deity.attack >= 0,
                     "Invalid Secret Deity"
                 );
             }
@@ -4572,6 +5387,7 @@ impl Combat {
             board.tavern_spells_cast_this_game = warband.tavern_spells_cast_this_game;
             board.sanlayn_scribe_deaths = warband.sanlayn_scribe_deaths;
             board.elementals_played = warband.elementals_played;
+            board.discarded_this_game = warband.discarded_this_game;
             board.tavern_spell_bonus = warband.tavern_spell_bonus;
             board.volumizer_bonus = warband.volumizer_bonus;
             board.eternal_knight_bonus = warband.eternal_knight_bonus;
@@ -4764,6 +5580,7 @@ impl Combat {
                 Some(
                     FriendlyDeathrattle::SummonRandomBattlecryAndGet { .. }
                         | FriendlyDeathrattle::GainRandomTier6 { .. }
+                        | FriendlyDeathrattle::GainRandomElemental { .. }
                         | FriendlyDeathrattle::SummonRandomLegendary
                         | FriendlyDeathrattle::SummonLowerTier
                 )
@@ -5050,6 +5867,7 @@ impl DuoCombat {
                 Some(
                     FriendlyDeathrattle::SummonRandomBattlecryAndGet { .. }
                         | FriendlyDeathrattle::GainRandomTier6 { .. }
+                        | FriendlyDeathrattle::GainRandomElemental { .. }
                         | FriendlyDeathrattle::SummonRandomLegendary
                         | FriendlyDeathrattle::SummonLowerTier
                 )
@@ -5254,7 +6072,7 @@ impl CombatTracer {
     }
 
     fn unit_keywords(unit: &Unit, templates: &[UnitTemplate]) -> Vec<Keyword> {
-        const ALL_KEYWORDS: [Keyword; 10] = [
+        const ALL_KEYWORDS: [Keyword; 11] = [
             Keyword::Taunt,
             Keyword::DivineShield,
             Keyword::Reborn,
@@ -5265,6 +6083,7 @@ impl CombatTracer {
             Keyword::Cleave,
             Keyword::TorethShield,
             Keyword::ImmuneWhileAttacking,
+            Keyword::Resilient,
         ];
         ALL_KEYWORDS
             .into_iter()
@@ -5282,10 +6101,11 @@ impl CombatTracer {
                     name: self.unit_name(board.side_index, unit),
                     attack: unit.attack,
                     health: unit.health,
-                    tier: unit.tier,
+                    tier: unit.tier(),
                     golden: unit.bit(ubits::GOLDEN) || unit.tpl(templates).was_golden,
                     keywords: Self::unit_keywords(unit, templates),
                     is_summon: origin_slot.is_none(),
+                    shield_hits: unit.shield_hits(),
                 }
             })
             .collect()
@@ -5349,7 +6169,7 @@ impl CombatTracer {
             return name.clone();
         }
         if unit.tribes != 0 {
-            format!("Token (T{})", unit.tier.max(1))
+            format!("Token (T{})", unit.tier().max(1))
         } else {
             "Summon".to_string()
         }
@@ -5651,6 +6471,13 @@ fn select_fragrant_phylactery_carrier(
     }
 }
 
+fn scaled_stat(base: u16, per_event: u16, count: u32) -> i32 {
+    let scaled = u32::from(per_event)
+        .saturating_mul(count)
+        .saturating_add(u32::from(base));
+    i32::try_from(scaled).unwrap_or(i32::MAX)
+}
+
 fn pick_pool_unit(
     pool: &[Unit],
     pred: impl Fn(&Unit) -> bool,
@@ -5710,8 +6537,9 @@ fn execute_brukan_element(
                 .iter()
                 .rposition(|u| !u.is_dead())
             {
-                friendly.slots[last].add_flag_bits(Keyword::Taunt.bit());
-                friendly.slots[last].grant_divine_shield();
+                for kw in [Keyword::Taunt, Keyword::DivineShield] {
+                    friendly.grant_bonus_keyword(last, kw, templates, random);
+                }
             }
         }
         BrukanElement::Lightning => {
@@ -5728,12 +6556,7 @@ fn execute_brukan_element(
                     break;
                 }
                 let target = candidates[usize::from(random.choose(count as u8))];
-                deal_damage(
-                    &mut opposing.slots[target],
-                    1,
-                    source_serial,
-                    pools.templates,
-                );
+                opposing.receive_effect_damage(target, 1, source_serial, pools);
             }
         }
     }
@@ -5767,8 +6590,9 @@ fn execute_side_start_effect(
                 .iter()
                 .position(|u| !u.is_dead())
             {
-                friendly.slots[first].add_flag_bits(Keyword::Windfury.bit() | Keyword::Taunt.bit());
-                friendly.slots[first].grant_divine_shield();
+                for kw in [Keyword::Windfury, Keyword::Taunt, Keyword::DivineShield] {
+                    friendly.grant_bonus_keyword(first, kw, templates, random);
+                }
             }
         }
         SideStartEffect::WaxWarband { attack, health }
@@ -5786,8 +6610,8 @@ fn execute_side_start_effect(
             if element == BrukanElement::Lightning {
                 friendly.resolve_damage_taken(pools, random);
                 opposing.resolve_damage_taken(pools, random);
-                friendly.resolve_shield_loss(pools);
-                opposing.resolve_shield_loss(pools);
+                friendly.resolve_shield_loss(pools, random);
+                opposing.resolve_shield_loss(pools, random);
                 settle_deaths(friendly, opposing, pools, random, issued);
             }
         }
@@ -5808,7 +6632,7 @@ fn execute_side_start_effect(
             }
         }
         SideStartEffect::EmbraceYourRage => {
-            let picked = pick_pool_unit(pools.shop, |u| u.tier == friendly.tier, random)
+            let picked = pick_pool_unit(pools.shop, |u| u.tier() == friendly.tier, random)
                 .map(|u| friendly.prepare_pool_unit(u, templates))
                 .or_else(|| {
                     friendly.slots[..friendly.len()]
@@ -5832,7 +6656,7 @@ fn execute_side_start_effect(
                 .iter()
                 .position(|u| !u.is_dead())
             {
-                friendly.slots[first].grant_divine_shield();
+                friendly.grant_bonus_keyword(first, Keyword::DivineShield, templates, random);
                 friendly.slots[first].queue_attacks(1, issued);
             }
         }
@@ -5899,7 +6723,7 @@ fn execute_side_start_effect(
             let best_tier = friendly.slots[..friendly.len()]
                 .iter()
                 .filter(|u| !u.is_dead() && !u.bit(ubits::GOLDEN) && u.is_tribe(tribe))
-                .map(|u| u.tier)
+                .map(|u| u.tier())
                 .max();
             if let Some(best_tier) = best_tier {
                 let mut ties = [0_usize; MAX_BOARD_SIZE];
@@ -5908,7 +6732,7 @@ fn execute_side_start_effect(
                     if !u.is_dead()
                         && !u.bit(ubits::GOLDEN)
                         && u.is_tribe(tribe)
-                        && u.tier == best_tier
+                        && u.tier() == best_tier
                     {
                         ties[count] = idx;
                         count += 1;
@@ -5996,7 +6820,7 @@ fn execute_side_start_effect(
                 random,
                 issued,
                 |board, unit| {
-                    (0..usize::from(unit.dr_len))
+                    (0..usize::from(unit.dr_len()))
                         .filter_map(|i| board.unit_dr_at(unit, i))
                         .any(|slot| {
                             matches!(
@@ -6013,7 +6837,7 @@ fn execute_side_start_effect(
                     attack: 4,
                     reborn_attack: 4,
                     health: 4,
-                    tier: 1,
+                    tier_and_dr_len: 1,
                     template: TPL_GOLDEN_FISH,
                     tribes: Tribe::Beast.bit(),
                     ..Unit::default()
@@ -6053,22 +6877,17 @@ fn execute_side_start_effect(
                 .into_iter()
                 .flatten()
             {
-                if keyword == Keyword::DivineShield {
-                    friendly.slots[pos].grant_divine_shield();
-                } else {
-                    friendly.slots[pos].add_flag_bits(keyword.bit());
-                }
+                friendly.grant_bonus_keyword(pos, keyword, templates, random);
             }
         }
         SideStartEffect::GiveLeftmostTribeShield { tribe, count } => {
             let mut given = 0_u8;
-            let flen = friendly.len();
-            for unit in &mut friendly.slots[..flen] {
+            for idx in 0..friendly.len() {
                 if given >= count.get() {
                     break;
                 }
-                if !unit.is_dead() && unit.is_tribe(tribe) {
-                    unit.grant_divine_shield();
+                if !friendly.slots[idx].is_dead() && friendly.slots[idx].is_tribe(tribe) {
+                    friendly.grant_bonus_keyword(idx, Keyword::DivineShield, templates, random);
                     given += 1;
                 }
             }
@@ -6079,18 +6898,15 @@ fn execute_side_start_effect(
             count,
         } => {
             for pos in friendly.tribe_targets(tribe, None, usize::from(count.get()), random) {
-                if keyword == Keyword::DivineShield {
-                    friendly.slots[pos].grant_divine_shield();
-                } else {
-                    friendly.slots[pos].add_flag_bits(keyword.bit());
-                }
+                friendly.grant_bonus_keyword(pos, keyword, templates, random);
             }
         }
         SideStartEffect::GiveRallyMinionsShield => {
-            let flen = friendly.len();
-            for unit in &mut friendly.slots[..flen] {
-                if !unit.is_dead() && unit.tpl(templates).rally.is_some() {
-                    unit.grant_divine_shield();
+            for idx in 0..friendly.len() {
+                if !friendly.slots[idx].is_dead()
+                    && friendly.slots[idx].tpl(templates).rally.is_some()
+                {
+                    friendly.grant_bonus_keyword(idx, Keyword::DivineShield, templates, random);
                 }
             }
         }
@@ -6257,7 +7073,7 @@ fn execute_side_start_effect(
                 }
                 let chosen = ties[usize::from(random.choose(tie_count as u8))];
                 friendly.grant_hand_stats(chosen, i32::from(attack), i32::from(health), templates);
-                let unit = friendly.remove_hand(chosen);
+                let unit = friendly.take_hand_for_summon(chosen);
                 if let Some(saved_idx) = friendly.save_unit(unit) {
                     friendly.push_space_summon(SpaceSummon::SavedExactCopy { saved_idx });
                 }
@@ -6280,7 +7096,7 @@ fn execute_side_start_effect(
                     attack: 3,
                     reborn_attack: 3,
                     health: 3,
-                    tier: 2,
+                    tier_and_dr_len: 2,
                     tribes: Tribe::Pirate.bit(),
                     ..Unit::default()
                 });
@@ -6311,7 +7127,7 @@ fn execute_side_start_effect(
             for pos in 0..board_len {
                 let unit = friendly.slots[pos];
                 if !unit.is_dead() {
-                    let is_converter = (0..usize::from(unit.dr_len))
+                    let is_converter = (0..usize::from(unit.dr_len()))
                         .filter_map(|i| friendly.unit_dr_at(&unit, i))
                         .any(|slot| {
                             matches!(
@@ -6372,7 +7188,13 @@ fn transform_into_teammate_best(
     if slot >= board.len() || teammates.is_empty() || board.slots[slot].is_dead() {
         return;
     }
-    let key = |u: &Unit| if by_tier { i32::from(u.tier) } else { u.health };
+    let key = |u: &Unit| {
+        if by_tier {
+            i32::from(u.tier())
+        } else {
+            u.health
+        }
+    };
     let best = teammates.iter().map(key).max().unwrap();
     let mut ties = [0_usize; MAX_BOARD_SIZE];
     let mut tie_count = 0;
@@ -6403,6 +7225,48 @@ fn execute_unit_soc_rule(
 ) {
     let templates = pools.templates;
     match rule {
+        StartOfCombatRule::MantidQueen { rolls_per_tribe } => {
+            let rolls = friendly.distinct_tribe_count() * usize::from(rolls_per_tribe.get());
+            for _ in 0..rolls {
+                friendly.grant_stats(index, 5, 5, templates);
+                let unit = friendly.slots[index];
+                let keywords = crate::SEASON_15_BONUS_KEYWORDS;
+                let count = keywords
+                    .iter()
+                    .filter(|&&kw| !unit.has(kw, templates))
+                    .count();
+                if count > 0 {
+                    let choice = usize::from(random.choose(count as u8));
+                    if let Some(keyword) = keywords
+                        .into_iter()
+                        .filter(|&kw| !unit.has(kw, templates))
+                        .nth(choice)
+                    {
+                        friendly.grant_bonus_keyword(index, keyword, templates, random);
+                    }
+                }
+            }
+        }
+        StartOfCombatRule::AdjacentMultiHitShields { extra_hits } => {
+            for pos in [
+                index.checked_sub(1),
+                (index + 1 < friendly.len()).then_some(index + 1),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let target = &mut friendly.slots[pos];
+                if !target.is_dead() {
+                    if target.has(Keyword::DivineShield, templates) {
+                        target.set_shield_hits(
+                            target.shield_hits().max(1).saturating_add(extra_hits.get()),
+                        );
+                    } else {
+                        friendly.grant_bonus_keyword(pos, Keyword::DivineShield, templates, random);
+                    }
+                }
+            }
+        }
         StartOfCombatRule::BuffTribe {
             tribe,
             attack,
@@ -6461,6 +7325,25 @@ fn execute_unit_soc_rule(
                 }
             }
         }
+        StartOfCombatRule::GainDeityStats { multiplier } => {
+            let (atk, hp) = if !friendly.bbit(bbits::DEITY_AWAKENED) && friendly.deity_packed != 0 {
+                (friendly.deity_attack.max(0), friendly.deity_health.max(0))
+            } else if let Some(unit) = friendly.slots[..friendly.len()]
+                .iter()
+                .find(|u| !u.is_dead() && u.deity().is_some())
+            {
+                (unit.attack.max(0), unit.health.max(0))
+            } else {
+                (0, 0)
+            };
+            let mult = i32::from(multiplier.get());
+            friendly.grant_stats(
+                index,
+                atk.saturating_mul(mult),
+                hp.saturating_mul(mult),
+                templates,
+            );
+        }
         StartOfCombatRule::BuffRandomTribeAndShield {
             tribe,
             attack,
@@ -6470,7 +7353,7 @@ fn execute_unit_soc_rule(
         } => {
             let exclude = other_only.then_some(index);
             for pos in friendly.tribe_targets(tribe, exclude, usize::from(count.get()), random) {
-                friendly.slots[pos].grant_divine_shield();
+                friendly.grant_bonus_keyword(pos, Keyword::DivineShield, templates, random);
                 friendly.grant_stats(pos, i32::from(attack), i32::from(health), templates);
             }
         }
@@ -6502,6 +7385,14 @@ fn execute_unit_soc_rule(
                 sum_hp.saturating_mul(mult),
                 templates,
             );
+        }
+        StartOfCombatRule::PrototypeBuilder => {
+            let builder_serial = friendly.slots[index].serial;
+            if !friendly.space_queue.iter().any(|item| {
+                matches!(item, Some(SpaceSummon::PrototypeAutomaton { builder_serial: serial }) if *serial == builder_serial)
+            }) {
+                friendly.push_space_summon(SpaceSummon::PrototypeAutomaton { builder_serial });
+            }
         }
         StartOfCombatRule::DiremuckSummon { count } => {
             for _ in 0..count.get() {
@@ -6559,7 +7450,7 @@ fn execute_unit_soc_rule(
                     continue;
                 }
                 let src = friendly.slots[pos];
-                let dr_cnt = usize::from(src.dr_len);
+                let dr_cnt = usize::from(src.dr_len());
                 let gd_cnt = usize::from(src.granted_dr_len());
                 if dr_cnt == 0
                     && gd_cnt == 0
@@ -6617,21 +7508,6 @@ fn execute_unit_soc_rule(
                     friendly.push_unit_granted_dr(&mut u, dr_id);
                     friendly.slots[pos] = u;
                 }
-            }
-        }
-        StartOfCombatRule::GainDeityStats => {
-            let stats = if !friendly.bbit(bbits::DEITY_AWAKENED) {
-                friendly
-                    .deity()
-                    .map(|deity| (deity.attack.max(0), deity.health.max(0)))
-            } else {
-                friendly.slots[..friendly.len()]
-                    .iter()
-                    .find(|unit| !unit.is_dead() && unit.deity().is_some())
-                    .map(|unit| (unit.attack.max(0), unit.health.max(0)))
-            };
-            if let Some((atk, hp)) = stats {
-                friendly.grant_stats(index, atk, hp, templates);
             }
         }
         StartOfCombatRule::TriggerOwnDeathrattles => {
@@ -6799,27 +7675,42 @@ fn start_of_combat(
                             let source = friendly.slots[cur_pos].serial;
                             let mut any_enemy_hit_3plus = false;
                             for _ in 0..hits.get() {
-                                let flen = friendly.len();
-                                for (position, ally) in
-                                    friendly.slots[..flen].iter_mut().enumerate()
-                                {
-                                    if position != cur_pos {
-                                        deal_damage(ally, damage.into(), 0, templates);
+                                for position in 0..friendly.len() {
+                                    if position != cur_pos
+                                        && friendly.receive_effect_damage(
+                                            position,
+                                            damage.into(),
+                                            0,
+                                            pools,
+                                        )
+                                    {
+                                        friendly.credit_effect_damage(
+                                            cur_pos,
+                                            damage.into(),
+                                            pools,
+                                        );
                                     }
                                 }
-                                let olen = opposing.len();
-                                for enemy in &mut opposing.slots[..olen] {
-                                    if deal_damage(enemy, damage.into(), source, templates)
-                                        && damage >= 3
-                                    {
-                                        any_enemy_hit_3plus = true;
+                                for position in 0..opposing.len() {
+                                    if opposing.receive_effect_damage(
+                                        position,
+                                        damage.into(),
+                                        source,
+                                        pools,
+                                    ) {
+                                        friendly.credit_effect_damage(
+                                            cur_pos,
+                                            damage.into(),
+                                            pools,
+                                        );
+                                        any_enemy_hit_3plus |= damage >= 3;
                                     }
                                 }
                             }
                             friendly.resolve_damage_taken(pools, random);
                             opposing.resolve_damage_taken(pools, random);
-                            friendly.resolve_shield_loss(pools);
-                            opposing.resolve_shield_loss(pools);
+                            friendly.resolve_shield_loss(pools, random);
+                            opposing.resolve_shield_loss(pools, random);
                             if any_enemy_hit_3plus {
                                 opposing.trigger_reckoning(friendly, cur_pos);
                             }
@@ -6862,6 +7753,7 @@ fn start_of_combat(
                             copy.reborn_attack = copy.reborn_attack.saturating_mul(2);
                             copy.health = copy.health.saturating_mul(2);
                         }
+                        let copy = friendly.before_summoning_from_hand(copy);
                         friendly.insert(friendly.len(), copy, pools);
                     }
                 }
@@ -6941,6 +7833,11 @@ fn fight_impl<const TRACE: bool>(
     };
     for index in [side, side ^ 1] {
         let board = &mut boards[index];
+        board.set_bbit(
+            bbits::DEFER_SPACE_SUMMONS,
+            !board.start_mode_is_snapshot
+                && pools.static_effects[usize::from(board.side_index)].season_15,
+        );
         if board.bbit(bbits::BLESSED_OR_BLIGHTED) {
             board.set_bbit(bbits::BLESSED_OR_BLIGHTED, false);
             if board.len != 0 {
@@ -7110,11 +8007,24 @@ fn fight_impl<const TRACE: bool>(
     }
     if boards.iter().any(|board| {
         !board.start_mode_is_snapshot
-            && (board.bbit(bbits::HAS_SOC) || board.has_in_hand_soc(pools.templates))
+            && (board.bbit(bbits::HAS_SOC)
+                || board.has_in_hand_soc(pools.templates)
+                || board.bbit(bbits::DEFER_SPACE_SUMMONS))
     }) {
         start_of_combat(boards, side, pools, random, &mut reactions.issued);
         for board in &mut *boards {
             board.set_bbit(bbits::HAS_SOC, false);
+        }
+        // Queue attacks from minion opening effects may open slots before the deferred summons.
+        if boards
+            .iter()
+            .any(|board| board.bbit(bbits::DEFER_SPACE_SUMMONS))
+            && reactions.issued > 0
+        {
+            reactions.drain_impl::<TRACE>(boards, pools, random, trace.as_deref_mut())?;
+        }
+        for board in &mut *boards {
+            board.set_bbit(bbits::DEFER_SPACE_SUMMONS, false);
         }
         for index in [side, side ^ 1] {
             if !boards[index].start_mode_is_snapshot {
@@ -7207,6 +8117,9 @@ fn fight_impl<const TRACE: bool>(
 
 #[inline(always)]
 fn outcome([left, right]: &[Board; 2]) -> Option<FightResult> {
+    if left.bbit(bbits::DEFER_SPACE_SUMMONS) || right.bbit(bbits::DEFER_SPACE_SUMMONS) {
+        return None;
+    }
     match (left.len == 0, right.len == 0) {
         (true, true) => Some(FightResult::MutualElimination),
         (true, false) => Some(FightResult::Winner(1)),
@@ -7286,7 +8199,46 @@ fn attack_impl<const TRACE: bool>(
     let attacker_had_rally = attacker_tpl.rally.is_some()
         || attacker_tpl.extra_rally.is_some()
         || attackers.slots[attacker].extra_rally_atk > 0;
-    trigger_defend_secrets(defenders, defender, pools);
+    if defenders.active_hooks & hooks::COMBAT_MISSION != 0 {
+        defenders.advance_mission(
+            defender,
+            crate::CombatMissionEvent::Attacked,
+            1,
+            pools,
+            false,
+        );
+    }
+    if (defenders.active_hooks & hooks::ATTACKED) != 0 {
+        match defenders.slots[defender].tpl(templates).on_attacked {
+            Some(crate::OnAttackedEffect::ShieldOther { count }) => {
+                for _ in 0..count.get() {
+                    let mut candidates = [0_usize; MAX_BOARD_SIZE];
+                    let mut len = 0;
+                    for (idx, unit) in defenders.slots[..defenders.len()].iter().enumerate() {
+                        if idx != defender
+                            && !unit.is_dead()
+                            && !unit.has(Keyword::DivineShield, templates)
+                        {
+                            candidates[len] = idx;
+                            len += 1;
+                        }
+                    }
+                    if len == 0 {
+                        break;
+                    }
+                    let target = candidates[usize::from(random.choose(len as u8))];
+                    defenders.grant_bonus_keyword(target, Keyword::DivineShield, templates, random);
+                }
+            }
+            Some(crate::OnAttackedEffect::GainHandCards { count }) => {
+                for _ in 0..count.get() {
+                    defenders.add_to_hand(Unit::default(), pools);
+                }
+            }
+            None => {}
+        }
+    }
+    trigger_defend_secrets(defenders, defender, pools, random);
     if (defenders.active_hooks & hooks::TAUNT_ATTACKED) != 0
         && defenders.slots[defender].has(Keyword::Taunt, templates)
     {
@@ -7325,7 +8277,7 @@ fn attack_impl<const TRACE: bool>(
     }
     if attacker_is_dragon && attackers.faerie_dragon_scale_charges > 0 {
         attackers.faerie_dragon_scale_charges -= 1;
-        attackers.slots[attacker].grant_divine_shield();
+        attackers.grant_bonus_keyword(attacker, Keyword::DivineShield, templates, random);
     }
     if attacker_is_beast && attacker_static.lionfish_portrait_count > 0 {
         let stacks = i32::from(attacker_static.lionfish_portrait_count);
@@ -7337,11 +8289,18 @@ fn attack_impl<const TRACE: bool>(
         );
     }
     let mut gem_count = 0_u32;
+    let mut warband_gems = 0_u32;
     let mut dragon_buff = (0_u32, 0_u32);
     let mut beast_buff = (0_u32, 0_u32);
+    let mut blessing_casts = 0_u16;
     if (attackers.active_hooks & hooks::FRIENDLY_ATTACK) != 0 {
         for (index, unit) in attackers.slots[..attackers.len()].iter().enumerate() {
             match unit.tpl(templates).on_friendly_attack {
+                Some(OnFriendlyAttackEffect::RallyWarbandBloodGems { gems })
+                    if !unit.is_dead() && attacker_had_rally =>
+                {
+                    warband_gems += u32::from(gems.get());
+                }
                 Some(OnFriendlyAttackEffect::ProdigiousTusker { gems }) if index != attacker => {
                     gem_count = gem_count.saturating_add(u32::from(gems.get()));
                 }
@@ -7350,6 +8309,11 @@ fn attack_impl<const TRACE: bool>(
                 {
                     dragon_buff.0 = dragon_buff.0.saturating_add(u32::from(attack));
                     dragon_buff.1 = dragon_buff.1.saturating_add(u32::from(health));
+                }
+                Some(OnFriendlyAttackEffect::CastGoldrinnBlessing { count })
+                    if index != attacker && !unit.is_dead() && attacker_is_beast =>
+                {
+                    blessing_casts += u16::from(count.get());
                 }
                 Some(OnFriendlyAttackEffect::CageGnawer { attack, health })
                     if attacker_is_beast =>
@@ -7363,6 +8327,13 @@ fn attack_impl<const TRACE: bool>(
     }
     if gem_count > 0 {
         attackers.play_blood_gem(attacker, gem_count, templates, random, 0);
+    }
+    if warband_gems != 0 {
+        for pos in 0..attackers.len() {
+            if !attackers.slots[pos].is_dead() {
+                attackers.play_blood_gem(pos, warband_gems, templates, random, 0);
+            }
+        }
     }
     if dragon_buff != (0, 0) {
         attackers.grant_stats(
@@ -7380,6 +8351,9 @@ fn attack_impl<const TRACE: bool>(
                 attackers.grant_stats(idx, atk, hp, templates);
             }
         }
+    }
+    for _ in 0..blessing_casts {
+        attackers.cast_combat_spell(CombatSpell::GoldrinnBlessing, pools, random, true);
     }
     let rally_repeats = 1 + usize::from(attacker_static.extra_rally_triggers);
     for _ in 0..rally_repeats {
@@ -7409,34 +8383,40 @@ fn attack_impl<const TRACE: bool>(
         let defending = defenders.slots[defender];
         let defending_is_demon = defending.is_tribe(Tribe::Demon);
         let mut attacker_demon_hits = 0_u8;
-        let attacking = &mut attackers.slots[attacker];
-        let attacking_atk = attacking.attack;
+        let attacking_atk = attackers.slots[attacker].attack;
         let mut attacker_triggered_reckoning = false;
         let mut defender_triggered_reckoning = false;
-        attacking.clear(Keyword::Stealth);
-        let (dealt, excess) = hit(&mut defenders.slots[defender], *attacking, templates);
+        attackers.slots[attacker].clear(Keyword::Stealth);
+        let (dealt, excess) = attackers.strike(attacker, defenders, defender, true, pools);
         if dealt {
-            attacking.clear(Keyword::Venomous);
+            attackers.slots[attacker].clear(Keyword::Venomous);
             if defenders.slots[defender].is_dead() {
                 defenders.slots[defender].set_bit(ubits::KILLED_BY_ATTACK, true);
             }
             if attacker_is_demon {
                 attacker_demon_hits += 1;
             }
-            if attacking_atk >= 3 {
+            if resilient_damage(defending, attacking_atk, templates) >= 3 {
                 attacker_triggered_reckoning = true;
             }
         }
-        let retaliated = !immune_while_attacking && hit(attacking, defending, templates).0;
+        let retaliated = !immune_while_attacking
+            && defenders
+                .strike_with(defender, defending, attackers, attacker, false, pools)
+                .0;
         if retaliated {
             defenders.slots[defender].clear(Keyword::Venomous);
             if defending.attack >= 3 {
                 defender_triggered_reckoning = true;
             }
         }
-        if attacking.has(Keyword::Cleave, templates) {
-            if defender > 0 && hit(&mut defenders.slots[defender - 1], *attacking, templates).0 {
-                attacking.clear(Keyword::Venomous);
+        if attackers.slots[attacker].has(Keyword::Cleave, templates) {
+            if defender > 0
+                && attackers
+                    .strike(attacker, defenders, defender - 1, false, pools)
+                    .0
+            {
+                attackers.slots[attacker].clear(Keyword::Venomous);
                 if defenders.slots[defender - 1].is_dead() {
                     defenders.slots[defender - 1].set_bit(ubits::KILLED_BY_ATTACK, true);
                 }
@@ -7448,9 +8428,11 @@ fn attack_impl<const TRACE: bool>(
                 }
             }
             if defender + 1 < defenders.len()
-                && hit(&mut defenders.slots[defender + 1], *attacking, templates).0
+                && attackers
+                    .strike(attacker, defenders, defender + 1, false, pools)
+                    .0
             {
-                attacking.clear(Keyword::Venomous);
+                attackers.slots[attacker].clear(Keyword::Venomous);
                 if defenders.slots[defender + 1].is_dead() {
                     defenders.slots[defender + 1].set_bit(ubits::KILLED_BY_ATTACK, true);
                 }
@@ -7462,7 +8444,9 @@ fn attack_impl<const TRACE: bool>(
                 }
             }
         }
-        let cleave = attacking.tpl(templates).excess_damage_cleave;
+        let cleave = attackers.slots[attacker]
+            .tpl(templates)
+            .excess_damage_cleave;
         if cleave > 0 && excess > 0 && defenders.slots[defender].is_dead() {
             let left = defender.checked_sub(1);
             let right = (defender + 1 < defenders.len()).then_some(defender + 1);
@@ -7472,16 +8456,11 @@ fn attack_impl<const TRACE: bool>(
                 }
                 _ => [left, right],
             };
-            let source_serial = attacking.serial;
+            let source_serial = attackers.slots[attacker].serial;
             for target_index in targets.into_iter().flatten() {
-                if deal_damage(
-                    &mut defenders.slots[target_index],
-                    excess,
-                    source_serial,
-                    templates,
-                ) && excess >= 3
-                {
-                    attacker_triggered_reckoning = true;
+                if defenders.receive_effect_damage(target_index, excess, source_serial, pools) {
+                    attackers.credit_effect_damage(attacker, excess, pools);
+                    attacker_triggered_reckoning |= excess >= 3;
                 }
                 if defenders.slots[target_index].is_dead() {
                     defenders.slots[target_index].set_bit(ubits::KILLED_BY_ATTACK, true);
@@ -7561,11 +8540,11 @@ fn attack_impl<const TRACE: bool>(
                 }
             }
             let target_idx = ties[random.choose(tie_count as u8) as usize];
-            if deal_damage(
-                &mut defenders.slots[target_idx],
+            if defenders.receive_effect_damage(
+                target_idx,
                 devolitionist_damage,
                 attacker_serial,
-                templates,
+                pools,
             ) && devolitionist_damage >= 3
             {
                 defenders.trigger_reckoning(attackers, attacker);
@@ -7608,8 +8587,8 @@ fn attack_impl<const TRACE: bool>(
     defenders.resolve_damage_taken(pools, random);
     attackers.resolve_venomous_loss(pools);
     defenders.resolve_venomous_loss(pools);
-    attackers.resolve_shield_loss(pools);
-    defenders.resolve_shield_loss(pools);
+    attackers.resolve_shield_loss(pools, random);
+    defenders.resolve_shield_loss(pools, random);
     let any_dead_before_settle = if TRACE {
         attackers.has_dead() || defenders.has_dead()
     } else {
@@ -7783,8 +8762,8 @@ fn settle_deaths(
         }
         attackers.resolve_damage_taken(pools, random);
         defenders.resolve_damage_taken(pools, random);
-        attackers.resolve_shield_loss(pools);
-        defenders.resolve_shield_loss(pools);
+        attackers.resolve_shield_loss(pools, random);
+        defenders.resolve_shield_loss(pools, random);
     }
     attackers.awaken_deity(pools, random);
     defenders.awaken_deity(pools, random);
@@ -7814,6 +8793,19 @@ fn trigger_rally(
             let target = &mut defenders.slots[defender];
             target.clear(Keyword::Taunt);
             target.clear(Keyword::Reborn);
+            if attacker_static.season_15 {
+                for keyword in [
+                    Keyword::DivineShield,
+                    Keyword::TorethShield,
+                    Keyword::Windfury,
+                    Keyword::Venomous,
+                    Keyword::Poisonous,
+                    Keyword::Stealth,
+                    Keyword::Resilient,
+                ] {
+                    target.clear(keyword);
+                }
+            }
             target.set_taunt_stripped(true);
         }
         RallyEffect::GainTargetAttack { multiplier } => {
@@ -7831,27 +8823,36 @@ fn trigger_rally(
                 }
                 _ => [left, right],
             };
-            let attacking = &mut attackers.slots[attacker];
             for index in [Some(defender), neighbors[0], neighbors[1]]
                 .into_iter()
                 .flatten()
             {
-                if hit(&mut defenders.slots[index], *attacking, templates).0 {
-                    attacking.clear(Keyword::Venomous);
+                if attackers.strike(attacker, defenders, index, false, pools).0 {
+                    attackers.slots[attacker].clear(Keyword::Venomous);
                 }
             }
         }
         RallyEffect::GainAttack { attack } => {
             attackers.grant_stats(attacker, i32::from(attack), 0, templates);
         }
-        RallyEffect::GainDivineShield => attackers.slots[attacker].grant_divine_shield(),
+        RallyEffect::GainDivineShield => {
+            attackers.grant_bonus_keyword(attacker, Keyword::DivineShield, templates, random);
+        }
         RallyEffect::GainDivineShieldIfGoldenCount { min_golden } => {
-            let golden_count = attackers.slots[..attackers.len()]
-                .iter()
-                .filter(|unit| !unit.is_dead() && unit.bit(ubits::GOLDEN))
-                .count();
-            if golden_count >= usize::from(min_golden.get()) {
-                attackers.slots[attacker].grant_divine_shield();
+            let allies = &attackers.slots[..attackers.len()];
+            let qualifies = if attacker_static.season_15 {
+                allies.iter().enumerate().any(|(idx, unit)| {
+                    idx != attacker && !unit.is_dead() && unit.bit(ubits::GOLDEN)
+                })
+            } else {
+                allies
+                    .iter()
+                    .filter(|unit| !unit.is_dead() && unit.bit(ubits::GOLDEN))
+                    .count()
+                    >= usize::from(min_golden.get())
+            };
+            if qualifies {
+                attackers.grant_bonus_keyword(attacker, Keyword::DivineShield, templates, random);
             }
         }
         RallyEffect::GrantMurlocsVenomous { count } => {
@@ -7876,7 +8877,7 @@ fn trigger_rally(
                 }
             }
             for &index in &candidates[..limit] {
-                attackers.slots[index].add_flag_bits(Keyword::Venomous.bit());
+                attackers.grant_bonus_keyword(index, Keyword::Venomous, templates, random);
             }
         }
         RallyEffect::ImproveBloodGems { attack, health } => {
@@ -7911,7 +8912,7 @@ fn trigger_rally(
                         reborn_attack: 1,
                         tribes: Tribe::Beast.bit(),
                         health: 1,
-                        tier: 1,
+                        tier_and_dr_len: 1,
                         ..Unit::default()
                     },
                     pools,
@@ -7928,9 +8929,8 @@ fn trigger_rally(
                     reborn_attack: attack,
                     health,
                     tribes: Tribe::Beast.bit(),
-                    tier: 3,
+                    tier_and_dr_len: (u8::from(lobster_dr.is_some()) << 3) | 3,
                     drs: [lobster_dr.map(|s| s.get() as u16).unwrap_or(0), 0],
-                    dr_len: u8::from(lobster_dr.is_some()),
                     ..Unit::default()
                 },
                 pools,
@@ -7950,14 +8950,14 @@ fn trigger_rally(
                     attack: atk,
                     reborn_attack: atk,
                     health: hp,
-                    tier: 1,
+                    tier_and_dr_len: 1,
                     ..Unit::default()
                 };
                 if let Some(golem_pos) = attackers.insert(attacker + 1, golem, pools) {
                     let defending = defenders.slots[defender];
-                    let golem_unit = &mut attackers.slots[golem_pos];
-                    let _ = hit(&mut defenders.slots[defender], *golem_unit, templates);
-                    let (retaliated, _) = hit(golem_unit, defending, templates);
+                    attackers.strike(golem_pos, defenders, defender, true, pools);
+                    let (retaliated, _) = defenders
+                        .strike_with(defender, defending, attackers, golem_pos, false, pools);
                     if retaliated {
                         defenders.slots[defender].clear(Keyword::Venomous);
                     }
@@ -8014,7 +9014,7 @@ fn trigger_rally(
                 attack: atk,
                 reborn_attack: atk,
                 health: hp,
-                tier: 1,
+                tier_and_dr_len: 1,
                 tribes: Tribe::Dragon.bit(),
                 template: TPL_WHELP,
                 ..Unit::default()
@@ -8084,7 +9084,12 @@ fn trigger_rally(
     }
 }
 
-fn trigger_defend_secrets(defenders: &mut Board, defender: usize, pools: CombatPools<'_>) {
+fn trigger_defend_secrets(
+    defenders: &mut Board,
+    defender: usize,
+    pools: CombatPools<'_>,
+    random: &mut TrialRandom,
+) {
     if defenders.secrets_len == 0 || defender >= defenders.len() {
         return;
     }
@@ -8103,7 +9108,7 @@ fn trigger_defend_secrets(defenders: &mut Board, defender: usize, pools: CombatP
                     attack: 2,
                     reborn_attack: 2,
                     health: 3,
-                    tier: 1,
+                    tier_and_dr_len: 1,
                     tribes: Tribe::Beast.bit(),
                     ..Unit::default()
                 };
@@ -8121,7 +9126,7 @@ fn trigger_defend_secrets(defenders: &mut Board, defender: usize, pools: CombatP
                         attack: 1,
                         reborn_attack: 1,
                         health: 1,
-                        tier: 1,
+                        tier_and_dr_len: 1,
                         tribes: Tribe::Beast.bit(),
                         ..Unit::default()
                     };
@@ -8161,7 +9166,14 @@ fn trigger_defend_secrets(defenders: &mut Board, defender: usize, pools: CombatP
                     && (!defenders.slots[defender].has(Keyword::DivineShield, templates)
                         || defenders.slots[defender].shield_hits() < hits) =>
             {
-                defenders.slots[defender].grant_divine_shield();
+                if !defenders.slots[defender].has(Keyword::DivineShield, templates) {
+                    defenders.grant_bonus_keyword(
+                        defender,
+                        Keyword::DivineShield,
+                        templates,
+                        random,
+                    );
+                }
                 let next_hits = defenders.slots[defender].shield_hits().max(hits);
                 defenders.slots[defender].set_shield_hits(next_hits);
                 true
@@ -8176,6 +9188,21 @@ fn trigger_defend_secrets(defenders: &mut Board, defender: usize, pools: CombatP
         } else {
             idx += 1;
         }
+    }
+}
+
+#[inline(always)]
+fn attack_hit(target: &mut Unit, mut source: Unit, templates: &[UnitTemplate]) -> (bool, i32) {
+    source.attack = resilient_damage(*target, source.attack, templates);
+    hit(target, source, templates)
+}
+
+#[inline(always)]
+fn resilient_damage(target: Unit, attack: i32, templates: &[UnitTemplate]) -> i32 {
+    if attack > 0 && target.has(Keyword::Resilient, templates) {
+        attack / 2 + attack % 2
+    } else {
+        attack
     }
 }
 

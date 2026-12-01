@@ -553,6 +553,267 @@ pub fn hairline_action(ui: &mut egui::Ui, label: &str, accent: bool, enabled: bo
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionIcon {
+    SwapOrder,
+    Revert,
+    TechScan,
+    ReplayLoss,
+    Library,
+    SimRounds,
+}
+
+fn paint_action_icon(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color: Color32) {
+    let stroke = Stroke::new(1.15, color);
+    let c = rect.center();
+    let r = (rect.width().min(rect.height()) * 0.44).max(3.5);
+    match icon {
+        ActionIcon::SwapOrder => {
+            // Opposing horizontal arrows (reorder)
+            let y1 = c.y - r * 0.42;
+            let y2 = c.y + r * 0.42;
+            painter.line_segment([Pos2::new(c.x - r, y1), Pos2::new(c.x + r, y1)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.45, y1 - r * 0.38),
+                    Pos2::new(c.x + r, y1),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.45, y1 + r * 0.38),
+                    Pos2::new(c.x + r, y1),
+                ],
+                stroke,
+            );
+            painter.line_segment([Pos2::new(c.x - r, y2), Pos2::new(c.x + r, y2)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.45, y2 - r * 0.38),
+                    Pos2::new(c.x - r, y2),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.45, y2 + r * 0.38),
+                    Pos2::new(c.x - r, y2),
+                ],
+                stroke,
+            );
+        }
+        ActionIcon::Revert => {
+            // Crisp undo loop + arrowhead
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.85, c.y - r * 0.35),
+                    Pos2::new(c.x + r * 0.45, c.y - r * 0.35),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.45, c.y - r * 0.35),
+                    Pos2::new(c.x + r * 0.85, c.y + r * 0.1),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.85, c.y + r * 0.1),
+                    Pos2::new(c.x + r * 0.45, c.y + r * 0.55),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.45, c.y + r * 0.55),
+                    Pos2::new(c.x - r * 0.45, c.y + r * 0.55),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.45, c.y - r * 0.75),
+                    Pos2::new(c.x - r * 0.85, c.y - r * 0.35),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.45, c.y + r * 0.05),
+                    Pos2::new(c.x - r * 0.85, c.y - r * 0.35),
+                ],
+                stroke,
+            );
+        }
+        ActionIcon::TechScan => {
+            // Sharp 4-point spark / tech diamond
+            let pts = vec![
+                Pos2::new(c.x, c.y - r),
+                Pos2::new(c.x + r * 0.32, c.y - r * 0.32),
+                Pos2::new(c.x + r, c.y),
+                Pos2::new(c.x + r * 0.32, c.y + r * 0.32),
+                Pos2::new(c.x, c.y + r),
+                Pos2::new(c.x - r * 0.32, c.y + r * 0.32),
+                Pos2::new(c.x - r, c.y),
+                Pos2::new(c.x - r * 0.32, c.y - r * 0.32),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        ActionIcon::ReplayLoss => {
+            // Triangle play glyph
+            let pts = vec![
+                Pos2::new(c.x - r * 0.65, c.y - r * 0.85),
+                Pos2::new(c.x + r * 0.85, c.y),
+                Pos2::new(c.x - r * 0.65, c.y + r * 0.85),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        ActionIcon::Library => {
+            // Twin catalog bars / cards grid
+            let r1 = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.85, c.y - r * 0.8),
+                Pos2::new(c.x - r * 0.15, c.y + r * 0.8),
+            );
+            let r2 = Rect::from_min_max(
+                Pos2::new(c.x + r * 0.15, c.y - r * 0.8),
+                Pos2::new(c.x + r * 0.85, c.y + r * 0.8),
+            );
+            painter.rect_stroke(r1, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+            painter.rect_stroke(r2, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+        }
+        ActionIcon::SimRounds => {
+            // Crossed combat blades
+            painter.line_segment(
+                [Pos2::new(c.x - r, c.y + r), Pos2::new(c.x + r, c.y - r)],
+                stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - r, c.y - r), Pos2::new(c.x + r, c.y + r)],
+                stroke,
+            );
+        }
+    }
+}
+
+pub fn measure_hairline_icon_action_width(ui: &egui::Ui, label: &str) -> f32 {
+    let pal = Palette::of(ui.ctx());
+    let font = mono(TYPE_BODY);
+    let icon_sz = 10.0_f32;
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, pal.text_primary);
+    galley.size().x + icon_sz + 22.0
+}
+
+pub fn hairline_icon_action(
+    ui: &mut egui::Ui,
+    icon: ActionIcon,
+    label: &str,
+    compact_icon_only: bool,
+    accent: bool,
+    enabled: bool,
+) -> Response {
+    hairline_icon_action_sized(ui, icon, label, compact_icon_only, accent, enabled, None)
+}
+
+pub fn hairline_icon_action_sized(
+    ui: &mut egui::Ui,
+    icon: ActionIcon,
+    label: &str,
+    compact_icon_only: bool,
+    accent: bool,
+    enabled: bool,
+    min_width: Option<f32>,
+) -> Response {
+    let pal = Palette::of(ui.ctx());
+    let font = mono(TYPE_BODY);
+    let icon_sz = 10.0_f32;
+    let size = if compact_icon_only {
+        Vec2::new(26.0, 26.0)
+    } else {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), pal.text_primary);
+        let natural_w = galley.size().x + icon_sz + 22.0;
+        Vec2::new(natural_w.max(min_width.unwrap_or(0.0)), 26.0)
+    };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled && ui.is_enabled(), label)
+    });
+    if ui.is_rect_visible(rect) {
+        let (border, fg) = if !enabled {
+            (pal.hairline, pal.text_muted)
+        } else if accent {
+            if response.hovered() || response.has_focus() {
+                (pal.accent_coral, pal.text_primary)
+            } else {
+                (pal.accent_coral, pal.accent_coral)
+            }
+        } else if response.hovered() || response.has_focus() {
+            (pal.text_primary, pal.text_primary)
+        } else {
+            (pal.text_muted, pal.text_primary)
+        };
+        let fill = if enabled && (response.hovered() || response.has_focus()) {
+            pal.hover_bg
+        } else {
+            pal.bg
+        };
+        ui.painter().rect(
+            rect,
+            CornerRadius::ZERO,
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        if enabled && response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.expand(1.0),
+                CornerRadius::ZERO,
+                Stroke::new(1.0, pal.accent_coral),
+                StrokeKind::Outside,
+            );
+        }
+        if compact_icon_only {
+            let ir = Rect::from_center_size(rect.center(), Vec2::splat(icon_sz));
+            paint_action_icon(ui.painter(), ir, icon, fg);
+        } else {
+            let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+            let total_w = icon_sz + 6.0 + galley.size().x;
+            let start_x = rect.center().x - total_w * 0.5;
+            let ir = Rect::from_center_size(
+                Pos2::new(start_x + icon_sz * 0.5, rect.center().y),
+                Vec2::splat(icon_sz),
+            );
+            paint_action_icon(ui.painter(), ir, icon, fg);
+            let text_pos = Pos2::new(
+                start_x + icon_sz + 6.0,
+                rect.center().y - galley.size().y * 0.5,
+            );
+            ui.painter().galley(text_pos, galley, fg);
+        }
+    }
+    let resp = if compact_icon_only {
+        response.on_hover_text(label)
+    } else {
+        response
+    };
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
 pub fn square_checkbox(
     ui: &mut egui::Ui,
     checked: &mut bool,

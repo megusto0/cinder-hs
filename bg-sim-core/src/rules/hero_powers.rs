@@ -195,15 +195,22 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
                 attack: 1,
                 health: 1,
             }),
-            BROODMOTHER => effects.push_side_avenge(SideAvenge {
-                deaths: NonZeroU8::new(4).unwrap(),
-                effect: SideAvengeEffect::SummonAttackingWhelp {
-                    attack: 1,
-                    health: 1,
-                    step_attack: 1,
-                    step_health: 1,
-                },
-            }),
+            BROODMOTHER => {
+                let stat = power
+                    .script_num(1)
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|&n| n >= 1)
+                    .unwrap_or(1);
+                effects.push_side_avenge(SideAvenge {
+                    deaths: NonZeroU8::new(4).unwrap(),
+                    effect: SideAvengeEffect::SummonAttackingWhelp {
+                        attack: stat,
+                        health: stat,
+                        step_attack: 1,
+                        step_health: 1,
+                    },
+                });
+            }
             _ => {}
         }
     }

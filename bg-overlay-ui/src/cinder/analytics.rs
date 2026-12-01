@@ -129,8 +129,6 @@ struct AnalyticsCacheKey {
 
 struct AnalyticsCache {
     key: AnalyticsCacheKey,
-    solo_count: usize,
-    duos_count: usize,
     filtered_indices: Vec<usize>,
     kpis: Kpis,
     combat: CombatStats,
@@ -261,47 +259,10 @@ impl AnalyticsView {
         let mut active_metric = self.effective_metric(&filtered_init);
 
         let mut filter_changed = false;
+        self.mode = GameMode::Solo;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            for mode in [GameMode::Solo, GameMode::Duos] {
-                let mode_count = match mode {
-                    GameMode::Solo => cache.solo_count,
-                    GameMode::Duos => cache.duos_count,
-                };
-                if mode_count == 0 && self.mode != mode {
-                    let muted = Color32::from_rgba_unmultiplied(
-                        pal.text_muted.r(),
-                        pal.text_muted.g(),
-                        pal.text_muted.b(),
-                        128,
-                    );
-                    let font = sans(TYPE_BODY);
-                    let galley = ui
-                        .painter()
-                        .layout_no_wrap(mode.label().to_owned(), font, muted);
-                    let desired = Vec2::new(galley.size().x, galley.size().y + 5.0);
-                    let (rect, resp) = ui.allocate_exact_size(desired, Sense::hover());
-                    if ui.is_rect_visible(rect) {
-                        ui.painter().galley(
-                            Pos2::new(rect.left(), rect.top() + 1.0),
-                            galley,
-                            muted,
-                        );
-                    }
-                    resp.on_hover_text(format!(
-                        "{} {}",
-                        t("No matches recorded for", "Нет матчей для режима:"),
-                        mode.label()
-                    ));
-                } else if nav_link(ui, mode.label(), self.mode == mode, sans(TYPE_BODY)).clicked()
-                    && self.mode != mode
-                {
-                    self.mode = mode;
-                    filter_changed = true;
-                }
-            }
             if mmr_available {
-                ui.add_space(18.0);
                 for metric in [Metric::Mmr, Metric::Placement] {
                     if nav_link(ui, metric.label(), active_metric == metric, sans(TYPE_BODY))
                         .clicked()
@@ -492,16 +453,10 @@ impl AnalyticsView {
     ) -> bool {
         let total_completed = all_matches.iter().filter(|m| is_completed(m)).count();
         let all_in_mode = filtered_indices_for(all_matches, self.mode, TimeRange::All).len();
-        let other_mode = match self.mode {
-            GameMode::Solo => GameMode::Duos,
-            GameMode::Duos => GameMode::Solo,
-        };
-        let in_other_mode = filtered_indices_for(all_matches, other_mode, TimeRange::All).len();
 
         #[derive(Clone, Copy)]
         enum EmptyAction {
             SwitchAll,
-            SwitchMode,
             OpenSettings,
         }
 
@@ -560,21 +515,6 @@ impl AnalyticsView {
                 },
                 Some((t("Switch to All", "Показать всё"), EmptyAction::SwitchAll)),
             )
-        } else if in_other_mode > 0 {
-            (
-                if current_lang() == Language::Ru {
-                    format!("Нет записанных матчей ({})", self.mode.label())
-                } else {
-                    format!("No {} matches recorded", self.mode.label())
-                },
-                Some((
-                    match other_mode {
-                        GameMode::Solo => t("Switch to Solo", "Переключить на Соло"),
-                        GameMode::Duos => t("Switch to Duos", "Переключить на Дуэты"),
-                    },
-                    EmptyAction::SwitchMode,
-                )),
-            )
         } else {
             (
                 t(
@@ -601,10 +541,6 @@ impl AnalyticsView {
                     if hairline_action(ui, btn_label, accent, true).clicked() {
                         match kind {
                             EmptyAction::SwitchAll => self.range = TimeRange::All,
-                            EmptyAction::SwitchMode => {
-                                self.mode = other_mode;
-                                self.range = TimeRange::All;
-                            }
                             EmptyAction::OpenSettings => open_settings = true,
                         }
                     }
@@ -1305,16 +1241,6 @@ fn build_cache(
     leaderboard_mmr: Option<u32>,
     history_rev: u64,
 ) -> AnalyticsCache {
-    let mut solo_count = 0_usize;
-    let mut duos_count = 0_usize;
-    for m in all {
-        if is_completed(m) {
-            match m.mode {
-                GameMode::Solo => solo_count += 1,
-                GameMode::Duos => duos_count += 1,
-            }
-        }
-    }
     let indices = filtered_indices_for(all, mode, range);
     let refs: Vec<&MatchSummaryEntry> = indices.iter().map(|&i| all[i].as_ref()).collect();
     let (kpis, combat) = compute_kpis(&refs, leaderboard_mmr, mode);
@@ -1325,8 +1251,6 @@ fn build_cache(
             range,
             leaderboard_mmr,
         },
-        solo_count,
-        duos_count,
         filtered_indices: indices,
         kpis,
         combat,
@@ -2378,15 +2302,11 @@ mod tests {
             });
         });
 
-        let mut duos_pos = None;
         let mut texts = Vec::new();
         let mut top_bar_texts = Vec::new();
         for s in &out1.shapes {
             if let egui::epaint::Shape::Text(t) = &s.shape {
                 let txt = t.galley.text().to_owned();
-                if txt == "Duos" {
-                    duos_pos = Some(t.pos + Vec2::new(8.0, 6.0));
-                }
                 if t.pos.y < 60.0 {
                     top_bar_texts.push(txt.clone());
                 }
@@ -2396,51 +2316,14 @@ mod tests {
         assert!(
             !top_bar_texts
                 .iter()
-                .any(|t| t == "Top-4" || t == "Placement"),
-            "top bar must omit redundant Placement / Top-4 metric toggle: {top_bar_texts:?}"
+                .any(|t| t == "Top-4" || t == "Placement" || t == "Duos" || t == "Solo"),
+            "top bar must omit Placement / Top-4 / Solo / Duos toggles: {top_bar_texts:?}"
         );
         assert!(
             !texts.iter().any(|t| t.contains("Best finish")),
             "Best finish KPI must be removed: {texts:?}"
         );
-        let click_pos = duos_pos.expect("expected Duos mode label in top bar");
-        let click_raw = egui::RawInput {
-            events: vec![
-                egui::Event::PointerMoved(click_pos),
-                egui::Event::PointerButton {
-                    pos: click_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos: click_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            ..raw_init
-        };
-        let _ = ctx.run(click_raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                view.show(
-                    ui,
-                    &matches,
-                    1,
-                    None,
-                    false,
-                    false,
-                    LogStatus::WaitingForHs,
-                    None,
-                );
-            });
-        });
-        assert_eq!(
-            view.mode,
-            GameMode::Solo,
-            "clicking disabled Duos with 0 games must not switch mode"
-        );
+        assert_eq!(view.mode, GameMode::Solo);
     }
 
     #[test]
@@ -2463,8 +2346,7 @@ mod tests {
             mk(4, 1, Tribe::Demons, "Millhouse", Some(0.0), Some(0.2)),
         ];
         let cache = build_cache(&matches, GameMode::Solo, TimeRange::All, None, 42);
-        assert_eq!(cache.solo_count, 4);
-        assert_eq!(cache.duos_count, 0);
+        assert_eq!(cache.filtered_indices.len(), 4);
         assert_eq!(cache.kpis.avg_text, "2.75");
         assert_eq!(cache.kpis.center_text, "75.0%");
         assert_eq!(cache.kpis.center_caption, "Top-4 rate · 3 / 4");
@@ -2785,11 +2667,7 @@ mod tests {
         for s in &out.shapes {
             if let egui::epaint::Shape::Text(t) = &s.shape {
                 let txt = t.galley.text().to_owned();
-                if matches!(
-                    txt.as_str(),
-                    "Solo" | "Duos" | "Patch" | "Season" | "30d" | "All"
-                ) && t.pos.y < 60.0
-                {
+                if matches!(txt.as_str(), "Patch" | "Season" | "30d" | "All") && t.pos.y < 60.0 {
                     filter_ys.push((txt.clone(), t.pos.y));
                 }
                 all_texts.push(txt);
@@ -2797,8 +2675,8 @@ mod tests {
         }
         assert_eq!(
             filter_ys.len(),
-            6,
-            "expected 6 filter labels: {filter_ys:?}"
+            4,
+            "expected 4 time-range filter labels: {filter_ys:?}"
         );
         let base_y = filter_ys[0].1;
         for (lbl, y) in &filter_ys {

@@ -29,6 +29,13 @@ use eframe::egui::{
 };
 use std::{collections::HashMap, sync::OnceLock};
 
+#[path = "patch_37_2.rs"]
+mod patch_37_2;
+
+pub use patch_37_2::{
+    PATCH_37_2_BUILD, Patch37_2KindFilter, Patch37_2Tab, is_patch_37_2_match, patch_37_2_banner,
+};
+
 pub const PATCH_36_6_3_BUILD: u32 = 236_000;
 #[allow(dead_code)]
 pub const PRE_36_6_3_PREVIEW_BUILD: u32 = 235_900;
@@ -39,7 +46,9 @@ pub const PREVIEW_POST_36_6_3_KEY: &str = "preview:post-36.6.3";
 #[allow(dead_code)]
 pub const PREVIEW_PRE_36_6_3_KEY: &str = "preview:pre-36.6.3";
 
-const MAX_CONTENT_WIDTH: f32 = 1240.0;
+pub(super) const TWO_COL_GAP: f32 = 28.0;
+pub(super) const TWO_COL_COMPACT_MIN_W: f32 = 1080.0;
+pub(super) const TWO_COL_DIFF_TOKENS_MIN_W: f32 = 1200.0;
 const MAX_PROSE_WIDTH: f32 = 760.0;
 
 const TRIBE_OPTIONS: &[&str] = &[
@@ -157,14 +166,36 @@ impl PatchDensity {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PatchId {
+    Patch36_6_3,
+    #[default]
+    Patch37_2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatchBannerInfo {
+    pub patch_id: PatchId,
+    pub version: &'static str,
+    pub badge: &'static str,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PatchNotesState {
+    pub patch: PatchId,
     pub filter: PatchSectionFilter,
     pub change_filter: ChangeFilter,
+    pub tab_37_2: Patch37_2Tab,
+    pub kind_37_2: Patch37_2KindFilter,
     pub tribe_filter: Option<String>,
     pub search: String,
     pub density: PatchDensity,
     pub show_dev_comment: bool,
+    pub show_removed_minions: bool,
+    pub show_returning_minor_tw: bool,
+    pub show_returning_major_tw: bool,
     pub reset_scroll: bool,
 }
 
@@ -172,12 +203,36 @@ impl PatchNotesState {
     #[allow(dead_code)]
     pub fn new_36_6_3() -> Self {
         Self {
+            patch: PatchId::Patch36_6_3,
             filter: PatchSectionFilter::All,
             change_filter: ChangeFilter::All,
+            tab_37_2: Patch37_2Tab::All,
+            kind_37_2: Patch37_2KindFilter::All,
             tribe_filter: None,
             search: String::new(),
             density: PatchDensity::Tokens,
             show_dev_comment: true,
+            show_removed_minions: false,
+            show_returning_minor_tw: false,
+            show_returning_major_tw: false,
+            reset_scroll: true,
+        }
+    }
+
+    pub fn new_37_2() -> Self {
+        Self {
+            patch: PatchId::Patch37_2,
+            filter: PatchSectionFilter::All,
+            change_filter: ChangeFilter::All,
+            tab_37_2: Patch37_2Tab::All,
+            kind_37_2: Patch37_2KindFilter::All,
+            tribe_filter: None,
+            search: String::new(),
+            density: PatchDensity::Tokens,
+            show_dev_comment: true,
+            show_removed_minions: false,
+            show_returning_minor_tw: false,
+            show_returning_major_tw: false,
             reset_scroll: true,
         }
     }
@@ -191,6 +246,19 @@ impl PatchNotesState {
     fn reset_filters(&mut self) {
         self.search.clear();
         self.change_filter = ChangeFilter::All;
+        self.tribe_filter = None;
+        self.reset_scroll = true;
+    }
+
+    pub(crate) fn has_active_37_2_filters(&self) -> bool {
+        !self.search.trim().is_empty()
+            || self.kind_37_2 != Patch37_2KindFilter::All
+            || self.tribe_filter.is_some()
+    }
+
+    pub(crate) fn reset_37_2_filters(&mut self) {
+        self.search.clear();
+        self.kind_37_2 = Patch37_2KindFilter::All;
         self.tribe_filter = None;
         self.reset_scroll = true;
     }
@@ -379,7 +447,13 @@ pub struct PreviewMatchBundle {
 }
 
 pub fn patch_label_for_build(hs_build: u32) -> Option<&'static str> {
-    (hs_build > 0 && hs_build < PATCH_36_6_3_BUILD).then_some("v36.6.2")
+    if hs_build >= PATCH_37_2_BUILD {
+        Some("v37.2")
+    } else if hs_build > 0 && hs_build < PATCH_36_6_3_BUILD {
+        Some("v36.6.2")
+    } else {
+        None
+    }
 }
 
 pub fn historical_card_for_build(
@@ -2110,6 +2184,9 @@ pub fn show_patch_notes(
     assets: &mut SharedAssets,
     pal: Palette,
 ) -> bool {
+    if state.patch == PatchId::Patch37_2 {
+        return patch_37_2::show_patch_37_2(ui, state, assets, pal);
+    }
     let mut back = ui.input(|i| i.key_pressed(egui::Key::Escape));
     let doc = patch_36_6_3();
 
@@ -2117,12 +2194,12 @@ pub fn show_patch_notes(
         .frame(egui::Frame::new().fill(pal.bg))
         .show_inside(ui, |ui| {
             let total_w = ui.available_width().max(320.0);
-            let content_w = (total_w - 2.0 * f32::from(PAGE_PAD_X)).clamp(320.0, MAX_CONTENT_WIDTH);
-            let side_pad = ((total_w - content_w) * 0.5).max(f32::from(PAGE_PAD_X));
+            let pad_x = f32::from(PAGE_PAD_X);
+            let content_w = (total_w - 2.0 * pad_x).max(320.0);
             ui.add_space(f32::from(PAGE_PAD_Y));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(side_pad);
+                ui.add_space(pad_x);
                 ui.allocate_ui_with_layout(
                     Vec2::new(content_w, 0.0),
                     egui::Layout::top_down(egui::Align::LEFT),
@@ -2150,14 +2227,13 @@ pub fn show_patch_notes(
             }
             scroll.show(ui, |ui| {
                 let total_w = ui.available_width().max(320.0);
-                let content_w =
-                    (total_w - 2.0 * f32::from(PAGE_PAD_X)).clamp(320.0, MAX_CONTENT_WIDTH);
-                let side_pad = ((total_w - content_w) * 0.5).max(f32::from(PAGE_PAD_X));
+                let pad_x = f32::from(PAGE_PAD_X);
+                let content_w = (total_w - 2.0 * pad_x).max(320.0);
 
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.add_space(side_pad);
+                    ui.add_space(pad_x);
                     ui.allocate_ui_with_layout(
                         Vec2::new(content_w, 0.0),
                         egui::Layout::top_down(egui::Align::LEFT),
@@ -2494,9 +2570,16 @@ fn paint_patch_body(
                 Some(&sub),
                 pal,
             );
-            for entry in &solo {
-                paint_card_diff_row(ui, entry, state.density, content_w, assets, pal);
-            }
+            paint_two_col_grid(
+                ui,
+                &solo,
+                content_w,
+                diff_grid_min_w(state.density),
+                pal,
+                |ui, entry, col_w| {
+                    paint_card_diff_row(ui, entry, state.density, col_w, assets, pal);
+                },
+            );
             ui.add_space(16.0);
             rendered_any = true;
         }
@@ -2507,9 +2590,16 @@ fn paint_patch_body(
                 Some(t("1 Duos update", "1 изменение для Дуо")),
                 pal,
             );
-            for entry in &duos {
-                paint_card_diff_row(ui, entry, state.density, content_w, assets, pal);
-            }
+            paint_two_col_grid(
+                ui,
+                &duos,
+                content_w,
+                diff_grid_min_w(state.density),
+                pal,
+                |ui, entry, col_w| {
+                    paint_card_diff_row(ui, entry, state.density, col_w, assets, pal);
+                },
+            );
             ui.add_space(20.0);
             rendered_any = true;
         }
@@ -2545,9 +2635,16 @@ fn paint_patch_body(
                 )),
                 pal,
             );
-            for entry in &deities {
-                paint_card_diff_row(ui, entry, state.density, content_w, assets, pal);
-            }
+            paint_two_col_grid(
+                ui,
+                &deities,
+                content_w,
+                diff_grid_min_w(state.density),
+                pal,
+                |ui, entry, col_w| {
+                    paint_card_diff_row(ui, entry, state.density, col_w, assets, pal);
+                },
+            );
             ui.add_space(16.0);
             rendered_any = true;
         }
@@ -2558,9 +2655,16 @@ fn paint_patch_body(
                 None,
                 pal,
             );
-            for entry in &spells {
-                paint_card_diff_row(ui, entry, state.density, content_w, assets, pal);
-            }
+            paint_two_col_grid(
+                ui,
+                &spells,
+                content_w,
+                diff_grid_min_w(state.density),
+                pal,
+                |ui, entry, col_w| {
+                    paint_card_diff_row(ui, entry, state.density, col_w, assets, pal);
+                },
+            );
             ui.add_space(16.0);
             rendered_any = true;
         }
@@ -2571,9 +2675,16 @@ fn paint_patch_body(
                 None,
                 pal,
             );
-            for entry in &gifts {
-                paint_dark_gift_row(ui, entry, content_w, assets, pal);
-            }
+            paint_two_col_grid(
+                ui,
+                &gifts,
+                content_w,
+                TWO_COL_COMPACT_MIN_W,
+                pal,
+                |ui, entry, col_w| {
+                    paint_dark_gift_row(ui, entry, col_w, assets, pal);
+                },
+            );
             ui.add_space(20.0);
             rendered_any = true;
         }
@@ -2616,9 +2727,16 @@ fn paint_patch_body(
                 None,
                 pal,
             );
-            for entry in &reworks {
-                paint_trinket_rework_row(ui, entry, content_w, assets, pal);
-            }
+            paint_two_col_grid(
+                ui,
+                &reworks,
+                content_w,
+                TWO_COL_DIFF_TOKENS_MIN_W,
+                pal,
+                |ui, entry, col_w| {
+                    paint_trinket_rework_row(ui, entry, col_w, assets, pal);
+                },
+            );
             ui.add_space(16.0);
             rendered_any = true;
         }
@@ -2765,6 +2883,65 @@ fn paint_patch_body(
     }
 }
 
+pub(super) fn diff_grid_min_w(density: PatchDensity) -> f32 {
+    match density {
+        PatchDensity::Compact => TWO_COL_COMPACT_MIN_W,
+        PatchDensity::Tokens => TWO_COL_DIFF_TOKENS_MIN_W,
+    }
+}
+
+pub(super) fn paint_two_col_grid<T>(
+    ui: &mut egui::Ui,
+    items: &[T],
+    avail_w: f32,
+    two_col_min_w: f32,
+    pal: Palette,
+    mut paint_item: impl FnMut(&mut egui::Ui, &T, f32),
+) {
+    if avail_w >= two_col_min_w && items.len() >= 2 {
+        let col_w = ((avail_w - TWO_COL_GAP) * 0.5).floor().max(260.0);
+        for pair in items.chunks(2) {
+            let pair_resp = ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(col_w, 0.0),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_width(col_w);
+                        paint_item(ui, &pair[0], col_w);
+                    },
+                );
+                if let Some(right) = pair.get(1) {
+                    ui.add_space(TWO_COL_GAP);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(col_w, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.set_width(col_w);
+                            paint_item(ui, right, col_w);
+                        },
+                    );
+                }
+            });
+            if pair.len() == 2 {
+                let r = pair_resp.response.rect;
+                let div_x = (r.left() + col_w + TWO_COL_GAP * 0.5).floor() + 0.5;
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(div_x, r.top() + 4.0),
+                        Pos2::new(div_x, r.bottom() - 4.0),
+                    ],
+                    Stroke::new(1.0, pal.row_hairline),
+                );
+            }
+        }
+    } else {
+        for item in items {
+            paint_item(ui, item, avail_w);
+        }
+    }
+}
+
 fn paint_section_header(ui: &mut egui::Ui, title: &str, subtitle: Option<&str>, pal: Palette) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
@@ -2904,58 +3081,93 @@ fn paint_pool_group(
         .fill(pal.surface)
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width().max(180.0));
+            let inner_w = ui.available_width().max(180.0);
+            ui.set_min_width(inner_w);
             ui.label(
                 egui::RichText::new(heading)
                     .font(mono(TYPE_EYEBROW))
                     .color(accent),
             );
             ui.add_space(6.0);
-            for item in items {
-                let row_w = ui.available_width().max(180.0);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 36.0), Sense::click());
-                attach_card_link_context_menu(&resp, item.card_id, false, assets);
-                if ui.is_rect_visible(rect) {
-                    if resp.hovered() {
-                        ui.painter()
-                            .rect_filled(rect, CornerRadius::ZERO, pal.tonal_hover);
-                    }
-                    assets.mark_card_visible(item.card_id);
-                    let icon_center = Pos2::new(rect.left() + 16.0, rect.center().y);
-                    assets.paint_circular_medallion(
-                        ui,
-                        icon_center,
-                        13.5,
-                        item.card_id,
-                        pal.hairline,
-                        1.0,
-                        pal,
+            let gap = 20.0;
+            let cols: usize = if inner_w >= 1360.0 && items.len() >= 3 {
+                3
+            } else if inner_w >= 820.0 && items.len() >= 2 {
+                2
+            } else {
+                1
+            };
+            let tile_w =
+                ((inner_w - gap * (cols.saturating_sub(1) as f32)) / (cols as f32)).max(180.0);
+            for (row_idx, row) in items.chunks(cols).enumerate() {
+                let (row_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(inner_w, 36.0), Sense::hover());
+                let row_visible = ui.is_rect_visible(row_rect);
+                for (c_idx, item) in row.iter().enumerate() {
+                    let x = row_rect.left() + (c_idx as f32) * (tile_w + gap);
+                    let rect =
+                        Rect::from_min_size(Pos2::new(x, row_rect.top()), Vec2::new(tile_w, 36.0));
+                    let resp = ui.interact(
+                        rect,
+                        ui.id()
+                            .with(("pn_pool", heading, row_idx, c_idx, item.card_id, item.name)),
+                        Sense::click(),
                     );
-                    let disp_name = localized_card_title(item.card_id, item.name, assets);
-                    let tribe_disp = race_label(item.tribe, current_lang());
-                    ui.painter().text(
-                        Pos2::new(icon_center.x + 22.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        disp_name,
-                        sans_bold(TYPE_BODY),
-                        pal.text_primary,
-                    );
-                    ui.painter().text(
-                        Pos2::new(rect.right() - 8.0, rect.center().y),
-                        Align2::RIGHT_CENTER,
-                        if current_lang() == Language::Ru {
-                            format!("Тир {} · {tribe_disp}", item.tier)
+                    attach_card_link_context_menu(&resp, item.card_id, false, assets);
+                    if row_visible {
+                        if resp.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, CornerRadius::ZERO, pal.tonal_hover);
+                        }
+                        assets.mark_card_visible(item.card_id);
+                        let icon_center = Pos2::new(rect.left() + 16.0, rect.center().y);
+                        assets.paint_circular_medallion(
+                            ui,
+                            icon_center,
+                            13.5,
+                            item.card_id,
+                            pal.hairline,
+                            1.0,
+                            pal,
+                        );
+                        let disp_name = localized_card_title(item.card_id, item.name, assets);
+                        let tribe_disp = race_label(item.tribe, current_lang());
+                        ui.painter().text(
+                            Pos2::new(icon_center.x + 22.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            disp_name,
+                            sans_bold(TYPE_BODY),
+                            pal.text_primary,
+                        );
+                        if item.tier > 0 {
+                            ui.painter().text(
+                                Pos2::new(rect.right() - 8.0, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                if current_lang() == Language::Ru {
+                                    format!("Тир {} · {tribe_disp}", item.tier)
+                                } else {
+                                    format!("Tier {} · {tribe_disp}", item.tier)
+                                },
+                                mono(TYPE_EYEBROW),
+                                pal.text_secondary,
+                            );
                         } else {
-                            format!("Tier {} · {tribe_disp}", item.tier)
-                        },
-                        mono(TYPE_EYEBROW),
-                        pal.text_secondary,
-                    );
-                }
-                if resp.hovered() {
-                    let preview_anchor =
-                        Rect::from_min_size(rect.min, Vec2::new(260.0, rect.height()));
-                    assets.show_tile_card_preview(ui.ctx(), preview_anchor, item.card_id, None);
+                            ui.painter().text(
+                                Pos2::new(rect.right() - 8.0, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                tribe_disp,
+                                mono(TYPE_EYEBROW),
+                                pal.text_secondary,
+                            );
+                        }
+                    }
+                    if resp.hovered() {
+                        let preview_anchor = Rect::from_min_size(
+                            rect.min,
+                            Vec2::new(260.0_f32.min(rect.width()), rect.height()),
+                        );
+                        assets.show_tile_card_preview(ui.ctx(), preview_anchor, item.card_id, None);
+                    }
                 }
             }
         });
@@ -3354,20 +3566,24 @@ fn paint_card_diff_row(
 
     let old_hover = ui.interact(
         old_rect,
-        ui.id().with(("pn_old", entry.card_id, entry.subtitle)),
+        ui.id()
+            .with(("pn_old", entry.card_id, entry.name, entry.subtitle)),
         Sense::click(),
     );
     let new_hover = ui.interact(
         new_rect,
-        ui.id().with(("pn_new", entry.card_id, entry.subtitle)),
+        ui.id()
+            .with(("pn_new", entry.card_id, entry.name, entry.subtitle)),
         Sense::click(),
     );
-    attach_card_link_context_menu(&old_hover, entry.card_id, false, assets);
-    attach_card_link_context_menu(&new_hover, entry.card_id, false, assets);
-    if old_hover.hovered() {
-        assets.show_tile_card_preview(ui.ctx(), old_rect, entry.card_id, None);
-    } else if new_hover.hovered() {
-        assets.show_tile_card_preview(ui.ctx(), new_rect, entry.card_id, None);
+    if !entry.card_id.is_empty() {
+        attach_card_link_context_menu(&old_hover, entry.card_id, false, assets);
+        attach_card_link_context_menu(&new_hover, entry.card_id, false, assets);
+        if old_hover.hovered() {
+            assets.show_tile_card_preview(ui.ctx(), old_rect, entry.card_id, None);
+        } else if new_hover.hovered() {
+            assets.show_tile_card_preview(ui.ctx(), new_rect, entry.card_id, None);
+        }
     }
 
     let tags = build_meta_tags(entry, pal);
@@ -3434,7 +3650,9 @@ fn paint_card_compact_row(
     let row_h = (content_h + 22.0).max(76.0);
 
     let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::click());
-    attach_card_link_context_menu(&resp, entry.card_id, false, assets);
+    if !entry.card_id.is_empty() {
+        attach_card_link_context_menu(&resp, entry.card_id, false, assets);
+    }
     if !ui.is_rect_visible(row_rect) {
         return;
     }
@@ -3450,7 +3668,9 @@ fn paint_card_compact_row(
         Stroke::new(1.0, pal.row_hairline),
     );
 
-    assets.mark_card_visible(entry.card_id);
+    if !entry.card_id.is_empty() {
+        assets.mark_card_visible(entry.card_id);
+    }
     let icon_center = Pos2::new(row_rect.left() + 24.0, row_rect.center().y);
     assets.paint_circular_medallion(
         ui,
@@ -3764,7 +3984,9 @@ fn paint_trinket_cost_group(
     );
     ui.add_space(6.0);
 
-    let cols: usize = if avail_w >= 980.0 {
+    let cols: usize = if avail_w >= 1440.0 {
+        4
+    } else if avail_w >= 980.0 {
         3
     } else if avail_w >= 620.0 {
         2
@@ -3960,6 +4182,18 @@ mod tests {
         }
     }
 
+    fn collect_text_positions(shape: &Shape, out: &mut Vec<(String, f32)>) {
+        match shape {
+            Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos.x)),
+            Shape::Vec(v) => {
+                for s in v {
+                    collect_text_positions(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[test]
     fn diff_words_highlights_nightmare_corroder_text_cleanly() {
         let segs = diff_words(
@@ -4148,5 +4382,51 @@ mod tests {
         assert_eq!(pre.summary.hs_build, PRE_36_6_3_PREVIEW_BUILD);
         assert!(find_preview_match(PREVIEW_POST_36_6_3_KEY).is_some());
         assert!(find_preview_match(PREVIEW_PRE_36_6_3_KEY).is_some());
+    }
+
+    #[test]
+    fn patch_36_6_3_header_is_left_anchored_at_page_pad_x() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, ThemeMode::Dark);
+        let pal = Palette::of(&ctx);
+        let mut assets = SharedAssets::new(
+            ctx.clone(),
+            std::sync::Arc::new(Vec::new()),
+            std::sync::Arc::new(std::collections::HashMap::new()),
+        );
+        let mut state = PatchNotesState::new_36_6_3();
+
+        for (w, h) in [(1920.0_f32, 1080.0_f32), (1024.0_f32, 768.0_f32)] {
+            state.reset_scroll = true;
+            let mut last_output = None;
+            for _ in 0..2 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                    ..Default::default()
+                };
+                last_output = Some(ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
+                        .show(ctx, |ui| {
+                            show_patch_notes(ui, &mut state, &mut assets, pal);
+                        });
+                }));
+            }
+            let output = last_output.expect("frame output");
+            let mut positioned = Vec::new();
+            for cs in &output.shapes {
+                collect_text_positions(&cs.shape, &mut positioned);
+            }
+            let back_x = positioned
+                .iter()
+                .find(|(txt, _)| txt.contains("← Matches") || txt.contains("← Матчи"))
+                .map(|(_, x)| *x)
+                .expect("← Matches breadcrumb text should be rendered");
+            assert!(
+                back_x >= f32::from(PAGE_PAD_X) && back_x <= 48.0,
+                "{w}x{h}: ← Matches must be left-anchored near PAGE_PAD_X={}, got x={back_x}",
+                PAGE_PAD_X
+            );
+        }
     }
 }

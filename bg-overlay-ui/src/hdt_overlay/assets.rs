@@ -1,12 +1,14 @@
 #[path = "../visuals/asset_cache.rs"]
 pub mod asset_cache;
 
-use self::asset_cache::{AssetCache, Layer, TIERS, base_id, is_golden, trim_white_pillarbox};
+use self::asset_cache::{
+    AssetCache, Layer, TIERS, base_id, bundled_portrait_bytes, is_golden, trim_white_pillarbox,
+};
 use super::{
     pool::PoolCard,
     style::{hs_rules, hs_rules_bold, hs_title},
 };
-use crate::i18n::{Language, hsjson_render_paths, render_cache_filename};
+use crate::i18n::{Language, hsjson_render_paths, keyword_label, render_cache_filename};
 use bg_state_engine::Minion;
 use eframe::egui::{
     self, Color32, ColorImage, Context, CornerRadius, FontId, Id, Order, Pos2, Rect, Shape, Stroke,
@@ -51,6 +53,10 @@ const TRIBE_ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/overlay/tribes/beast.png"),
     ),
     (
+        "demon",
+        include_bytes!("../../assets/overlay/tribes/demon.png"),
+    ),
+    (
         "dragon",
         include_bytes!("../../assets/overlay/tribes/dragon.png"),
     ),
@@ -59,8 +65,28 @@ const TRIBE_ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/overlay/tribes/elemental.png"),
     ),
     (
+        "mech",
+        include_bytes!("../../assets/overlay/tribes/mech.png"),
+    ),
+    (
+        "murloc",
+        include_bytes!("../../assets/overlay/tribes/murloc.png"),
+    ),
+    (
+        "naga",
+        include_bytes!("../../assets/overlay/tribes/naga.png"),
+    ),
+    (
         "pirate",
         include_bytes!("../../assets/overlay/tribes/pirate.png"),
+    ),
+    (
+        "quilboar",
+        include_bytes!("../../assets/overlay/tribes/quilboar.png"),
+    ),
+    (
+        "undead",
+        include_bytes!("../../assets/overlay/tribes/undead.png"),
     ),
     ("all", include_bytes!("../../assets/overlay/tribes/all.png")),
     (
@@ -100,8 +126,13 @@ enum DecodeReq {
     Strip(String),
     #[allow(dead_code)]
     SquareTile(String),
-    HoverCard(String, Vec<String>, Option<[u64; 2]>, bool),
-    Portrait(String, Option<[u64; 2]>, Option<&'static [u8]>),
+    HoverCard {
+        key: String,
+        candidates: Vec<String>,
+        allow_local: bool,
+        is_golden: bool,
+    },
+    Portrait(String),
 }
 
 enum NetJob {
@@ -226,8 +257,6 @@ struct CachedTex {
 ///   and a priority/LIFO 4-thread WinHTTP Keep-Alive pool for all 11 tribes.
 pub struct OverlayAssets {
     tokens: AssetCache,
-    portrait_ranges: HashMap<String, [u64; 2]>,
-    bgs_card_ranges: HashMap<String, [u64; 2]>,
     locale: Arc<AtomicU8>,
     requests: SyncSender<DecodeReq>,
     decoded: Receiver<DecodedMsg>,
@@ -327,16 +356,6 @@ pub fn request_repaint_registered_overlays(ctx: &Context) {
 impl OverlayAssets {
     pub fn new(ctx: Context) -> Self {
         let tokens = AssetCache::new(ctx.clone(), None);
-        let strip_ranges: HashMap<String, [usize; 2]> =
-            serde_json::from_str(STRIPS_INDEX).expect("bundled overlay strips index");
-        let tile_ranges: HashMap<String, [usize; 2]> =
-            serde_json::from_str(MODIFIER_TILE_INDEX).expect("bundled modifier tile index");
-        let portrait_ranges: HashMap<String, [u64; 2]> =
-            serde_json::from_str(PORTRAITS_INDEX).expect("bundled overlay portraits index");
-        let bgs_card_ranges: HashMap<String, [u64; 2]> =
-            serde_json::from_str(BGS_CARDS_INDEX).expect("bundled overlay bgs cards index");
-
-        let overlay_dir = resolve_overlay_assets_dir();
         let cache_dir = resolve_bgs_cache_dir();
 
         let (requests, incoming) = sync_channel::<DecodeReq>(128);
@@ -428,6 +447,16 @@ impl OverlayAssets {
                 ok
             };
 
+            let overlay_dir = resolve_overlay_assets_dir();
+            let strip_ranges: HashMap<String, [usize; 2]> =
+                serde_json::from_str(STRIPS_INDEX).expect("bundled overlay strips index");
+            let tile_ranges: HashMap<String, [usize; 2]> =
+                serde_json::from_str(MODIFIER_TILE_INDEX).expect("bundled modifier tile index");
+            let portrait_ranges: HashMap<String, [u64; 2]> =
+                serde_json::from_str(PORTRAITS_INDEX).expect("bundled overlay portraits index");
+            let bgs_card_ranges: HashMap<String, [u64; 2]> =
+                serde_json::from_str(BGS_CARDS_INDEX).expect("bundled overlay bgs cards index");
+
             // 1. Decode HDT TribeIcons & Golden frame layers
             for &(key, bytes) in TRIBE_ICONS {
                 if let Ok(img) = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
@@ -510,8 +539,15 @@ impl OverlayAssets {
                             return;
                         }
                     }
-                    DecodeReq::HoverCard(key, candidates, range, is_golden) => {
-                        let local = range
+                    DecodeReq::HoverCard {
+                        key,
+                        candidates,
+                        allow_local,
+                        is_golden,
+                    } => {
+                        let local = allow_local
+                            .then(|| bgs_card_ranges.get(&key).copied())
+                            .flatten()
                             .and_then(|[start, end]| {
                                 bgs_file
                                     .as_mut()
@@ -542,16 +578,19 @@ impl OverlayAssets {
                             }
                         }
                     }
-                    DecodeReq::Portrait(id, range, fallback_bytes) => {
-                        let local = range
-                            .and_then(|[start, end]| {
+                    DecodeReq::Portrait(id) => {
+                        let local = portrait_ranges
+                            .get(&id)
+                            .and_then(|&[start, end]| {
                                 port_file
                                     .as_mut()
                                     .and_then(|f| read_range(f, start, end))
                                     .and_then(|bytes| decode_portrait_bytes(&bytes))
                             })
                             .or_else(|| load_portrait_from_cache(cache_dir.as_deref(), &id))
-                            .or_else(|| fallback_bytes.and_then(decode_portrait_bytes));
+                            .or_else(|| {
+                                bundled_portrait_bytes(&id).and_then(decode_portrait_bytes)
+                            });
                         if let Some(ci) = local {
                             if !send(DecodedMsg::Portrait(id, Some(ci)), true) {
                                 return;
@@ -577,8 +616,6 @@ impl OverlayAssets {
 
         Self {
             tokens,
-            portrait_ranges,
-            bgs_card_ranges,
             locale,
             requests,
             decoded,
@@ -778,22 +815,17 @@ impl OverlayAssets {
             entry.last_used = self.clock;
             return entry.texture.as_ref().map(|t| (t.id(), t.size_vec2()));
         }
-        let lang = Language::from_u8(self.locale.load(Ordering::Relaxed));
-        let range = if lang == Language::En {
-            self.bgs_card_ranges.get(card_id).copied()
-        } else {
-            None
-        };
         if !card_id.is_empty()
             && !self.hover_pending.contains(card_id)
             && self
                 .requests
-                .try_send(DecodeReq::HoverCard(
-                    card_id.to_owned(),
-                    vec![card_id.to_owned()],
-                    range,
-                    false,
-                ))
+                .try_send(DecodeReq::HoverCard {
+                    key: card_id.to_owned(),
+                    candidates: vec![card_id.to_owned()],
+                    allow_local: Language::from_u8(self.locale.load(Ordering::Relaxed))
+                        == Language::En,
+                    is_golden: false,
+                })
                 .is_ok()
         {
             self.hover_pending.insert(card_id.to_owned());
@@ -817,12 +849,12 @@ impl OverlayAssets {
         if !self.hover_pending.contains(&key)
             && self
                 .requests
-                .try_send(DecodeReq::HoverCard(
-                    key.clone(),
-                    card.golden_render_candidates(),
-                    None,
-                    true,
-                ))
+                .try_send(DecodeReq::HoverCard {
+                    key: key.clone(),
+                    candidates: card.golden_render_candidates(),
+                    allow_local: false,
+                    is_golden: true,
+                })
                 .is_ok()
         {
             self.hover_pending.insert(key);
@@ -843,11 +875,7 @@ impl OverlayAssets {
             && self.portrait_pending.len() < 16
             && self
                 .requests
-                .try_send(DecodeReq::Portrait(
-                    key.to_owned(),
-                    self.portrait_ranges.get(key).copied(),
-                    self.tokens.bundled_portrait_bytes(key),
-                ))
+                .try_send(DecodeReq::Portrait(key.to_owned()))
                 .is_ok()
         {
             self.portrait_pending.insert(key.to_owned());
@@ -1346,6 +1374,10 @@ impl OverlayAssets {
             ));
         }
 
+        if has("RESILIENT") {
+            paint_resilient_badge(painter, rect);
+        }
+
         // 5. Bottom keyword icons (Poisonous / Venomous / Deathrattle / Rally)
         let mut badges = Vec::new();
         if has("POISONOUS") {
@@ -1630,6 +1662,29 @@ fn read_range(file: &mut File, start: u64, end: u64) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; len];
     file.read_exact(&mut buf).ok()?;
     Some(buf)
+}
+
+pub(crate) fn paint_resilient_badge(painter: &egui::Painter, rect: Rect) {
+    let size = (rect.width() * 0.27).clamp(9.0, 16.0);
+    let badge = Rect::from_center_size(
+        rect.min + Vec2::new(rect.width() * 0.78, rect.height() * 0.24),
+        Vec2::splat(size),
+    );
+    let edge = Color32::from_rgb(0xcb, 0xd5, 0xf4);
+    painter.rect(
+        badge,
+        2.0,
+        Color32::from_rgb(0x30, 0x3a, 0x65),
+        Stroke::new(1.0, edge),
+        egui::StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            badge.left_bottom() + Vec2::new(3.0, -3.0),
+            badge.right_top() + Vec2::new(-3.0, 3.0),
+        ],
+        Stroke::new(1.0, edge),
+    );
 }
 
 fn format_token_stat(value: Option<i32>, width: f32) -> String {
@@ -2465,6 +2520,14 @@ fn append_overlay_keyword_highlights(
         "Magnetize",
         "Magnetic",
         "Avenge",
+        "Resilient",
+        "Mission",
+        "Activate",
+        "Elemental Invocation",
+        keyword_label("RESILIENT", Language::Ru),
+        keyword_label("MISSION", Language::Ru),
+        keyword_label("ACTIVATE", Language::Ru),
+        keyword_label("ELEMENTAL_INVOCATION", Language::Ru),
     ];
     let mut rem = segment;
     while !rem.is_empty() {
@@ -2796,5 +2859,25 @@ mod tests {
 
         set_root_companion_visible(prev_vis);
         set_root_companion_occluded(prev_occ);
+    }
+
+    #[test]
+    fn all_card_type_filter_tribe_icons_decode_cleanly() {
+        use super::super::pool::CardTypeFilter;
+        for ct in CardTypeFilter::ALL_TRIBES.into_iter().chain([
+            CardTypeFilter::All,
+            CardTypeFilter::Neutral,
+            CardTypeFilter::Spells,
+        ]) {
+            let key = ct.icon_key();
+            let bytes = TRIBE_ICONS
+                .iter()
+                .find_map(|&(k, b)| (k == key).then_some(b))
+                .unwrap_or_else(|| panic!("missing tribe icon for {ct:?} ({key})"));
+            let img = image::load_from_memory(bytes)
+                .unwrap_or_else(|e| panic!("failed to decode tribe icon {key}: {e}"));
+            assert_eq!(img.width(), 48, "icon {key} width");
+            assert_eq!(img.height(), 48, "icon {key} height");
+        }
     }
 }

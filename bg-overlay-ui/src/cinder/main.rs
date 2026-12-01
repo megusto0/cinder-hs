@@ -17,6 +17,7 @@ mod match_overview;
 mod matches;
 mod models;
 mod patch_notes;
+mod report;
 mod settings;
 mod simulator;
 mod theme;
@@ -83,7 +84,7 @@ fn install_crash_hook() {
     }));
 }
 
-fn build_native_options(prefer_dx12_visual: bool) -> eframe::NativeOptions {
+fn build_native_options(prefer_dx12_visual: bool, initial_size: [f32; 2]) -> eframe::NativeOptions {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut wgpu_setup = eframe::egui_wgpu::WgpuSetupCreateNew {
         device_descriptor: std::sync::Arc::new(|adapter| {
@@ -128,7 +129,7 @@ fn build_native_options(prefer_dx12_visual: bool) -> eframe::NativeOptions {
             // so `false` forces the deferred `cinder-overlay` swapchain to opaque black.
             .with_transparent(true)
             .with_resizable(true)
-            .with_inner_size([1280.0, 720.0])
+            .with_inner_size(initial_size)
             .with_min_inner_size([860.0, 560.0])
             .with_icon(std::sync::Arc::new(theme::cinder_window_icon())),
         renderer: eframe::Renderer::Wgpu,
@@ -137,11 +138,25 @@ fn build_native_options(prefer_dx12_visual: bool) -> eframe::NativeOptions {
     }
 }
 
-fn run_with_options(cli: CliOptions, prefer_dx12_visual: bool) -> eframe::Result<()> {
+fn run_with_options(
+    cli: CliOptions,
+    config: config::CinderConfig,
+    prefer_dx12_visual: bool,
+) -> eframe::Result<()> {
+    let initial_size = [
+        f32::from(config.window_width),
+        f32::from(config.window_height),
+    ];
     eframe::run_native(
         "cinder",
-        build_native_options(prefer_dx12_visual),
-        Box::new(move |cc| Ok(Box::new(CinderApp::new(cc.egui_ctx.clone(), cli)))),
+        build_native_options(prefer_dx12_visual, initial_size),
+        Box::new(move |cc| {
+            Ok(Box::new(CinderApp::new_with_config(
+                cc.egui_ctx.clone(),
+                cli,
+                config,
+            )))
+        }),
     )
 }
 
@@ -167,13 +182,14 @@ fn main() -> anyhow::Result<()> {
         None
     };
 
-    let launch_res = match run_with_options(cli.clone(), cfg!(windows)) {
+    let initial_config = config::CinderConfig::load();
+    let launch_res = match run_with_options(cli.clone(), initial_config.clone(), cfg!(windows)) {
         Ok(()) => Ok(()),
         Err(primary_err) if cfg!(windows) => {
             write_crash_log(&format!(
                 "DX12/DxgiFromVisual launch failed ({primary_err}); retrying default WGPU backend"
             ));
-            run_with_options(cli, false)
+            run_with_options(cli, initial_config, false)
         }
         Err(err) => Err(err),
     };

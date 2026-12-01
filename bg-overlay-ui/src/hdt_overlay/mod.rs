@@ -73,6 +73,9 @@ impl HdtOverlay {
                 &mut hit_regions,
             );
         }
+        let _ =
+            odds_bar::show_turn_counter(ctx, game_rect, state.phase, state.turn, opacity, compact);
+        let _ = leaderboard::show_last_opponent_dot(ctx, game_rect, state, opacity);
 
         // 2. Right-Edge Minion Pool / Almanac Browser Rail + Filter Popover + Dual Card Hover
         self.right_rail.show(

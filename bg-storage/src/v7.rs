@@ -142,6 +142,8 @@ pub struct MatchSummaryRow {
     pub tribe: Option<String>,
     pub final_board: Vec<DisplayMinion>,
     pub friendly_mods: Vec<String>,
+    #[serde(default)]
+    pub timewarp_tiers: Vec<(String, bg_state_engine::TimewarpTier)>,
     pub active_tribes: Vec<String>,
     pub rounds_simulated: u32,
     pub luck: Option<f32>,
@@ -671,6 +673,7 @@ fn match_summary_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Match
         tribe: row.get(12)?,
         final_board,
         friendly_mods,
+        timewarp_tiers: Vec::new(),
         active_tribes,
         rounds_simulated: row.get::<_, u32>(16).unwrap_or(0),
         luck: row.get::<_, Option<f64>>(17)?.map(|v| v as f32),
@@ -689,6 +692,36 @@ pub fn v6_backup_path(db_path: &Path) -> PathBuf {
     parent.join(format!("{stem}.v6.bak.sqlite3"))
 }
 
+fn append_unique_timewarp_picks(
+    friendly_mods: &mut Vec<String>,
+    timewarp_tiers: &mut Vec<(String, bg_state_engine::TimewarpTier)>,
+    tier: bg_state_engine::TimewarpTier,
+    picks: &[String],
+) {
+    for card_id in picks {
+        if card_id.is_empty() || is_placeholder_modifier_id(card_id) {
+            continue;
+        }
+        if !friendly_mods.iter().any(|existing| existing == card_id) {
+            friendly_mods.push(card_id.clone());
+        }
+        if !timewarp_tiers
+            .iter()
+            .any(|(existing, _)| existing == card_id)
+        {
+            timewarp_tiers.push((card_id.clone(), tier));
+        }
+    }
+}
+
+fn timewarp_tier_from_kind(kind: &str) -> bg_state_engine::TimewarpTier {
+    if kind == "timewarp_major" {
+        bg_state_engine::TimewarpTier::Major
+    } else {
+        bg_state_engine::TimewarpTier::Minor
+    }
+}
+
 impl Store {
     /// Loads every match summary (Tier A) in reverse chronological order without reading `snapshot` JSON.
     pub fn load_summaries(&self) -> Result<Vec<MatchSummaryRow>> {
@@ -696,19 +729,95 @@ impl Store {
             "SELECT {SUMMARY_SELECT_COLUMNS} FROM matches ORDER BY imported_at DESC, id DESC"
         );
         let mut stmt = self.connection.prepare(&sql)?;
-        let rows = stmt
+        let mut rows = stmt
             .query_map([], match_summary_row_from_sql)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        self.merge_timewarp_picks_into_summaries(&mut rows)?;
         Ok(rows)
     }
 
     /// Loads one match's Tier A summary row.
     pub fn load_summary(&self, match_id: i64) -> Result<Option<MatchSummaryRow>> {
         let sql = format!("SELECT {SUMMARY_SELECT_COLUMNS} FROM matches WHERE id = ?1");
-        self.connection
+        let mut row = self
+            .connection
             .query_row(&sql, params![match_id], match_summary_row_from_sql)
             .optional()
-            .context("load match summary row")
+            .context("load match summary row")?;
+        if let Some(ref mut summary) = row {
+            self.merge_timewarp_picks_for_match(summary)?;
+        }
+        Ok(row)
+    }
+
+    fn merge_timewarp_picks_into_summaries(&self, rows: &mut [MatchSummaryRow]) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut stmt = self.connection.prepare(
+            "SELECT match_id, kind, chosen_json
+             FROM match_decisions
+             WHERE kind IN ('timewarp_minor', 'timewarp_major')
+             ORDER BY turn ASC, id ASC",
+        )?;
+        let mut by_match: HashMap<i64, Vec<(bg_state_engine::TimewarpTier, Vec<String>)>> =
+            HashMap::new();
+        let picks = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for pick in picks {
+            let (match_id, kind, chosen_json) = pick?;
+            if let Ok(chosen) = serde_json::from_str::<Vec<String>>(&chosen_json) {
+                by_match
+                    .entry(match_id)
+                    .or_default()
+                    .push((timewarp_tier_from_kind(&kind), chosen));
+            }
+        }
+        if by_match.is_empty() {
+            return Ok(());
+        }
+        for row in rows {
+            if let Some(entries) = by_match.get(&row.id) {
+                for (tier, picks) in entries {
+                    append_unique_timewarp_picks(
+                        &mut row.friendly_mods,
+                        &mut row.timewarp_tiers,
+                        *tier,
+                        picks,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn merge_timewarp_picks_for_match(&self, row: &mut MatchSummaryRow) -> Result<()> {
+        let mut stmt = self.connection.prepare(
+            "SELECT kind, chosen_json
+             FROM match_decisions
+             WHERE match_id = ?1 AND kind IN ('timewarp_minor', 'timewarp_major')
+             ORDER BY turn ASC, id ASC",
+        )?;
+        let picks = stmt.query_map(params![row.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for pick in picks {
+            let (kind, chosen_json) = pick?;
+            if let Ok(chosen) = serde_json::from_str::<Vec<String>>(&chosen_json) {
+                append_unique_timewarp_picks(
+                    &mut row.friendly_mods,
+                    &mut row.timewarp_tiers,
+                    timewarp_tier_from_kind(&kind),
+                    &chosen,
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Loads Tier B detail (round summaries, display boards, odds, order audits, decisions, modifiers) for one match.

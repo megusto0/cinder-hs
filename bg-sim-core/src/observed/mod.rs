@@ -19,11 +19,13 @@ use effects::{
 use crate::Keyword;
 pub(crate) use crate::rules::hero_powers::{FRAGRANT_PHYLACTERY, TENTACULAR, WINGMEN};
 use crate::rules::{
-    hero_powers::{IMPENDING_SACRIFICE, TENTACULAR_DBF_ID, WINGMEN_BUFF},
+    hero_powers::{BROODMOTHER, IMPENDING_SACRIFICE, TENTACULAR_DBF_ID, WINGMEN_BUFF},
     quest_rewards,
     spells_enchantments::DIREMUCK_ENCH,
     trinkets::SOUL_FERMENTER,
 };
+
+const PUTRICIDE_STITCH_ENCH: &str = "ICC_828e";
 use crate::{
     CombatEffects, DeityKind, DuoScenario, DuoTeam, DuoWarband, FragrantPhylactery, Scenario,
     Settings, Simulation, SpaceSummon, StartMode, Warband,
@@ -214,7 +216,7 @@ fn has_other_opening_effect(snapshot: &bg_state_engine::CombatSnapshot) -> bool 
                 && crate::relevance::lookup(id).is_some_and(|entry| {
                     entry.relevance == crate::relevance::Relevance::StartOfCombat
                         || entry.reason.contains("start of combat")
-                        || entry.reason.contains("when you have space")
+                        || entry.reason.contains("you have space")
                 })
         })
     };
@@ -356,6 +358,166 @@ fn apply_logged_tentacular(
     }
 }
 
+fn apply_logged_broodmother(
+    state: &SideSnapshot,
+    side: CombatSide,
+    unsupported: &mut Vec<UnsupportedEffect>,
+) {
+    let mut broodmothers = state
+        .hero_powers
+        .iter()
+        .filter(|power| power.card_id.as_deref() == Some(BROODMOTHER))
+        .peekable();
+    if broodmothers.peek().is_none() {
+        return;
+    }
+    let all_scaled = broodmothers.all(|power| {
+        power
+            .script_num(1)
+            .and_then(|n| i32::try_from(n).ok())
+            .is_some_and(|n| n >= 1)
+    });
+    if all_scaled {
+        unsupported.retain(|effect| {
+            !(effect.side == Some(side)
+                && effect.source == EffectSource::HeroPower
+                && effect.card_id.as_deref() == Some(BROODMOTHER))
+        });
+    }
+}
+
+fn putricide_part_already_in_carrier_tags(card: &Card, start_mode: StartMode) -> bool {
+    let Some(entry) = crate::relevance::lookup(&card.id) else {
+        return false;
+    };
+    if entry.relevance == crate::relevance::Relevance::NoCombatEffect {
+        return true;
+    }
+    if start_mode == StartMode::FirstAttackSnapshot
+        && entry.relevance == crate::relevance::Relevance::StartOfCombat
+    {
+        return true;
+    }
+    let non_recruit: Vec<&str> = card
+        .mechanics
+        .iter()
+        .map(String::as_str)
+        .filter(|m| !crate::coverage::is_recruit_mechanic(m))
+        .collect();
+    !non_recruit.is_empty()
+        && non_recruit.iter().all(|m| {
+            matches!(
+                *m,
+                "TAUNT"
+                    | "DIVINE_SHIELD"
+                    | "REBORN"
+                    | "VENOMOUS"
+                    | "POISONOUS"
+                    | "WINDFURY"
+                    | "STEALTH"
+            )
+        })
+}
+
+fn apply_logged_putricide_creations(
+    state: &SideSnapshot,
+    cards: &[Card],
+    side: CombatSide,
+    start_mode: StartMode,
+    unsupported: &mut Vec<UnsupportedEffect>,
+) {
+    struct CarrierAudit {
+        all_resolved: bool,
+        unmodeled_parts: Vec<String>,
+    }
+
+    let mut by_carrier: std::collections::BTreeMap<String, CarrierAudit> =
+        std::collections::BTreeMap::new();
+    let dbf_card = |dbf: i64| -> Option<&Card> {
+        let dbf = u32::try_from(dbf).ok()?;
+        cards.iter().find(|c| c.dbf_id == dbf)
+    };
+
+    for minion in &state.minions {
+        let carrier_name = minion
+            .card_id
+            .as_deref()
+            .and_then(crate::relevance::lookup)
+            .map_or_else(
+                || {
+                    minion
+                        .card_id
+                        .clone()
+                        .unwrap_or_else(|| "Unknown minion".into())
+                },
+                |entry| entry.name.to_owned(),
+            );
+        for ench in &minion.enchantments {
+            if ench.card_id.as_deref() != Some(PUTRICIDE_STITCH_ENCH) {
+                continue;
+            }
+            let audit = by_carrier
+                .entry(carrier_name.clone())
+                .or_insert(CarrierAudit {
+                    all_resolved: true,
+                    unmodeled_parts: Vec::new(),
+                });
+            let part1 = ench
+                .tag_i64("MODULAR_ENTITY_PART_1")
+                .or_else(|| minion.tag_i64("MODULAR_ENTITY_PART_1"))
+                .and_then(dbf_card);
+            let part2 = ench
+                .tag_i64("MODULAR_ENTITY_PART_2")
+                .or_else(|| minion.tag_i64("MODULAR_ENTITY_PART_2"))
+                .and_then(dbf_card);
+            let (Some(p1), Some(p2)) = (part1, part2) else {
+                audit.all_resolved = false;
+                continue;
+            };
+            for part_card in [p1, p2] {
+                if Some(part_card.id.as_str()) == minion.card_id.as_deref() {
+                    continue;
+                }
+                if !putricide_part_already_in_carrier_tags(part_card, start_mode)
+                    && !audit.unmodeled_parts.iter().any(|n| n == &part_card.name)
+                {
+                    audit.unmodeled_parts.push(part_card.name.clone());
+                }
+            }
+        }
+    }
+
+    for (carrier_name, audit) in by_carrier {
+        if audit.all_resolved && audit.unmodeled_parts.is_empty() {
+            unsupported.retain(|effect| {
+                !(effect.side == Some(side)
+                    && effect.source == EffectSource::MinionEnchantment
+                    && effect.card_id.as_deref() == Some(PUTRICIDE_STITCH_ENCH)
+                    && effect.carrier.as_deref() == Some(carrier_name.as_str()))
+            });
+        } else {
+            let detail = if !audit.unmodeled_parts.is_empty() {
+                format!(
+                    "Stitched combat effect from {} is not modeled",
+                    audit.unmodeled_parts.join(", ")
+                )
+            } else {
+                "Putricide's Creation stitched effect (modular parts not logged)".to_owned()
+            };
+            for effect in unsupported.iter_mut() {
+                if effect.side == Some(side)
+                    && effect.source == EffectSource::MinionEnchantment
+                    && effect.card_id.as_deref() == Some(PUTRICIDE_STITCH_ENCH)
+                    && effect.carrier.as_deref() == Some(carrier_name.as_str())
+                {
+                    effect.name = "Putricide's Creation".into();
+                    effect.detail = detail.clone();
+                }
+            }
+        }
+    }
+}
+
 fn resolve_fighter(mut fighter: Fighter, has_snapshot: bool) -> Fighter {
     if has_snapshot {
         // In a full snapshot, Hearthstone creates BG26_159pe / BG25_008pe only once
@@ -411,7 +573,8 @@ fn apply_logged_lock_and_load(
             })?
         });
         if let Some(entity) = stored_entity
-            && let Some(minion) = entity_to_minion(entity, cards, side_fighter)
+            && let Some(minion) =
+                entity_to_minion(entity, cards, side_fighter, warband.effects.season_15)
         {
             let saved_idx = warband.saved_units.len() as u8;
             warband.saved_units.push(minion);
@@ -521,6 +684,8 @@ fn apply_side_snapshot_common(
     unsupported: &mut Vec<UnsupportedEffect>,
 ) {
     apply_logged_tentacular(state, side, warband, unsupported);
+    apply_logged_broodmother(state, side, unsupported);
+    apply_logged_putricide_creations(state, cards, side, start_mode, unsupported);
     apply_logged_lock_and_load(
         state,
         cards,
@@ -530,7 +695,8 @@ fn apply_side_snapshot_common(
         start_mode,
         unsupported,
     );
-    let (hand, has_hidden_hand) = hand_minions(state, cards, side_fighter);
+    let (hand, has_hidden_hand) =
+        hand_minions(state, cards, side_fighter, warband.effects.season_15);
     warband.hand = hand;
     if start_mode == StartMode::FirstAttackSnapshot
         && warband.minions.len() == crate::MAX_BOARD_SIZE
@@ -552,11 +718,21 @@ fn apply_side_snapshot_common(
             }
         }
     }
-    let diremuck_count = has_card(&state.other, DIREMUCK_ENCH)
+    let mut diremuck_count = has_card(&state.other, DIREMUCK_ENCH)
         + state
             .player
             .as_ref()
             .map_or(0, |p| has_card(&p.enchantments, DIREMUCK_ENCH));
+    let diremuck_from_minion = diremuck_count == 0 && start_mode == StartMode::FirstAttackSnapshot;
+    if diremuck_from_minion && warband.minions.len() == crate::MAX_BOARD_SIZE {
+        for minion in &state.minions {
+            match minion.card_id.as_deref() {
+                Some("BG27_556") => diremuck_count += 1,
+                Some("BG27_556_G") => diremuck_count += 2,
+                _ => {}
+            }
+        }
+    }
     if diremuck_count > 0 {
         warband.effects.diremuck_summons = diremuck_count.min(7) as u8;
         let revealed_murlocs = warband
@@ -570,6 +746,19 @@ fn apply_side_snapshot_common(
             unsupported.retain(|effect| {
                 !(effect.side == Some(side) && effect.card_id.as_deref() == Some(DIREMUCK_ENCH))
             });
+        } else if diremuck_from_minion {
+            push_unsupported(
+                unsupported,
+                UnsupportedEffect {
+                    side: Some(side),
+                    source: EffectSource::Minion,
+                    card_id: Some("BG27_556".into()),
+                    name: "Diremuck Forager".into(),
+                    carrier: None,
+                    detail: "Opponent hand cards are hidden".into(),
+                    count: 1,
+                },
+            );
         } else {
             for effect in unsupported.iter_mut() {
                 if effect.side == Some(side) && effect.card_id.as_deref() == Some(DIREMUCK_ENCH) {
@@ -614,6 +803,22 @@ fn apply_side_snapshot_common(
             },
         );
     }
+    if warband.effects.overflowed {
+        push_unsupported(
+            unsupported,
+            UnsupportedEffect {
+                side: Some(side),
+                source: EffectSource::PlayerEffect,
+                card_id: None,
+                name: "Combat effects capacity".into(),
+                carrier: None,
+                detail:
+                    "Active side effects exceeded fixed simulation buffer; excess effects were omitted"
+                        .into(),
+                count: 1,
+            },
+        );
+    }
 }
 
 fn side_tavern_spell_bonus(side: Option<&SideSnapshot>) -> (u16, u16) {
@@ -631,9 +836,46 @@ fn side_tavern_spell_bonus(side: Option<&SideSnapshot>) -> (u16, u16) {
     (atk, hp)
 }
 
-fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
+fn side_persistent_beast_aura(side: Option<&SideSnapshot>) -> (i32, i32) {
     let Some(side) = side else {
         return (0, 0);
+    };
+    let mut atk = 0_i32;
+    let mut hp = 0_i32;
+    if let Some((a, h)) = side.player_counter_pair("BG34_Giant_362pe") {
+        atk = i32::try_from(a).unwrap_or(i32::MAX);
+        hp = i32::try_from(h).unwrap_or(i32::MAX);
+    }
+    if atk == 0 && hp == 0 {
+        for effect in side
+            .minions
+            .iter()
+            .flat_map(|entity| &entity.enchantments)
+            .filter(|effect| effect.card_id.as_deref() == Some("BG34_Giant_362e2"))
+        {
+            let a = effect
+                .script_num(1)
+                .and_then(|val| i32::try_from(val).ok())
+                .unwrap_or(0);
+            let h = effect
+                .script_num(2)
+                .and_then(|val| i32::try_from(val).ok())
+                .unwrap_or(0);
+            if a > atk {
+                atk = a;
+            }
+            if h > hp {
+                hp = h;
+            }
+        }
+    }
+    (atk, hp)
+}
+
+fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
+    let (base_atk, base_hp) = side_persistent_beast_aura(side);
+    let Some(side) = side else {
+        return (base_atk, base_hp);
     };
     let mut atk = 0_i32;
     for entity in &side.minions {
@@ -655,13 +897,14 @@ fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
             .max()
             .unwrap_or(0);
     }
-    (atk, 0)
+    (base_atk.saturating_add(atk), base_hp)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_warband(
     fighter: Fighter,
     units: Vec<ObservedMinion<'_>>,
+    hs_build: u32,
     snapshot: Option<&bg_state_engine::CombatSnapshot>,
     side: CombatSide,
     allow_frozen_deity: bool,
@@ -713,11 +956,14 @@ fn build_warband(
         }
         None => anyhow::bail!("One or both hero Health and Armor totals are missing from the log."),
     };
+    let mut effects = snapshot.map_or_else(CombatEffects::default, |snapshot| {
+        combat_effects(snapshot, side_snap.unwrap())
+    });
+    effects.season_15 = bg_state_engine::decisions::is_season_15_build(hs_build);
+
     Ok(Warband {
         deity,
-        effects: snapshot.map_or_else(CombatEffects::default, |snapshot| {
-            combat_effects(snapshot, side_snap.unwrap())
-        }),
+        effects,
         blood_gem: fighter.blood_gem.unwrap_or_default(),
         undead_attack_bonus: fighter.undead_attack_bonus.unwrap_or_default(),
         beetle_bonus: side_beetle_bonus(fighter, side_snap),
@@ -748,7 +994,7 @@ fn build_warband(
             .or_else(|| side_snap.and_then(|s| s.sanlayn_scribe_deaths()))
             .unwrap_or_default(),
         elementals_played: side_snap
-            .and_then(|s| s.player_counter("BG26_537pe"))
+            .and_then(|s| s.elementals_played_this_game())
             .unwrap_or_default(),
         tavern_spell_bonus: side_tavern_spell_bonus(side_snap),
         eternal_knight_bonus: side_snap
@@ -762,7 +1008,7 @@ fn build_warband(
         beast_aura: if start_mode == StartMode::FirstAttackSnapshot {
             side_beast_aura_first_attack(side_snap)
         } else {
-            (0, 0)
+            side_persistent_beast_aura(side_snap)
         },
         whelp_bonus: side_snap
             .and_then(|s| s.burgeoning_whelp_bonus())
@@ -1014,6 +1260,11 @@ fn build_snapshot_scenario_impl(
     });
     let (mut friendly, mut opposing) = (friendly?, opposing?);
     resolve_minion_tiers(&mut friendly, &mut opposing, lenient)?;
+    if bg_state_engine::decisions::is_season_15_build(combat.setup.hs_build) {
+        for unit in friendly.iter_mut().chain(&mut opposing) {
+            unit.apply_season_15_card_rules();
+        }
+    }
     let minions = || friendly.iter().chain(&opposing);
     let cards_absent_from_catalog = minions().filter(|unit| !unit.card_known).count();
     let mut coverage_warnings = Vec::new();
@@ -1053,6 +1304,7 @@ fn build_snapshot_scenario_impl(
             let mut wb = build_warband(
                 friendly_fighter,
                 friendly,
+                combat.setup.hs_build,
                 combat.snapshot.as_deref(),
                 CombatSide::Friendly,
                 false,
@@ -1076,6 +1328,7 @@ fn build_snapshot_scenario_impl(
             let mut wb = build_warband(
                 fighter,
                 opposing,
+                combat.setup.hs_build,
                 combat.snapshot.as_deref(),
                 CombatSide::Opposing,
                 false,
@@ -1443,6 +1696,11 @@ fn build_start_scenario_impl(
     });
     let (mut friendly, mut opposing) = (friendly?, opposing?);
     resolve_minion_tiers(&mut friendly, &mut opposing, lenient)?;
+    if bg_state_engine::decisions::is_season_15_build(start.setup.hs_build) {
+        for unit in friendly.iter_mut().chain(&mut opposing) {
+            unit.apply_season_15_card_rules();
+        }
+    }
     let minions = || friendly.iter().chain(&opposing);
     let cards_absent_from_catalog = minions().filter(|unit| !unit.card_known).count();
     let mut coverage_warnings = Vec::new();
@@ -1476,6 +1734,7 @@ fn build_start_scenario_impl(
         friendly: build_warband(
             friendly_fighter,
             friendly,
+            start.setup.hs_build,
             start.snapshot.as_deref(),
             CombatSide::Friendly,
             false,
@@ -1492,6 +1751,7 @@ fn build_start_scenario_impl(
             build_warband(
                 fighter,
                 opposing,
+                start.setup.hs_build,
                 start.snapshot.as_deref(),
                 CombatSide::Opposing,
                 ghost,
@@ -1762,6 +2022,7 @@ fn reconstruct_start_carryover(
 
 fn combat_effects_active(effects: &CombatEffects) -> bool {
     let CombatEffects {
+        season_15,
         blessed_or_blighted,
         anomalous_twin,
         wingmen,
@@ -1848,8 +2109,10 @@ fn combat_effects_active(effects: &CombatEffects) -> bool {
         bronzebeard_portrait,
         secrets,
         secrets_len,
+        overflowed,
     } = effects;
-    *blessed_or_blighted
+    *season_15
+        || *blessed_or_blighted
         || *anomalous_twin
         || *wingmen
         || fragrant_phylactery.is_some()
@@ -1935,6 +2198,7 @@ fn combat_effects_active(effects: &CombatEffects) -> bool {
         || *bronzebeard_portrait
         || *secrets_len > 0
         || secrets.iter().any(Option::is_some)
+        || *overflowed
 }
 
 fn has_non_duo_warband_features(warband: &Warband) -> bool {
@@ -2022,13 +2286,18 @@ fn decode_duos_wave_side(
     }
     let slot = snap_side.and_then(|s| logged_phylactery_slot(s, board));
     let carrier = slot.map(|(slot, _)| board[usize::from(slot.get() - 1)].entity_id);
-    let units = board_minions_with_carrier(
+    let mut units = board_minions_with_carrier(
         board,
         cards,
         fighter,
         carrier,
         snap_side.map(|s| s.minions.as_slice()),
     )?;
+    if bg_state_engine::decisions::is_season_15_build(combat.setup.hs_build) {
+        for unit in &mut units {
+            unit.apply_season_15_card_rules();
+        }
+    }
     ensure!(
         units.iter().all(|unit| unit.tier.is_some()),
         "The log and card catalog are missing one or more minion tiers."
@@ -2043,6 +2312,7 @@ fn decode_duos_wave_side(
     build_warband(
         fighter,
         units,
+        combat.setup.hs_build,
         combat.snapshot.as_deref(),
         side,
         false,
@@ -2117,6 +2387,7 @@ pub fn estimate_duos(
                 &snap.friendly,
                 cards,
                 resolve_fighter(wave.combat.setup.friendly, true),
+                wb.effects.season_15,
             );
             wb.hand = hand;
         }
@@ -2223,6 +2494,7 @@ pub fn estimate_duos(
                 &snap.opposing,
                 cards,
                 resolve_fighter(wave.combat.setup.opposing, true),
+                wb.effects.season_15,
             );
             wb.hand = hand;
         }

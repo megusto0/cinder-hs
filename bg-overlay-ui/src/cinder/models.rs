@@ -304,9 +304,7 @@ impl SimSummary {
         is_preview: bool,
         worst_log: Vec<String>,
     ) -> Self {
-        let valid = sim.completed.saturating_sub(sim.indeterminate);
-        let denom = valid.max(1) as f32;
-        let to_pct = |n: u32| (n as f32 / denom) * 100.0;
+        let to_pct = |n: u32| sim.resolved_pct(n);
         let buckets = sim
             .damage
             .distribution
@@ -393,6 +391,7 @@ pub struct MatchSummaryEntry {
     pub rounds_count: u32,
     pub final_board: Vec<Minion>,
     pub friendly_mods: Vec<String>,
+    pub timewarp_tiers: Vec<(String, bg_state_engine::TimewarpTier)>,
     pub active_tribes: Vec<String>,
     pub hs_build: u32,
     pub season_tag: String,
@@ -977,6 +976,7 @@ pub enum SimJob {
         target_idx: usize,
         baseline_win_pct: f32,
         seed: u64,
+        low_priority: bool,
     },
     OptimizeOrder {
         request_id: u64,
@@ -1028,7 +1028,6 @@ pub enum SimOutput {
     },
     TechScanResult {
         generation: u64,
-        #[allow(dead_code)]
         target_idx: usize,
         suggestions: Vec<TechSuggestion>,
     },
@@ -1093,6 +1092,8 @@ pub fn empty_overlay_state() -> OverlayState {
         leaderboard: Vec::new(),
         counters: Vec::new(),
         choice_open: false,
+        highlight_last_opponent: false,
+        combat_est_secs: None,
     }
 }
 
@@ -1673,6 +1674,7 @@ pub fn build_live_sim_payload(
             start: Some(start),
             combat_resolved: false,
             lookahead_revision: 0,
+            estimated_combat_secs: None,
         };
         (
             Some(fight.round),
@@ -2004,6 +2006,10 @@ pub fn snapshot_to_overlay_state(
     let next_hero_id = snapshot
         .next_opponent_seat
         .and_then(|s| seat_to_hero.get(&s).copied());
+    let last_hero_id = snapshot
+        .fights
+        .last()
+        .and_then(|f| f.observed_opponent_hero.as_deref());
 
     let leaderboard = heroes
         .into_iter()
@@ -2044,6 +2050,8 @@ pub fn snapshot_to_overlay_state(
             };
             let is_next_opponent =
                 !is_local && !hero_id.is_empty() && next_hero_id == Some(hero_id.as_str());
+            let is_last_opponent =
+                !is_local && !hero_id.is_empty() && last_hero_id == Some(hero_id.as_str());
 
             let mut tier_history: [Option<TierProgress>; 6] = [None; 6];
             tier_history[0] = Some(TierProgress {
@@ -2096,6 +2104,7 @@ pub fn snapshot_to_overlay_state(
                 armor: 0,
                 turns_ago,
                 is_next_opponent,
+                is_last_opponent,
                 is_local,
                 board,
                 tier_history,
@@ -2103,12 +2112,23 @@ pub fn snapshot_to_overlay_state(
         })
         .collect();
 
+    let combat_est_secs = if phase == OverlayPhase::Combat {
+        snapshot
+            .fights
+            .last()
+            .filter(|f| {
+                f.combat_resolved && (snapshot.phase != Phase::Combat || f.round == snapshot.round)
+            })
+            .and_then(|f| f.estimated_combat_secs)
+    } else {
+        None
+    };
+
     OverlayState {
         phase,
         turn: u8::try_from(snapshot.round.max(1)).unwrap_or(u8::MAX),
         tier7_active: snapshot.tier7_active,
-        is_duos: GameMode::from_mode_str(&snapshot.mode) == GameMode::Duos
-            || snapshot.teammate.is_some(),
+        is_duos: false,
         odds: current_odds,
         partial_details: Vec::new(),
         active_tribes,
@@ -2116,7 +2136,79 @@ pub fn snapshot_to_overlay_state(
         leaderboard,
         counters: Vec::new(),
         choice_open: false,
+        highlight_last_opponent: false,
+        combat_est_secs,
     }
+}
+
+fn text_mentions_last_opponent(raw_text: &str) -> bool {
+    let normalized = raw_text
+        .replace('\u{a0}', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    normalized.contains("last opponent")
+        || normalized.contains("прошлого противника")
+        || normalized.contains("последнего противника")
+}
+
+/// Builds the set of card IDs whose catalog rules text references the player's last opponent.
+pub fn collect_last_opponent_card_ids(card_texts: &HashMap<String, String>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for (id, text) in card_texts {
+        if text_mentions_last_opponent(text) {
+            out.insert(super::assets::base_card_id(id).to_owned());
+            out.insert(id.clone());
+        }
+    }
+    out
+}
+
+/// Returns true when `card_id` references "your last opponent's warband / Buddy"
+/// (Tess Hero Power, Murozond, Cry Foul, Time Thief, Hunter of Old, Doppelganger's Locket,
+/// Burgling Claw, or any card dynamically matched via loaded catalog rules text).
+pub fn is_last_opponent_card(card_id: &str, dynamic_ids: &HashSet<String>) -> bool {
+    let base = super::assets::base_card_id(card_id);
+    matches!(
+        base,
+        "TB_BaconShop_HP_077"
+            | "BG30_800"
+            | "BGS_043"
+            | "TB_BaconUps_110"
+            | "BGS_Treasures_010"
+            | "BG27_Reward_806"
+            | "BG30_MagicItem_930"
+            | "TB_BaconShop_HERO_50_Buddy"
+    ) || dynamic_ids.contains(base)
+        || dynamic_ids.contains(card_id)
+}
+
+/// Returns true when any active Hero Power, board/quest entity, hand card, shop offering,
+/// or open Discover/Choice option references the local player's last opponent.
+pub fn has_last_opponent_card_visible(
+    raw: &LiveBgCounterState,
+    dynamic_ids: &HashSet<String>,
+) -> bool {
+    raw.local_hero_power_card_id
+        .as_deref()
+        .is_some_and(|cid| is_last_opponent_card(cid, dynamic_ids))
+        || raw
+            .board_entities
+            .iter()
+            .any(|ent| is_last_opponent_card(&ent.card_id, dynamic_ids))
+        || raw
+            .hand_card_ids
+            .iter()
+            .any(|cid| is_last_opponent_card(cid, dynamic_ids))
+        || raw
+            .shop_card_ids
+            .iter()
+            .any(|cid| is_last_opponent_card(cid, dynamic_ids))
+        || raw
+            .choice_card_ids
+            .iter()
+            .any(|cid| is_last_opponent_card(cid, dynamic_ids))
 }
 
 /// Evaluates the full HDT Battlegrounds counter catalog (all 17 counters) from passive
@@ -2806,6 +2898,7 @@ fn fallback_sim_minion(m: &Minion) -> bg_sim_core::Minion {
             "POISONOUS" => Some(Keyword::Poisonous),
             "WINDFURY" => Some(Keyword::Windfury),
             "STEALTH" => Some(Keyword::Stealth),
+            "RESILIENT" => Some(Keyword::Resilient),
             "CLEAVE" => Some(Keyword::Cleave),
             _ => None,
         };
@@ -2977,7 +3070,28 @@ pub fn find_card<'a>(cards: &'a [Card], id: &str) -> Option<&'a Card> {
         .map(|idx| &cards[idx])
 }
 
-pub fn resolve_card_name(card_id: &str, cards: &[Card]) -> String {
+pub const PLACEHOLDER_HERO_ID: &str = "TB_BaconShop_HERO_PH";
+
+pub fn is_placeholder_hero(id_or_name: &str) -> bool {
+    let trimmed = id_or_name.trim();
+    trimmed == PLACEHOLDER_HERO_ID || trimmed.eq_ignore_ascii_case("baconphhero")
+}
+
+pub fn placeholder_hero_label_for(lang: crate::i18n::Language) -> &'static str {
+    match lang {
+        crate::i18n::Language::En => "Choosing hero…",
+        crate::i18n::Language::Ru => "Выбор героя…",
+    }
+}
+
+pub fn placeholder_hero_label() -> &'static str {
+    placeholder_hero_label_for(crate::i18n::current_lang())
+}
+
+pub fn resolve_card_name_for(card_id: &str, cards: &[Card], lang: crate::i18n::Language) -> String {
+    if is_placeholder_hero(card_id) {
+        return placeholder_hero_label_for(lang).to_owned();
+    }
     let base = card_id.strip_suffix("_G").unwrap_or(card_id);
     let skin_base = super::assets::strip_skin_suffix(base);
     find_card(cards, card_id)
@@ -2988,8 +3102,18 @@ pub fn resolve_card_name(card_id: &str, cards: &[Card]) -> String {
                 .flatten()
         })
         .filter(|c| !c.name.is_empty())
-        .map(|c| c.name.clone())
+        .map(|c| {
+            if is_placeholder_hero(&c.name) {
+                placeholder_hero_label_for(lang).to_owned()
+            } else {
+                c.name.clone()
+            }
+        })
         .unwrap_or_else(|| card_id.to_owned())
+}
+
+pub fn resolve_card_name(card_id: &str, cards: &[Card]) -> String {
+    resolve_card_name_for(card_id, cards, crate::i18n::current_lang())
 }
 
 fn infer_dominant_tribe(board: &[Minion], _active_tribes: &[String], cards: &[Card]) -> Tribe {
@@ -3193,6 +3317,26 @@ fn build_search_haystack(
 }
 
 impl MatchSummaryEntry {
+    pub fn timewarp_tier_for(
+        &self,
+        card_id: &str,
+        cards: &[Card],
+    ) -> Option<bg_state_engine::TimewarpTier> {
+        if let Some((_, tier)) = self.timewarp_tiers.iter().find(|(cid, _)| cid == card_id) {
+            return Some(*tier);
+        }
+        if let Some(card) = find_card(cards, card_id)
+            && card.mechanics.iter().any(|m| m == "BACON_TIMEWARPED")
+        {
+            return match card.tier {
+                Some(3) => Some(bg_state_engine::TimewarpTier::Minor),
+                Some(5) => Some(bg_state_engine::TimewarpTier::Major),
+                _ => None,
+            };
+        }
+        None
+    }
+
     pub fn from_storage_row(
         row: &MatchSummaryRow,
         cards: &[Card],
@@ -3275,6 +3419,7 @@ impl MatchSummaryEntry {
             rounds_count: row.rounds,
             final_board,
             friendly_mods,
+            timewarp_tiers: row.timewarp_tiers.clone(),
             active_tribes: row.active_tribes.clone(),
             hs_build: row.hs_build,
             season_tag: row.season_tag.clone(),
@@ -3291,15 +3436,17 @@ impl MatchSummaryEntry {
 
     pub fn from_match_record(rec: &MatchRecord, cards: &[Card]) -> Self {
         let dbf_map = build_dbf_name_map(cards);
-        let hero =
-            if !rec.hero_card_id.is_empty() && !cards.is_empty() && rec.hero == rec.hero_card_id {
-                resolve_card_name(&rec.hero_card_id, cards)
-            } else {
-                rec.hero.clone()
-            };
+        let hero = if is_placeholder_hero(&rec.hero_card_id) || is_placeholder_hero(&rec.hero) {
+            placeholder_hero_label().to_owned()
+        } else if !rec.hero_card_id.is_empty() && !cards.is_empty() && rec.hero == rec.hero_card_id
+        {
+            resolve_card_name(&rec.hero_card_id, cards)
+        } else {
+            rec.hero.clone()
+        };
         let hero_base_name = resolve_hero_base_name(&rec.hero_card_id, &hero, cards, &dbf_map);
         let mut seen_mods = HashSet::new();
-        let friendly_mods: Vec<String> = rec
+        let mut friendly_mods: Vec<String> = rec
             .modifiers
             .iter()
             .filter(|md| md.side == CombatSide::Friendly)
@@ -3307,6 +3454,32 @@ impl MatchSummaryEntry {
             .filter(|md| seen_mods.insert(md.card_id.clone()))
             .map(|md| md.card_id.clone())
             .collect();
+        let mut timewarp_tiers = Vec::new();
+        for decision in &rec.decisions {
+            let tier = match decision.kind {
+                bg_state_engine::DecisionKind::TimewarpMinor => {
+                    bg_state_engine::TimewarpTier::Minor
+                }
+                bg_state_engine::DecisionKind::TimewarpMajor => {
+                    bg_state_engine::TimewarpTier::Major
+                }
+                _ => continue,
+            };
+            for card_id in &decision.chosen {
+                if card_id.is_empty() || is_placeholder_modifier(card_id) {
+                    continue;
+                }
+                if seen_mods.insert(card_id.clone()) {
+                    friendly_mods.push(card_id.clone());
+                }
+                if !timewarp_tiers
+                    .iter()
+                    .any(|(existing, _)| existing == card_id)
+                {
+                    timewarp_tiers.push((card_id.clone(), tier));
+                }
+            }
+        }
         let compact_date_label = if rec.is_live {
             "Live".to_owned()
         } else {
@@ -3350,6 +3523,7 @@ impl MatchSummaryEntry {
             rounds_count: rec.rounds.len() as u32,
             final_board: rec.final_board.clone(),
             friendly_mods,
+            timewarp_tiers,
             active_tribes: Vec::new(),
             hs_build: rec.hs_build,
             season_tag: rec.season_tag.clone(),
@@ -4290,6 +4464,7 @@ mod tests {
                 },
             ],
             hand_card_ids: Vec::new(),
+            ..Default::default()
         };
         let evaluated = evaluate_bg_counters(&full, &[]);
         assert_eq!(evaluated.len(), 17);
@@ -4341,6 +4516,7 @@ mod tests {
                     tribe: None,
                     final_board: Vec::new(),
                     friendly_mods: Vec::new(),
+                    timewarp_tiers: Vec::new(),
                     active_tribes: Vec::new(),
                     rounds_simulated: 0,
                     luck: None,
@@ -4456,6 +4632,7 @@ mod tests {
                         tribe: None,
                         final_board: Vec::new(),
                         friendly_mods: Vec::new(),
+                        timewarp_tiers: Vec::new(),
                         active_tribes: Vec::new(),
                         rounds_simulated: 0,
                         luck: None,
@@ -4493,6 +4670,7 @@ mod tests {
                     tribe: None,
                     final_board: Vec::new(),
                     friendly_mods: Vec::new(),
+                    timewarp_tiers: Vec::new(),
                     active_tribes: Vec::new(),
                     rounds_simulated: 0,
                     luck: None,
@@ -4571,6 +4749,7 @@ mod tests {
             tribe: None,
             final_board: Vec::new(),
             friendly_mods: Vec::new(),
+            timewarp_tiers: Vec::new(),
             active_tribes: Vec::new(),
             rounds_simulated: 0,
             luck: None,
@@ -4632,5 +4811,128 @@ mod tests {
         assert_eq!(updated.rounds[0].predicted_death_pct, Some(5.35));
         assert_eq!(updated.rounds[0].predicted_avg_dmg_dealt, Some(16.0));
         assert_eq!(updated.rounds[0].predicted_avg_dmg_taken, Some(10.7));
+    }
+
+    #[test]
+    fn placeholder_hero_resolves_to_choosing_hero_in_both_languages() {
+        let cards = vec![Card {
+            id: PLACEHOLDER_HERO_ID.to_owned(),
+            dbf_id: 99999,
+            name: "BaconPHhero".to_owned(),
+            kind: "HERO".to_owned(),
+            tier: None,
+            attack: None,
+            health: Some(30),
+            cost: None,
+            pool_minion: false,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: Vec::new(),
+            mechanics: Vec::new(),
+        }];
+
+        assert_eq!(
+            resolve_card_name_for(PLACEHOLDER_HERO_ID, &cards, crate::i18n::Language::En),
+            "Choosing hero…"
+        );
+        assert_eq!(
+            resolve_card_name_for("BaconPHhero", &[], crate::i18n::Language::En),
+            "Choosing hero…"
+        );
+        assert_eq!(
+            resolve_card_name_for(PLACEHOLDER_HERO_ID, &cards, crate::i18n::Language::Ru),
+            "Выбор героя…"
+        );
+        assert_eq!(
+            resolve_card_name_for("BaconPHhero", &[], crate::i18n::Language::Ru),
+            "Выбор героя…"
+        );
+    }
+
+    #[test]
+    fn last_opponent_visibility_detects_static_and_catalog_cards_across_zones() {
+        let texts = HashMap::from([(
+            "BG37_NEW_COPY".to_owned(),
+            "<b>Discover</b> a minion from your last\u{a0}opponent's warband.".to_owned(),
+        )]);
+        let dynamic_ids = collect_last_opponent_card_ids(&texts);
+
+        assert!(is_last_opponent_card("TB_BaconShop_HP_077", &dynamic_ids));
+        assert!(is_last_opponent_card("BGS_043", &dynamic_ids));
+        assert!(is_last_opponent_card("BG30_800", &dynamic_ids));
+        assert!(is_last_opponent_card("BG37_NEW_COPY", &dynamic_ids));
+        assert!(!is_last_opponent_card("BG21_015", &dynamic_ids));
+
+        let empty = LiveBgCounterState {
+            in_bg_match: true,
+            ..Default::default()
+        };
+        assert!(!has_last_opponent_card_visible(&empty, &dynamic_ids));
+
+        let with_tess = LiveBgCounterState {
+            local_hero_power_card_id: Some("TB_BaconShop_HP_077".to_owned()),
+            ..empty.clone()
+        };
+        assert!(has_last_opponent_card_visible(&with_tess, &dynamic_ids));
+
+        let with_shop = LiveBgCounterState {
+            shop_card_ids: vec!["BG37_NEW_COPY".to_owned()],
+            ..empty.clone()
+        };
+        assert!(has_last_opponent_card_visible(&with_shop, &dynamic_ids));
+
+        let with_choice = LiveBgCounterState {
+            choice_card_ids: vec!["BG30_800".to_owned()],
+            ..empty
+        };
+        assert!(has_last_opponent_card_visible(&with_choice, &dynamic_ids));
+    }
+
+    #[test]
+    fn snapshot_to_overlay_state_keeps_hovered_slot_aligned_after_mid_recruit_place_swap() {
+        let mut tracker = bg_state_engine::Tracker::default();
+        for line in [
+            "D 18:08:30.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 18:08:30.0000001 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            "D 18:08:30.0000002 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=6",
+            "D 18:08:30.0000003 GameState.DebugPrintPower() - Player EntityID=3 PlayerID=14",
+            "D 18:08:30.0000004 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS",
+            "D 18:08:30.0000005 GameState.DebugPrintGame() - PlayerID=6, PlayerName=Local",
+            "D 18:08:36.6932686 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=25",
+            "D 18:08:36.6932687 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=91 CardID=BG36_HERO_105",
+            "D 18:08:36.6932688 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 18:08:36.6932689 GameState.DebugPrintPower() -     tag=CONTROLLER value=6",
+            "D 18:08:36.6932690 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+            "D 18:08:36.6932691 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=1",
+            "D 18:08:36.6932692 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=HERO_ENTITY value=91",
+            "D 18:08:36.6932693 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=148 CardID=BG26_HERO_104",
+            "D 18:08:36.6932694 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 18:08:36.6932695 GameState.DebugPrintPower() -     tag=CONTROLLER value=14",
+            "D 18:08:36.6932696 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+            "D 18:08:36.6932697 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=2",
+            "D 18:08:36.6932698 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=HERO_ENTITY value=148",
+            "D 18:08:36.9816817 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION",
+            "D 18:09:23.1129840 PowerTaskList.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=25",
+            // Mid-recruit armor spell swaps server places, visual sidebar stays Xavius #1 / Voone #2.
+            "D 18:09:28.2369085 GameState.DebugPrintPower() - TAG_CHANGE Entity=148 tag=ARMOR value=5",
+            "D 18:09:28.2474286 GameState.DebugPrintPower() - TAG_CHANGE Entity=148 tag=PLAYER_LEADERBOARD_PLACE value=1",
+            "D 18:09:28.2564093 GameState.DebugPrintPower() - TAG_CHANGE Entity=91 tag=PLAYER_LEADERBOARD_PLACE value=2",
+        ] {
+            tracker.ingest(line.as_bytes());
+        }
+        let snap = tracker.snapshot().expect("live recruit snapshot");
+        let ov = snapshot_to_overlay_state(&snap, &[], CombatOdds::default());
+        assert_eq!(ov.leaderboard.len(), 2);
+        // Slot #1 must remain local player (Xavius), Slot #2 must remain Rock Master Voone.
+        assert_eq!(ov.leaderboard[0].place, 1);
+        assert_eq!(ov.leaderboard[0].hero_id, "BG36_HERO_105");
+        assert!(ov.leaderboard[0].is_local);
+        assert_eq!(ov.leaderboard[1].place, 2);
+        assert_eq!(ov.leaderboard[1].hero_id, "BG26_HERO_104");
+        assert!(!ov.leaderboard[1].is_local);
     }
 }

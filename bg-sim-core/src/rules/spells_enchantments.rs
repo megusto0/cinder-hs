@@ -15,9 +15,12 @@ pub(crate) const SHARING_IS_CARING: &str = "BG31_889";
 pub(crate) fn is_implemented(card_id: &str) -> bool {
     matches!(
         card_id,
-        // Eternal Knight death counter, Undead Attack bonus, Beetle counter, Blood Gem counter,
+        // Eternal Knight death counter, San'layn Scribe death counter, Undead Attack bonus, Beetle counter, Blood Gem counter,
         // Fang Anklet Beast counter, Greater Eternal Portrait counter, and Rapid Reanimation marker.
         "BG25_008pe"
+            | "BG_TTN_401pe"
+            | "BG37_900e"
+            | "BGDUO31_208pe"
             | "BG25_011pe"
             | "BG31_808pe"
             | "BG26_159pe"
@@ -39,6 +42,7 @@ pub(crate) fn is_implemented(card_id: &str) -> bool {
             | "TB_Bacon_Secrets_10b"
             | "TB_Bacon_Secrets_11"
             | "TB_Bacon_Secrets_12"
+            | "BG27_Anomaly_575t"
             | "TB_Bacon_Secrets_14"
             | "TB_Bacon_Secrets_15"
             | "TB_Bacon_Secrets_15b"
@@ -89,6 +93,16 @@ pub(crate) fn is_implemented(card_id: &str) -> bool {
 }
 
 pub(crate) fn enchantment_deathrattle(card_id: &str) -> Option<Deathrattle> {
+    if card_id == "BG37_900e" {
+        return Some(Deathrattle {
+            tribes: vec![Tribe::Undead],
+            attack: 1,
+            health: 1,
+            tier: 1,
+            count: 2,
+            ..Deathrattle::default()
+        });
+    }
     if card_id == "BG22_HERO_001p_t1e" {
         return Some(Deathrattle {
             tribes: vec![Tribe::Elemental],
@@ -170,7 +184,9 @@ pub(crate) fn enchantment_rally(card_id: &str) -> Option<RallyEffect> {
 
 pub(crate) fn enchantment_start_of_combat_rule(card_id: &str) -> Option<StartOfCombatRule> {
     Some(match card_id {
-        "BG36_MidGameEffect_000t89e" => StartOfCombatRule::GainDeityStats,
+        "BG36_MidGameEffect_000t89e" => StartOfCombatRule::GainDeityStats {
+            multiplier: NonZeroU8::MIN,
+        },
         "BG36_MidGameEffect_000t16e" => StartOfCombatRule::TriggerOwnDeathrattles,
         "BG36_MidGameEffect_000t9e2" => StartOfCombatRule::GainLeftNeighborAttack,
         "BG36_MidGameEffect_000t90e" => StartOfCombatRule::SummonExactCopy,
@@ -249,7 +265,7 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
                 "TB_Bacon_Secrets_11" => {
                     effects.push_secret(CombatSecret::HandOfSalvation);
                 }
-                "TB_Bacon_Secrets_12" => {
+                "TB_Bacon_Secrets_12" | "BG27_Anomaly_575t" => {
                     effects.push_secret(CombatSecret::IceBlock);
                     effects.prevents_lethal = true;
                 }

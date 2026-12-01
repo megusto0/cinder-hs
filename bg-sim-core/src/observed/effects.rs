@@ -6,10 +6,53 @@ use serde::Serialize;
 
 pub struct ObservedMinion<'a> {
     pub name: &'a str,
+    pub(super) card_id: Option<&'a str>,
     pub stats: Minion,
     pub tier: Option<u8>,
     pub(super) card_known: bool,
+    leviathan_logged_bonus: Option<i32>,
     pub(super) unmodeled_effects: Vec<String>,
+}
+
+impl ObservedMinion<'_> {
+    pub(super) fn apply_season_15_card_rules(&mut self) {
+        let Some(id) = self.card_id else {
+            return;
+        };
+        crate::apply_season_15_card_rules(id, &mut self.stats);
+        if let (Some(logged), Some(crate::OnSummonEffect::LurkingLeviathan { bonus, .. })) =
+            (self.leviathan_logged_bonus, &mut self.stats.on_summon)
+        {
+            *bonus = logged;
+        }
+        if crate::has_season_15_combat_rule(id) {
+            let has_dr = self.stats.deathrattle.is_some();
+            let has_avenge = self.stats.avenge.is_some();
+            let has_soc = self.stats.start_of_combat_rule.is_some();
+            let has_mission = self.stats.combat_mission.is_some();
+            let has_trigger = has_soc
+                || has_mission
+                || self.stats.on_summon.is_some()
+                || self.stats.on_excess_summon.is_some()
+                || self.stats.on_bonus_keyword_gained.is_some()
+                || self.stats.on_lose_shield.is_some()
+                || self.stats.on_attacked.is_some()
+                || self.stats.on_ally_stat_gain.is_some()
+                || self.stats.on_friendly_death.is_some()
+                || self.stats.on_tavern_spell_cast.is_some()
+                || self.stats.on_friendly_attack.is_some()
+                || self.stats.shield_prevented_attack_mult > 0;
+            self.unmodeled_effects
+                .retain(|reason| match reason.as_str() {
+                    "Deathrattle" => !has_dr,
+                    "Avenge" | "Avenge activity unavailable" => !has_avenge,
+                    "Opening sequence" => !has_soc,
+                    "BACON_MISSION" => !has_mission,
+                    "Triggered card effect" => !has_trigger,
+                    _ => true,
+                });
+        }
+    }
 }
 
 pub(super) const SECRET_DEITY: &str = "BG_OldGod";
@@ -34,11 +77,6 @@ pub(super) fn secret_deity_raw(
     }) else {
         return Ok(None);
     };
-    let remaining = secret.tag_i64("TAG_SCRIPT_DATA_NUM_1").unwrap_or(4);
-    if remaining <= 0 || secret.tag_i64("EXHAUSTED") == Some(1) {
-        // Already awakened this combat, before the first attack.
-        return Ok(None);
-    }
     let dbf_id = secret
         .tag_i64("TAG_SCRIPT_DATA_NUM_6")
         .or_else(|| secret.tag_i64("BACON_EVOLUTION_CARD_ID"))
@@ -48,8 +86,18 @@ pub(super) fn secret_deity_raw(
         Some(134634) => (DeityKind::YShaarj, true),
         Some(130610) => (DeityKind::CThun, false),
         Some(134633) => (DeityKind::CThun, true),
+        Some(132510) => (DeityKind::NZoth, false),
+        Some(135991) => (DeityKind::NZoth, true),
         _ => return Err("Deity of this Secret Deity is not modelled"),
     };
+    let default_remaining = if kind == DeityKind::NZoth { 3 } else { 4 };
+    let remaining = secret
+        .tag_i64("TAG_SCRIPT_DATA_NUM_1")
+        .unwrap_or(default_remaining);
+    if remaining <= 0 || secret.tag_i64("EXHAUSTED") == Some(1) {
+        // Already awakened this combat, before the first attack.
+        return Ok(None);
+    }
     let player = side.player.as_ref();
     let stat = |overwrite: &str, player_tags: &[&str], script: &str| {
         secret
@@ -373,6 +421,14 @@ fn decode_card_rules(
                 };
                 knight.undead_attack_bonus = undead_bonus;
             }
+            if matches!(id, Some("BG37_Giant_820" | "BG37_Giant_820_G"))
+                && let Some(val) = script_num_1.and_then(|v| u16::try_from(v).ok())
+                && val > 0
+                && let Some(crate::FriendlyDeathrattle::BuffOtherMinions { health, .. }) =
+                    &mut effect.friendly_effect
+            {
+                *health = val;
+            }
             Some(effect)
         })
         .filter(|effect| {
@@ -581,6 +637,7 @@ fn build_golden_upgrade(golden_card: &Card, fighter: Fighter) -> Minion {
             "POISONOUS" => Keyword::Poisonous,
             "WINDFURY" => Keyword::Windfury,
             "STEALTH" => Keyword::Stealth,
+            "RESILIENT" => Keyword::Resilient,
             "CLEAVE" => Keyword::Cleave,
             _ => continue,
         };
@@ -679,6 +736,7 @@ pub(super) fn entity_to_minion(
     entity: &bg_state_engine::EntityState,
     cards: &[Card],
     fighter: Fighter,
+    season_15: bool,
 ) -> Option<Minion> {
     let card_id = entity.card_id.as_deref()?;
     let card = lookup_card(cards, card_id);
@@ -738,9 +796,15 @@ pub(super) fn entity_to_minion(
         ("POISONOUS", Keyword::Poisonous),
         ("WINDFURY", Keyword::Windfury),
         ("STEALTH", Keyword::Stealth),
+        ("RESILIENT", Keyword::Resilient),
         ("CLEAVE", Keyword::Cleave),
     ] {
-        if entity.tag_i64(tag) == Some(1) {
+        if entity.tag_i64(tag) == Some(1)
+            || (kw == Keyword::Resilient
+                && (entity.tag_i64("BACON_RESILIENT") == Some(1)
+                    || entity.tag_i64("KEYWORD_RESILIENT") == Some(1)
+                    || entity.tag_i64("4983") == Some(1)))
+        {
             if kw == Keyword::Taunt && rules.taunt_while_shielded {
                 continue;
             }
@@ -772,7 +836,7 @@ pub(super) fn entity_to_minion(
     {
         temporary_keywords.push(Keyword::TorethShield);
     }
-    Some(Minion {
+    let mut minion = Minion {
         tribes: card
             .into_iter()
             .flat_map(|card| &card.races)
@@ -843,13 +907,29 @@ pub(super) fn entity_to_minion(
         on_demon_damage: rules.on_demon_damage,
         fish_copies: rules.fish_copies,
         ..Minion::default()
-    })
+    };
+    if season_15 {
+        let changes = crate::season_15::card_changes(card_id, golden);
+        if let Some(attack) = changes.attack
+            && entity.tag_i64("ATK").is_none()
+        {
+            minion.attack = attack;
+        }
+        if let Some(health) = changes.health
+            && entity.tag_i64("HEALTH").is_none()
+        {
+            minion.health = health;
+        }
+        crate::apply_season_15_card_rules(card_id, &mut minion);
+    }
+    Some(minion)
 }
 
 pub(super) fn hand_minions(
     side: &bg_state_engine::SideSnapshot,
     cards: &[Card],
     fighter: Fighter,
+    season_15: bool,
 ) -> (Vec<Minion>, bool) {
     let mut has_hidden = false;
     let mut minions = Vec::new();
@@ -858,7 +938,7 @@ pub(super) fn hand_minions(
             has_hidden = true;
             continue;
         }
-        if let Some(minion) = entity_to_minion(entity, cards, fighter) {
+        if let Some(minion) = entity_to_minion(entity, cards, fighter, season_15) {
             minions.push(minion);
         }
     }
@@ -987,6 +1067,7 @@ pub(super) fn board_minions_with_mode<'a>(
                                         || rules.targeted_spell_extra_casts > 0
                                         || rules.tavern_spell_scaling.is_some()
                                         || rules.sanlayn_scribe.is_some()
+                                        || rules.is_automaton
                                         || rules.start_of_combat_rule.is_some()))) =>
                         {
                             let label = match mechanic.as_str() {
@@ -997,6 +1078,7 @@ pub(super) fn board_minions_with_mode<'a>(
                             unmodeled_effects.push(label.into());
                         }
                         "AVENGE" | "BACON_RALLY" | "AURA" | "DEATHRATTLE" => {}
+                        "BACON_MISSION" if rules.shield_at_6_attack => {}
                         "START_OF_COMBAT"
                             if rules.on_lose_shield.is_some()
                                 || rules.start_of_combat.is_some()
@@ -1086,6 +1168,11 @@ pub(super) fn board_minions_with_mode<'a>(
                     "POISONOUS" => (Keyword::Poisonous, is_innate_keyword(card, "POISONOUS")),
                     "WINDFURY" => (Keyword::Windfury, is_innate_keyword(card, "WINDFURY")),
                     "STEALTH" => (Keyword::Stealth, is_innate_keyword(card, "STEALTH")),
+                    "RESILIENT" => (
+                        Keyword::Resilient,
+                        is_innate_keyword(card, "RESILIENT")
+                            || is_innate_keyword(card, "KEYWORD_RESILIENT"),
+                    ),
                     "CLEAVE" => (Keyword::Cleave, is_innate_keyword(card, "CLEAVE")),
                     "DEATHRATTLE"
                         if rules.deathrattle.is_some()
@@ -1121,6 +1208,7 @@ pub(super) fn board_minions_with_mode<'a>(
                             || rules.targeted_spell_extra_casts > 0
                             || rules.tavern_spell_scaling.is_some()
                             || rules.sanlayn_scribe.is_some()
+                            || rules.is_automaton
                             || rules.start_of_combat_rule.is_some() =>
                     {
                         continue;
@@ -1217,9 +1305,21 @@ pub(super) fn board_minions_with_mode<'a>(
             {
                 unmodeled_effects.push("Reborn base Attack unavailable".into());
             }
+            if rules.sanlayn_scribe.is_some() && fighter.sanlayn_scribe_deaths.is_none() {
+                unmodeled_effects.push("San'layn Scribe death counter unavailable".into());
+            }
             unmodeled_effects.sort_unstable();
             unmodeled_effects.dedup();
             Ok(ObservedMinion {
+                card_id: id,
+                leviathan_logged_bonus: if matches!(id, Some("BG35_602" | "BG35_602_G")) {
+                    snap_entity
+                        .and_then(|entity| entity.script_num(2))
+                        .and_then(|bonus| i32::try_from(bonus).ok())
+                        .filter(|&bonus| bonus > 0)
+                } else {
+                    None
+                },
                 name: card
                     .map(|card| card.name.as_str())
                     .or(id)
@@ -1240,7 +1340,20 @@ pub(super) fn board_minions_with_mode<'a>(
                     base_health: card.and_then(|c| c.health).filter(|&h| h > 0),
                     golden_upgrade,
                     reborn_attack,
-                    deathrattle: rules.deathrattle,
+                    deathrattle: rules.deathrattle.or_else(|| {
+                        let has_logged_dr = rules.extra_deathrattles.is_empty()
+                            && minion.keywords.iter().any(|tag| tag == "DEATHRATTLE")
+                            && id.is_none_or(|cid| crate::rules::deathrattle(cid).is_none())
+                            && !matches!(
+                                id,
+                                Some("BGFYM_009" | "BGFYM_009_G" | "BGFYM_011" | "BGFYM_011_G")
+                            );
+                        has_logged_dr.then(|| crate::Deathrattle {
+                            count: 0,
+                            friendly_effect: Some(crate::FriendlyDeathrattle::NoOp),
+                            ..crate::Deathrattle::default()
+                        })
+                    }),
                     extra_deathrattles: rules.extra_deathrattles,
                     deathrattle_extra_triggers: rules.deathrattle_extra_triggers,
                     avenge: rules.avenge,

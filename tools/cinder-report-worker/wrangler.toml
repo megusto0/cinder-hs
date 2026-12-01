@@ -1,0 +1,14 @@
+name = "cinder-report-worker"
+main = "src/index.js"
+compatibility_date = "2026-04-01"
+
+[vars]
+MAX_BODY_BYTES = "524288"
+RATE_LIMIT_PER_HOUR = "15"
+
+# Required secrets (configure via `npx wrangler secret put ...` before deploying):
+#   TELEGRAM_BOT_TOKEN  - Bot token from @BotFather
+#   TELEGRAM_CHAT_ID    - Your Telegram user/group/channel chat ID
+#
+# Optional secret:
+#   REPORT_TOKEN        - Shared header token checked against `X-Cinder-Token`

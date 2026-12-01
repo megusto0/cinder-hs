@@ -237,6 +237,7 @@ impl Demo {
                 start: None,
                 combat_resolved: false,
                 lookahead_revision: 0,
+                estimated_combat_secs: None,
             },
         }
     }
@@ -282,6 +283,7 @@ mod tests {
             start: None,
             combat_resolved: false,
             lookahead_revision: 0,
+            estimated_combat_secs: None,
         }
     }
 

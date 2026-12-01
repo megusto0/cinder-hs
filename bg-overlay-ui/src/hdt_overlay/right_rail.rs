@@ -527,7 +527,7 @@ impl RightRailState {
         let drawer_alpha = (rail_opacity * drawer_t).clamp(0.02, 1.0);
 
         // 2. Floating Card Group Blocks (transparent gaps everywhere with per-pixel DWM alpha)
-        let filtered = self.filter_pool(pool, max_tier, &state.active_tribes, false, state.is_duos);
+        let filtered = self.filter_pool(pool, max_tier, &state.active_tribes, false, false);
         let mut hovered_card: Option<(&PoolCard, f32)> = None;
         let mut block_rects: Vec<Rect> = Vec::new();
 
@@ -983,9 +983,15 @@ impl RightRailState {
                                 Stroke::new(1.0, if active { EMBER_ACCENT } else { ROW_SEP }),
                                 StrokeKind::Inside,
                             );
+                            let icon_col = if active { EMBER_ACCENT } else { TEXT_MUTED };
+                            let icon_r = Rect::from_center_size(
+                                Pos2::new(br.left() + 14.0, br.center().y),
+                                Vec2::splat(10.0),
+                            );
+                            paint_mechanic_icon(p, icon_r, mech, icon_col);
                             p.text(
-                                br.center(),
-                                Align2::CENTER_CENTER,
+                                Pos2::new(br.left() + 26.0, br.center().y),
+                                Align2::LEFT_CENTER,
                                 mechanic_filter_label(mech),
                                 sans_bold(10.5),
                                 if active { EMBER_ACCENT } else { TEXT_LIGHT },
@@ -1890,9 +1896,125 @@ fn mechanic_filter_label(mech: &str) -> &'static str {
         "Rally" => keyword_label("BACON_RALLY", lang),
         "Divine Shield" => keyword_label("DIVINE_SHIELD", lang),
         "Taunt" => keyword_label("TAUNT", lang),
+        "Resilient" => keyword_label("RESILIENT", lang),
+        "Mission" => keyword_label("MISSION", lang),
+        "Activate" => keyword_label("ACTIVATE", lang),
         "End Of Turn" => crate::i18n::tr(lang, "End Of Turn", "Конец хода"),
         "Start Of Combat" => crate::i18n::tr(lang, "Start Of Combat", "Начало боя"),
         _ => crate::i18n::tr(lang, "Effect", "Эффект"),
+    }
+}
+
+fn paint_mechanic_icon(painter: &egui::Painter, rect: Rect, mech: &str, color: Color32) {
+    let stroke = Stroke::new(1.1, color);
+    let c = rect.center();
+    let r = (rect.width().min(rect.height()) * 0.44).max(3.0);
+    match mech {
+        "Battlecry" => {
+            // Burst rays / battle horn accent
+            painter.line_segment([c + Vec2::new(-r, 0.0), c + Vec2::new(r, 0.0)], stroke);
+            painter.line_segment([c + Vec2::new(0.0, -r), c + Vec2::new(0.0, r)], stroke);
+            painter.line_segment(
+                [
+                    c + Vec2::new(-r * 0.65, -r * 0.65),
+                    c + Vec2::new(r * 0.65, r * 0.65),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    c + Vec2::new(-r * 0.65, r * 0.65),
+                    c + Vec2::new(r * 0.65, -r * 0.65),
+                ],
+                stroke,
+            );
+        }
+        "Deathrattle" => {
+            // Crisp skull-cross glyph
+            painter.circle_stroke(Pos2::new(c.x, c.y - r * 0.25), r * 0.55, stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.7, c.y + r * 0.85),
+                    Pos2::new(c.x + r * 0.7, c.y + r * 0.3),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.7, c.y + r * 0.3),
+                    Pos2::new(c.x + r * 0.7, c.y + r * 0.85),
+                ],
+                stroke,
+            );
+        }
+        "Avenge" => {
+            // Downward vengeance chevron
+            painter.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x, c.y + r)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y + r * 0.15),
+                    Pos2::new(c.x, c.y + r),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.75, c.y + r * 0.15),
+                    Pos2::new(c.x, c.y + r),
+                ],
+                stroke,
+            );
+        }
+        "Rally" => {
+            // Upward charge chevron
+            painter.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x, c.y + r)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y - r * 0.15),
+                    Pos2::new(c.x, c.y - r),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.75, c.y - r * 0.15),
+                    Pos2::new(c.x, c.y - r),
+                ],
+                stroke,
+            );
+        }
+        "Divine Shield" => {
+            // Sharp diamond/hexagon bubble
+            let pts = vec![
+                c + Vec2::new(0.0, -r),
+                c + Vec2::new(r * 0.85, 0.0),
+                c + Vec2::new(0.0, r),
+                c + Vec2::new(-r * 0.85, 0.0),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        "Taunt" => {
+            // Heraldic shield outline
+            let pts = vec![
+                c + Vec2::new(-r * 0.8, -r * 0.85),
+                c + Vec2::new(r * 0.8, -r * 0.85),
+                c + Vec2::new(r * 0.8, r * 0.15),
+                c + Vec2::new(0.0, r),
+                c + Vec2::new(-r * 0.8, r * 0.15),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        "End Of Turn" => {
+            // Clock / turn arc
+            painter.circle_stroke(c, r * 0.85, stroke);
+            painter.line_segment([c, c + Vec2::new(0.0, -r * 0.55)], stroke);
+            painter.line_segment([c, c + Vec2::new(r * 0.5, r * 0.15)], stroke);
+        }
+        _ => {
+            // Start Of Combat: crossed blades
+            painter.line_segment([c + Vec2::new(-r, r), c + Vec2::new(r, -r)], stroke);
+            painter.line_segment([c + Vec2::new(-r, -r), c + Vec2::new(r, r)], stroke);
+        }
     }
 }
 

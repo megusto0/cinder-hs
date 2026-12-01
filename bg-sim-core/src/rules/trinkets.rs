@@ -505,7 +505,9 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
             FUNERAL_WREATH => {
                 effects.funeral_wreath_charges = effects.funeral_wreath_charges.saturating_add(3);
             }
-            SAFETY_PATCH => effects.prevents_lethal = true,
+            // Safety Patch puts Ice Block (`TB_Bacon_Secrets_12`) into the active `SECRET` zone
+            // until triggered; lethal prevention is governed by that secret's presence.
+            SAFETY_PATCH => {}
             BRONZEBEARD_PORTRAIT => effects.bronzebeard_portrait = true,
 
             // Side Avenge trinkets

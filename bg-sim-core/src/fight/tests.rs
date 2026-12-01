@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Avenge, CombatEffects, Deity};
+use crate::{Avenge, CombatEffects, Deity, NonZeroU8};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -201,12 +201,11 @@ impl TestCtx {
             reborn_attack: spec.reborn_attack,
             damage: spec.damage,
             tribes: spec.tribes,
-            tier: spec.tier,
+            tier_and_dr_len: (spec.deathrattle_len << 3) | spec.tier,
             serial: spec.serial,
             deaths_since_avenge: spec.deaths_since_avenge,
             killed_by: spec.killed_by,
             drs: [spec.deathrattles[0], spec.deathrattles[1]],
-            dr_len: spec.deathrattle_len,
             template: template_id,
             mut_a,
             mut_b: mut_b as u16,
@@ -542,7 +541,7 @@ fn golden_summoner_counts_prior_and_combat_knight_deaths_for_its_token() {
     );
     assert_eq!(board.len(), 1);
     let knight = board.slots[0];
-    assert_eq!((knight.attack, knight.health, knight.tier), (39, 16, 2));
+    assert_eq!((knight.attack, knight.health, knight.tier()), (39, 16, 2));
     assert_eq!(knight.pending_attacks, 0);
     assert_eq!(knight.mut_a, 3);
 }
@@ -1266,7 +1265,7 @@ fn golden_flittering_bat_fills_only_open_slots_before_retaliation() {
     );
     assert_eq!(attackers.len(), 6);
     assert_eq!(attackers.slots[0].attack, 1);
-    assert_eq!(attackers.slots[0].tier, 1);
+    assert_eq!(attackers.slots[0].tier(), 1);
     assert_eq!(attackers.next_attacker(), Some(0));
 }
 
@@ -1293,13 +1292,13 @@ fn golden_sewer_lord_passes_each_rats_deathrattle_to_its_token() {
     assert_eq!(board.len(), 2);
     let blen = board.len();
     for rat in &mut board.slots[..blen] {
-        assert_eq!((rat.attack, rat.health, rat.tier), (6, 4, 2));
+        assert_eq!((rat.attack, rat.health, rat.tier()), (6, 4, 2));
         rat.health = 0;
     }
     board.resolve_deaths(&mut Board::default(), ctx.pools(), &mut random, &mut 0);
     assert_eq!(board.len(), 2);
     for turtle in &board.slots[..board.len()] {
-        assert_eq!((turtle.attack, turtle.health, turtle.tier), (4, 6, 1));
+        assert_eq!((turtle.attack, turtle.health, turtle.tier()), (4, 6, 1));
         assert!(turtle.has(Keyword::Taunt, &ctx.templates));
     }
 }
@@ -1565,7 +1564,7 @@ fn anomalous_twin_copies_the_leftmost_highest_health_minion_into_the_next_slot()
         panic!("expected a copy and two originals");
     };
     assert_ne!(original.serial, twin.serial);
-    assert_eq!((twin.attack, twin.health, twin.tier), (8, 10, 6));
+    assert_eq!((twin.attack, twin.health, twin.tier()), (8, 10, 6));
     assert!(twin.has(Keyword::DivineShield, &ctx.templates));
     assert!(matches!(
         twin.tpl(&ctx.templates).start_of_combat,
@@ -1619,7 +1618,10 @@ fn tentacular_waits_for_a_slot_after_deathrattles_and_summons_once() {
     settle_deaths(&mut board, &mut enemy, ctx.pools(), &mut random, &mut 0);
     assert_eq!(board.len(), MAX_BOARD_SIZE);
     let tentacle = &mut board.slots[MAX_BOARD_SIZE - 1];
-    assert_eq!((tentacle.attack, tentacle.health, tentacle.tier), (5, 5, 1));
+    assert_eq!(
+        (tentacle.attack, tentacle.health, tentacle.tier()),
+        (5, 5, 1)
+    );
     assert!(tentacle.has(Keyword::Taunt, &ctx.templates) && tentacle.is_tribe(Tribe::Beast));
 
     tentacle.health = 0;
@@ -2380,7 +2382,8 @@ fn hopebringer_improves_pending_start_of_combat_only_never_mid_combat() {
         )
         .0
     );
-    board.resolve_shield_loss(ctx.pools());
+    let mut random = test_random();
+    board.resolve_shield_loss(ctx.pools(), &mut random);
     assert_eq!(board.slots[0].attack, 0);
     assert_eq!(board.slots[1].attack, 0);
     assert_eq!((board.slots[1].mut_a, board.slots[1].mut_b), (8, 6));
@@ -2399,7 +2402,7 @@ fn hopebringer_improves_pending_start_of_combat_only_never_mid_combat() {
         )
         .0
     );
-    board.resolve_shield_loss(ctx.pools());
+    board.resolve_shield_loss(ctx.pools(), &mut random);
     assert_eq!(board.slots[0].attack, 0);
     assert_eq!(board.slots[1].attack, 0);
 }
@@ -2448,7 +2451,7 @@ fn tasty_lobster_scales_each_trigger_and_fish_of_nzoth_copies_deathrattle() {
     // Golden Tasty Lobster at level 9 gives +40/+20 to Fish (Beast), increments level to 10, and Fish copies DR.
     assert_eq!(board.tasty_lobster_level, 10);
     assert_eq!((board.slots[0].attack, board.slots[0].health), (42, 22));
-    assert_eq!(board.slots[0].dr_len, 1);
+    assert_eq!(board.slots[0].dr_len(), 1);
 }
 
 #[test]
@@ -4984,7 +4987,8 @@ fn venomstrike_trap_summons_cobra_rightmost_matching_turn5_regression() {
         }),
         ctx.pools(),
     );
-    trigger_defend_secrets(&mut defenders, 0, ctx.pools());
+    let mut random = test_random();
+    trigger_defend_secrets(&mut defenders, 0, ctx.pools(), &mut random);
     assert_eq!(defenders.len(), 3);
     assert_eq!(
         (
@@ -5116,7 +5120,8 @@ fn pack_tactics_snake_trap_and_avenge_secrets_trigger_correctly() {
         }),
         ctx.pools(),
     );
-    trigger_defend_secrets(&mut pack_board, 0, ctx.pools());
+    let mut random = test_random();
+    trigger_defend_secrets(&mut pack_board, 0, ctx.pools(), &mut random);
     assert_eq!(pack_board.len(), 3);
     assert_eq!(
         (pack_board.slots[1].attack, pack_board.slots[1].health),
@@ -5147,7 +5152,7 @@ fn pack_tactics_snake_trap_and_avenge_secrets_trigger_correctly() {
         }),
         ctx.pools(),
     );
-    trigger_defend_secrets(&mut snake_board, 0, ctx.pools());
+    trigger_defend_secrets(&mut snake_board, 0, ctx.pools(), &mut random);
     assert_eq!(snake_board.len(), 5);
     for idx in 2..5 {
         assert_eq!(
@@ -5470,7 +5475,9 @@ fn midgame_soc_enchantments_worship_admiration_doppelganger_and_multipliers_work
         ctx.unit(UnitSpec {
             attack: 2,
             health: 2,
-            start_of_combat_rule: Some(StartOfCombatRule::GainDeityStats),
+            start_of_combat_rule: Some(StartOfCombatRule::GainDeityStats {
+                multiplier: NonZeroU8::MIN,
+            }),
             ..Default::default()
         }),
         ctx.pools(),
@@ -5752,4 +5759,1877 @@ fn faceless_converter_scales_additively_and_converter_portrait_targets_only_conv
     // Normal (2/1 + 10 spells = +12/+11) + Golden (4/2 + 20 spells = +24/+22) on top of 1/1 = 37/34.
     let deity = board.deity().unwrap();
     assert_eq!((deity.attack, deity.health), (37, 34));
+}
+
+#[test]
+fn resilient_halves_primary_attacks_but_not_retaliation_or_effect_damage() {
+    let ctx = TestCtx::new();
+    let templates = &ctx.templates;
+    let mut target = Unit {
+        health: 100,
+        ..Unit::default()
+    };
+    target.add_flag_bits(Keyword::Resilient.bit());
+    let mut source = Unit {
+        attack: 9,
+        ..Unit::default()
+    };
+    assert!(attack_hit(&mut target, source, templates).0);
+    assert_eq!(target.health, 95);
+    assert!(hit(&mut target, source, templates).0);
+    assert_eq!(target.health, 86);
+    assert!(deal_damage(&mut target, 9, 0, templates));
+    assert_eq!(target.health, 77);
+    target.grant_divine_shield();
+    source.add_flag_bits(Keyword::Venomous.bit());
+    assert!(!attack_hit(&mut target, source, templates).0);
+    assert!(!target.is_dead());
+    assert!(attack_hit(&mut target, source, templates).0);
+    assert_eq!(target.health, 72);
+    assert!(target.is_dead());
+}
+
+#[test]
+fn season_15_straight_shot_strips_keywords_and_multi_hit_shield() {
+    let mut ctx = TestCtx::new();
+    ctx.static_effects[0].season_15 = true;
+    let mut defenders = Board::default();
+    let mut target = Unit {
+        health: 10,
+        ..Unit::default()
+    };
+    target.set_flags(crate::SEASON_15_BONUS_KEYWORDS.into_iter().fold(
+        Keyword::Stealth.bit() | Keyword::Venomous.bit() | Keyword::Cleave.bit(),
+        |mask, keyword| mask | keyword.bit(),
+    ));
+    target.set_shield_hits(5);
+    defenders.insert(0, target, ctx.pools());
+    trigger_rally(
+        RallyEffect::StripTauntAndReborn,
+        &mut Board::default(),
+        &mut defenders,
+        0,
+        0,
+        ctx.pools(),
+        &mut test_random(),
+        &mut 0,
+    );
+    assert_eq!(defenders.slots[0].shield_hits(), 0);
+    assert_eq!(defenders.slots[0].flags(), Keyword::Cleave.bit());
+}
+
+#[test]
+fn season_15_nzoth_awakens_on_the_third_death_at_its_slot() {
+    let mut ctx = TestCtx::new();
+    ctx.static_effects[0].season_15 = true;
+    let mut board = Board::default();
+    board.set_deity(Some(Deity {
+        kind: DeityKind::NZoth,
+        golden: false,
+        remaining: DeityKind::NZoth.awakening_threshold(),
+        attack: 9,
+        health: 10,
+    }));
+    let mut random = test_random();
+    let mut enemy = Board::default();
+    for tier in [2, 3] {
+        board.insert(
+            board.len(),
+            Unit {
+                health: 10,
+                tier_and_dr_len: tier,
+                ..Unit::default()
+            },
+            ctx.pools(),
+        );
+    }
+    for remaining in [2, 1, 0] {
+        board.insert(1, aberration(&mut ctx, 2, 1, 1), ctx.pools());
+        board.slots[1].health = 0;
+        board.resolve_deaths(&mut enemy, ctx.pools(), &mut random, &mut 0);
+        assert_eq!(board.deity().unwrap().remaining, remaining);
+        assert_eq!(board.len(), if remaining == 0 { 3 } else { 2 });
+    }
+    assert_eq!(board.slots[1].deity(), Some((DeityKind::NZoth, false)));
+    assert_eq!(board.slots[2].tier(), 3);
+}
+
+#[test]
+fn bubblebot_shield_charges_stack_above_three() {
+    let ctx = TestCtx::new();
+    let mut board = Board::default();
+    for _ in 0..3 {
+        board.insert(
+            board.len(),
+            Unit {
+                health: 10,
+                ..Unit::default()
+            },
+            ctx.pools(),
+        );
+    }
+    board.slots[0].grant_divine_shield();
+    let mut enemy = Board::default();
+    for _ in 0..2 {
+        execute_unit_soc_rule(
+            &mut board,
+            &mut enemy,
+            1,
+            StartOfCombatRule::AdjacentMultiHitShields {
+                extra_hits: NonZeroU8::new(2).unwrap(),
+            },
+            ctx.pools(),
+            &mut test_random(),
+            &mut 0,
+        );
+    }
+    assert_eq!(board.slots[0].shield_hits(), 5);
+    assert_eq!(board.slots[1].shield_hits(), 0);
+    assert_eq!(board.slots[2].shield_hits(), 3);
+    assert_eq!(std::mem::size_of::<Unit>(), 64);
+}
+
+#[test]
+fn season_15_space_summons_follow_both_opening_boards_without_trial_allocations() {
+    let mut scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            effects: CombatEffects {
+                season_15: true,
+                tentacular: std::num::NonZeroI32::new(3),
+                ..Default::default()
+            },
+            minions: vec![
+                Minion {
+                    attack: 2,
+                    health: 10,
+                    tier: 1,
+                    start_of_combat: Some(StartOfCombat::BuffWarband {
+                        attack: 4,
+                        health: 0
+                    }),
+                    ..Minion::default()
+                };
+                7
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            minions: vec![
+                Minion {
+                    attack: 2,
+                    health: 10,
+                    tier: 1,
+                    start_of_combat: Some(StartOfCombat::DamageOtherMinions {
+                        damage: 1,
+                        hits: NonZeroU8::MIN
+                    }),
+                    ..Minion::default()
+                };
+                7
+            ],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    scenario.friendly.minions[0].health = 1;
+    let combat = Combat::from_scenario_with_mode(&scenario, StartMode::PreCombat).unwrap();
+    let steps =
+        combat.run_traced_steps(&mut test_random(), Some(1), [30; 2], [false; 2], [&[], &[]]);
+    let opening = steps
+        .iter()
+        .find(|step| step.label == "After Start of Combat")
+        .unwrap();
+    assert_eq!(opening.friendly.last().unwrap().attack, 3);
+    assert_eq!(opening.friendly.last().unwrap().health, 3);
+    let mut random = test_random();
+    TRIAL_ALLOCATIONS.with(|counter| counter.set(Some(0)));
+    black_box(combat.run(&mut random, Some(1)));
+    assert_eq!(
+        TRIAL_ALLOCATIONS.with(|counter| counter.replace(None)),
+        Some(0)
+    );
+}
+
+#[test]
+fn hardlight_gains_prevented_damage_on_each_shield_charge() {
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![
+                Minion {
+                    attack: 1,
+                    health: 5,
+                    tier: 1,
+                    keywords: vec![
+                        Keyword::Resilient,
+                        Keyword::DivineShield,
+                        Keyword::TorethShield,
+                    ],
+                    ..Minion::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 5,
+                    tier: 1,
+                    shield_prevented_attack_mult: 1,
+                    ..Minion::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario_with_mode(&scenario, StartMode::PreCombat).unwrap();
+    let mut board = compiled.boards[0];
+    let attacker = Unit {
+        attack: 9,
+        ..Unit::default()
+    };
+    assert!(!board.receive_strike(0, attacker, true, compiled.pools()).0);
+    assert_eq!(board.slots[1].attack, 6);
+    assert!(!board.receive_effect_damage(0, 7, 0, compiled.pools()));
+    assert_eq!(board.slots[1].attack, 13);
+    assert_eq!(board.slots[0].shield_hits(), 1);
+}
+
+#[test]
+fn gaining_a_new_bonus_keyword_triggers_effects_once() {
+    let one = Minion {
+        attack: 2,
+        health: 4,
+        tier: 1,
+        ..Minion::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![
+                one.clone(),
+                Minion {
+                    on_bonus_keyword_gained: Some(crate::OnBonusKeywordGainedEffect::BuffWarband {
+                        attack: 6,
+                        health: 6,
+                    }),
+                    ..one
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut board = compiled.boards[0];
+    let mut random = test_random();
+    for _ in 0..2 {
+        board.grant_bonus_keyword(0, Keyword::Resilient, &compiled.templates, &mut random);
+    }
+    assert_eq!((board.slots[0].attack, board.slots[0].health), (8, 10));
+    assert_eq!((board.slots[1].attack, board.slots[1].health), (8, 10));
+}
+
+#[test]
+fn prototype_builder_waits_and_copies_current_bonus_keywords_once() {
+    let mut ctx = TestCtx::new();
+    let mut board = Board::default();
+    let mut enemy = Board::default();
+    for _ in 0..MAX_BOARD_SIZE {
+        board.insert(
+            board.len(),
+            ctx.unit(UnitSpec {
+                health: 5,
+                ..Default::default()
+            }),
+            ctx.pools(),
+        );
+    }
+    board.automaton_count = 2;
+    let mut rng = test_random();
+    board.set_bbit(bbits::DEFER_SPACE_SUMMONS, true);
+    for _ in 0..2 {
+        execute_unit_soc_rule(
+            &mut board,
+            &mut enemy,
+            0,
+            StartOfCombatRule::PrototypeBuilder,
+            ctx.pools(),
+            &mut rng,
+            &mut 0,
+        );
+    }
+    assert_eq!(board.space_queue_len, 1);
+    board.len -= 1;
+    assert!(!board.summon_space_effects(ctx.pools(), &mut rng, &mut 0));
+    board.slots[0].add_flag_bits(Keyword::Resilient.bit() | Keyword::Cleave.bit());
+    board.slots[0].grant_divine_shield();
+    board.set_bbit(bbits::DEFER_SPACE_SUMMONS, false);
+    assert!(board.summon_space_effects(ctx.pools(), &mut rng, &mut 0));
+    let automaton = board.slots[MAX_BOARD_SIZE - 1];
+    assert!(automaton.has(Keyword::Resilient, &ctx.templates));
+    assert!(!automaton.has(Keyword::Cleave, &ctx.templates));
+    assert_eq!((automaton.attack, automaton.health), (9, 8));
+    assert_eq!(automaton.shield_hits(), 1);
+    assert_eq!(board.space_queue_len, 0);
+}
+
+#[test]
+fn combat_mission_starts_from_remaining_progress_and_rewards_once() {
+    use crate::{CombatMission, CombatMissionEvent, CombatMissionReward};
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![Minion {
+                attack: 1,
+                health: 10,
+                tier: 1,
+                combat_mission: Some(CombatMission {
+                    event: CombatMissionEvent::FriendlyShieldLost,
+                    remaining: 2,
+                    reward: CombatMissionReward::GainHandCards {
+                        count: NonZeroU8::MIN,
+                    },
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut board = compiled.boards[0];
+    let mut random = test_random();
+    board.advance_mission(0, CombatMissionEvent::Attacked, 10, compiled.pools(), false);
+    assert_eq!(board.slots[0].mut_b, 2);
+    for expected_hand in [0, 1, 1] {
+        board.slots[0].set_bit(ubits::SHIELD_LOST, true);
+        board.resolve_shield_loss(compiled.pools(), &mut random);
+        assert_eq!(board.hand_len, expected_hand);
+    }
+}
+
+#[test]
+fn damage_taken_mission_uses_effective_damage_and_ignores_shields() {
+    let scenario: Scenario = serde_json::from_str(r#"{
+        "friendly": {
+            "hero_health": 30, "tavern_tier": 1, "minions": [{
+                "attack": 1, "health": 30, "tier": 1, "keywords": ["resilient", "divine_shield"],
+                "combat_mission": {
+                    "event": "damage_taken", "remaining": 5, "reward": {"gain_hand_cards": {"count": 1}}
+                }
+            }]
+        },
+        "opponent": { "hero_health": 30, "tavern_tier": 1, "minions": [] }
+    }"#).unwrap();
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut board = compiled.boards[0];
+    let attacker = Unit {
+        attack: 5,
+        ..Default::default()
+    };
+    assert!(!board.receive_strike(0, attacker, true, compiled.pools()).0);
+    assert_eq!(board.slots[0].mut_b, 5);
+    assert!(board.receive_strike(0, attacker, true, compiled.pools()).0);
+    assert_eq!(board.slots[0].mut_b, 2);
+    assert!(board.receive_effect_damage(0, 2, 0, compiled.pools()));
+    assert_eq!(board.hand_len, 1);
+    assert!(board.receive_effect_damage(0, 2, 0, compiled.pools()));
+    assert_eq!(board.hand_len, 1);
+}
+
+#[test]
+fn strike_damage_mission_attributes_primary_retaliation_and_cleave() {
+    use crate::{CombatMission, CombatMissionEvent, CombatMissionReward};
+    let make_mission = |remaining| {
+        Some(CombatMission {
+            event: CombatMissionEvent::StrikeDamageDealt,
+            remaining,
+            reward: CombatMissionReward::GainHandCards {
+                count: NonZeroU8::MIN,
+            },
+        })
+    };
+    let blocker = Minion {
+        attack: 0,
+        health: 20,
+        tier: 1,
+        ..Default::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![Minion {
+                attack: 5,
+                health: 20,
+                tier: 1,
+                keywords: vec![Keyword::Cleave],
+                combat_mission: make_mission(8),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![
+                blocker.clone(),
+                Minion {
+                    attack: 2,
+                    keywords: vec![Keyword::Resilient],
+                    combat_mission: make_mission(2),
+                    ..blocker.clone()
+                },
+                Minion {
+                    keywords: vec![Keyword::DivineShield],
+                    ..blocker
+                },
+            ],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut attackers, mut defenders] = compiled.boards;
+    attack(
+        &mut attackers,
+        &mut defenders,
+        0,
+        1,
+        compiled.pools(),
+        &mut test_random(),
+        &mut 0,
+    );
+    assert_eq!(attackers.hand_len, 1);
+    assert_eq!(defenders.hand_len, 1);
+    assert_eq!(defenders.slots[0].health, 15);
+    assert_eq!(defenders.slots[1].health, 17);
+    assert_eq!(defenders.slots[2].health, 20);
+    assert_eq!(attackers.slots[0].health, 18);
+}
+
+#[test]
+fn damage_dealt_mission_credits_opening_effect_to_its_source() {
+    use crate::{CombatMission, CombatMissionEvent, CombatMissionReward};
+    let minion = Minion {
+        health: 15,
+        tier: 1,
+        ..Default::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![Minion {
+                start_of_combat: Some(StartOfCombat::DamageOtherMinions {
+                    damage: 3,
+                    hits: NonZeroU8::MIN,
+                }),
+                combat_mission: Some(CombatMission {
+                    event: CombatMissionEvent::DamageDealt,
+                    remaining: 4,
+                    reward: CombatMissionReward::GainHandCards {
+                        count: NonZeroU8::MIN,
+                    },
+                }),
+                ..minion.clone()
+            }],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            minions: vec![
+                Minion {
+                    keywords: vec![Keyword::DivineShield],
+                    ..minion.clone()
+                },
+                minion,
+            ],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut boards = compiled.boards;
+    start_of_combat(&mut boards, 0, compiled.pools(), &mut test_random(), &mut 0);
+    assert_eq!(boards[0].hand_len, 0);
+    assert_eq!(boards[0].slots[0].mut_b, 1);
+    assert_eq!(boards[1].slots[0].health, 15);
+    assert_eq!(boards[1].slots[1].health, 12);
+    let [friendly, enemy] = &mut boards;
+    friendly.slots[0].attack = 1;
+    assert!(friendly.strike(0, enemy, 1, true, compiled.pools()).0);
+    assert_eq!(friendly.hand_len, 1);
+}
+
+#[test]
+fn catacomb_crasher_buffs_warband_for_each_repeated_excess_summon() {
+    let base = Minion {
+        attack: 1,
+        health: 10,
+        tier: 5,
+        ..Default::default()
+    };
+    let mut crasher = base.clone();
+    crate::apply_season_15_card_rules("BG30_129_G", &mut crasher);
+    let mut minions = vec![base; MAX_BOARD_SIZE];
+    minions[0] = crasher;
+    minions[1].deathrattle = Some(Deathrattle {
+        attack: 1,
+        health: 1,
+        count: 2,
+        tier: 1,
+        ..Default::default()
+    });
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            minions,
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut board, mut enemy] = compiled.boards;
+    let source = board.slots[1];
+    let result = board.trigger_unit_deathrattles(
+        source,
+        1,
+        &mut enemy,
+        &DeathWave::default(),
+        compiled.pools(),
+        2,
+        &mut test_random(),
+        &mut 0,
+    );
+    assert_eq!(result.0, 0);
+    assert_eq!(board.slots[0].tier(), 6);
+    assert!(
+        board.slots[..board.len()]
+            .iter()
+            .all(|unit| (unit.attack, unit.health) == (17, 26))
+    );
+}
+
+#[test]
+fn season_15_djinni_generates_elementals_with_no_battlecry() {
+    let mut djinni = Minion {
+        attack: 4,
+        health: 5,
+        tier: 6,
+        has_battlecry: true,
+        battlecry_effect: Some(BattlecryEffect::NoOp),
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("TB_BaconUps_165", &mut djinni);
+    assert!(!djinni.has_battlecry);
+    assert_eq!(djinni.battlecry_effect, None);
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![djinni],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut enemy] = compiled.boards;
+    let source = friendly.slots[0];
+    assert_eq!(source.tier(), 5);
+    let mut random = test_random();
+    TRIAL_ALLOCATIONS.with(|counter| counter.set(Some(0)));
+    friendly.trigger_unit_deathrattles(
+        source,
+        0,
+        &mut enemy,
+        &DeathWave::default(),
+        compiled.pools(),
+        1,
+        &mut random,
+        &mut 0,
+    );
+    assert_eq!(
+        TRIAL_ALLOCATIONS.with(|counter| counter.replace(None)),
+        Some(0)
+    );
+    assert_eq!(friendly.len(), 1);
+    assert_eq!(friendly.hand_len, 2);
+    assert!(
+        friendly.hand[..2]
+            .iter()
+            .all(|unit| unit.is_tribe(Tribe::Elemental))
+    );
+}
+
+#[test]
+fn season_15_rescue_bot_and_dancer_gain_cards_on_battlecry_and_deathrattle() {
+    for (card_id, golden, count) in [("BG36_854_G", true, 2), ("BG37_016", false, 1)] {
+        let mut source = Minion {
+            attack: 8,
+            health: 2,
+            tier: 3,
+            golden,
+            on_card_added_to_hand: Some(OnHandAddEffect::BuffDeity {
+                attack: 1,
+                health: 1,
+            }),
+            ..Default::default()
+        };
+        crate::apply_season_15_card_rules(card_id, &mut source);
+        assert!(source.has_battlecry);
+        let scenario = Scenario {
+            friendly: crate::Warband {
+                hero_health: 30,
+                tavern_tier: 4,
+                minions: vec![source],
+                deity: Some(Deity {
+                    kind: DeityKind::CThun,
+                    golden: false,
+                    remaining: 4,
+                    attack: 1,
+                    health: 1,
+                }),
+                ..Default::default()
+            },
+            opponent: crate::Warband {
+                hero_health: 30,
+                tavern_tier: 1,
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+        let compiled = Combat::from_scenario(&scenario).unwrap();
+        let [mut friendly, mut enemy] = compiled.boards;
+        let source = friendly.slots[0];
+        let mut random = test_random();
+        assert_eq!(source.tier(), 4);
+        friendly.trigger_unit_battlecry(0, compiled.pools(), &mut random);
+        assert_eq!(
+            (friendly.deity_attack, friendly.deity_health),
+            (1 + count, 1 + count)
+        );
+        friendly.trigger_unit_deathrattles(
+            source,
+            0,
+            &mut enemy,
+            &DeathWave::default(),
+            compiled.pools(),
+            1,
+            &mut random,
+            &mut 0,
+        );
+        assert_eq!(
+            (friendly.deity_attack, friendly.deity_health),
+            (1 + 2 * count, 1 + 2 * count)
+        );
+        assert_eq!(friendly.len(), 1);
+    }
+}
+
+#[test]
+fn seasonal_deathrattles_use_their_own_game_counters() {
+    let soldier = Minion {
+        attack: 1,
+        health: 10,
+        tier: 1,
+        ..Default::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            elementals_played: 3,
+            tavern_spells_cast_this_game: 5,
+            spells_cast_this_game: 14,
+            minions: vec![
+                Minion {
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::BuffElementalsByPlayed {
+                            base: 2,
+                            per_elemental: 1,
+                        }),
+                        ..Default::default()
+                    }),
+                    ..soldier.clone()
+                },
+                Minion {
+                    tribes: vec![Tribe::Elemental],
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::SummonBeastByTavernSpells {
+                            base: 2,
+                            per_spell: 2,
+                            tier: 1,
+                        }),
+                        ..Default::default()
+                    }),
+                    ..soldier.clone()
+                },
+                soldier,
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut enemy] = compiled.boards;
+    let mut rng = test_random();
+    let mut issued = 0;
+    for index in 0..2 {
+        friendly.trigger_unit_deathrattles(
+            friendly.slots[index],
+            0,
+            &mut enemy,
+            &DeathWave::default(),
+            compiled.pools(),
+            1,
+            &mut rng,
+            &mut issued,
+        );
+    }
+    assert_eq!(friendly.len(), 4);
+    let [monkey, untyped, elemental, other] = &friendly.slots[..4] else {
+        unreachable!()
+    };
+    assert!(monkey.is_tribe(Tribe::Beast));
+    assert_eq!((monkey.attack, monkey.health), (12, 12));
+    assert_eq!((elemental.attack, elemental.health), (6, 15));
+    assert_eq!(untyped.attack, 1);
+    assert_eq!(other.attack, 1);
+}
+
+#[test]
+fn seasonal_discard_scaling_buffs_summoned_aberrations_and_deity() {
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            discarded_this_game: 5,
+            deity: Some(Deity {
+                kind: DeityKind::CThun,
+                golden: false,
+                remaining: 4,
+                attack: 1,
+                health: 1,
+            }),
+            minions: vec![Minion {
+                attack: 4,
+                health: 9,
+                tier: 5,
+                on_summon: Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
+                    base: 3,
+                    per_discard: 2,
+                }),
+                deathrattle: Some(Deathrattle {
+                    count: 0,
+                    friendly_effect: Some(FriendlyDeathrattle::BuffDeityByDiscards {
+                        base: 4,
+                        per_discard: 1,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut enemy] = compiled.boards;
+    let token = Unit {
+        attack: 1,
+        health: 1,
+        tribes: Tribe::Aberration.bit(),
+        ..Default::default()
+    };
+    let aberration = friendly.insert(1, token, compiled.pools()).unwrap();
+    assert_eq!(
+        (
+            friendly.slots[aberration].attack,
+            friendly.slots[aberration].health
+        ),
+        (14, 1)
+    );
+    let beast = friendly
+        .insert(
+            2,
+            Unit {
+                tribes: Tribe::Beast.bit(),
+                ..token
+            },
+            compiled.pools(),
+        )
+        .unwrap();
+    assert_eq!(
+        (friendly.slots[beast].attack, friendly.slots[beast].health),
+        (1, 1)
+    );
+
+    assert_eq!(
+        friendly.trigger_unit_deathrattles(
+            friendly.slots[0],
+            0,
+            &mut enemy,
+            &DeathWave::default(),
+            compiled.pools(),
+            1,
+            &mut test_random(),
+            &mut 0,
+        ),
+        (0, false),
+    );
+    assert_eq!((friendly.deity_attack, friendly.deity_health), (10, 10));
+}
+
+#[test]
+fn seasonal_wizened_captain_buffs_only_pirates_when_tavern_spell_casts() {
+    let mut captain = Minion {
+        attack: 12,
+        health: 12,
+        tier: 6,
+        golden: true,
+        tribes: vec![Tribe::Pirate],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG33_826_G", &mut captain);
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            minions: vec![
+                captain,
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Pirate],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 1,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut board = compiled.boards[0];
+    board.cast_combat_spell(
+        CombatSpell::ShiftingTide { target: 2 },
+        compiled.pools(),
+        &mut test_random(),
+        true,
+    );
+    assert_eq!(board.tavern_spells_cast_this_game, 1);
+    assert_eq!((board.slots[0].attack, board.slots[0].health), (18, 16));
+    assert_eq!((board.slots[1].attack, board.slots[1].health), (7, 5));
+    // The neutral target receives only Shifting Tide (two +1/+1 grants).
+    assert_eq!((board.slots[2].attack, board.slots[2].health), (3, 3));
+}
+
+#[test]
+fn season_15_card_rules_cover_golden_manasaber_effusive_dancer_and_loti() {
+    let mut golden_sab = Minion {
+        golden: true,
+        tier: 1,
+        base_attack: Some(8),
+        base_health: Some(2),
+        tribes: vec![Tribe::Beast],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG26_800_G", &mut golden_sab);
+    let dr_sab = golden_sab.deathrattle.expect("golden manasaber dr");
+    assert_eq!((dr_sab.count, dr_sab.attack, dr_sab.health), (2, 0, 2));
+    assert_eq!(dr_sab.keywords, vec![Keyword::Taunt]);
+
+    let mut dancer = Minion::default();
+    crate::apply_season_15_card_rules("BG37_016_G", &mut dancer);
+    assert_eq!(dancer.tier, 4);
+    assert!(dancer.has_battlecry);
+    assert_eq!(
+        dancer.battlecry_effect,
+        Some(BattlecryEffect::GainHandCards {
+            count: NonZeroU8::new(2).unwrap(),
+        })
+    );
+    assert_eq!(
+        dancer.deathrattle.and_then(|d| d.friendly_effect),
+        Some(FriendlyDeathrattle::GainHandCards {
+            count: NonZeroU8::new(2).unwrap(),
+        })
+    );
+
+    let mut loti = Minion::default();
+    crate::apply_season_15_card_rules("BG37_324", &mut loti);
+    let loti_mission = loti.combat_mission.expect("loti mission");
+    assert_eq!(loti_mission.event, crate::CombatMissionEvent::DamageDealt);
+    assert_eq!(loti_mission.remaining, 60);
+    assert_eq!(
+        loti_mission.reward,
+        crate::CombatMissionReward::GainHandCards {
+            count: NonZeroU8::MIN,
+        }
+    );
+
+    let mut loti_g = Minion {
+        golden: true,
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_324_G", &mut loti_g);
+    assert_eq!(
+        loti_g.combat_mission.map(|m| m.reward),
+        Some(crate::CombatMissionReward::GainHandCards {
+            count: NonZeroU8::new(2).unwrap(),
+        })
+    );
+}
+
+#[test]
+fn bonus_keyword_routing_triggers_on_summon_threshold_rally_and_avenge() {
+    use crate::{
+        CombatMission, CombatMissionEvent, CombatMissionReward, OnBonusKeywordGainedEffect,
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            minions: vec![
+                // Slot 0: Scarlet Survivor (gains DS at >= 6 Attack).
+                Minion {
+                    attack: 5,
+                    health: 5,
+                    tier: 2,
+                    shield_at_6_attack: true,
+                    ..Default::default()
+                },
+                // Slot 1: Rally GainDivineShield attacker.
+                Minion {
+                    attack: 3,
+                    health: 10,
+                    tier: 3,
+                    rally: Some(RallyEffect::GainDivineShield),
+                    ..Default::default()
+                },
+                // Slot 2: Avenge (1) Gain DivineShield listener.
+                Minion {
+                    attack: 1,
+                    health: 8,
+                    tier: 3,
+                    avenge: Some(Avenge {
+                        deaths: NonZeroU8::MIN,
+                        effect: AvengeEffect::DivineShield,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 3: Desert Duelist (+2/+2 to warband on bonus keyword gained).
+                Minion {
+                    attack: 2,
+                    health: 6,
+                    tier: 6,
+                    on_bonus_keyword_gained: Some(OnBonusKeywordGainedEffect::BuffWarband {
+                        attack: 2,
+                        health: 2,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 4: Driftaway Djinni (+1/+1 self on bonus keyword gained).
+                Minion {
+                    attack: 6,
+                    health: 5,
+                    tier: 3,
+                    on_bonus_keyword_gained: Some(OnBonusKeywordGainedEffect::BuffSelf {
+                        attack: 1,
+                        health: 1,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 5: Deflect-o-Bot proxy with GainDivineShield mission completion.
+                Minion {
+                    attack: 1,
+                    health: 5,
+                    tier: 1,
+                    combat_mission: Some(CombatMission {
+                        event: CombatMissionEvent::Attacked,
+                        remaining: 1,
+                        reward: CombatMissionReward::GainDivineShield,
+                    }),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            minions: vec![Minion {
+                attack: 1,
+                health: 20,
+                tier: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut board, mut enemy] = compiled.boards;
+    let mut random = test_random();
+
+    // 1. Threshold shield gain at 6+ Attack grants Divine Shield and notifies listeners (+2/+2 warband, +1/+1 self).
+    board.grant_stats(0, 1, 0, &compiled.templates);
+    assert_eq!(board.slots[0].shield_hits(), 1);
+    assert_eq!((board.slots[3].attack, board.slots[3].health), (4, 8));
+    assert_eq!((board.slots[4].attack, board.slots[4].health), (9, 8));
+
+    // 2. Rally GainDivineShield on slot 1 triggers listeners again.
+    trigger_rally(
+        RallyEffect::GainDivineShield,
+        &mut board,
+        &mut enemy,
+        1,
+        0,
+        compiled.pools(),
+        &mut random,
+        &mut 0,
+    );
+    assert_eq!(board.slots[1].shield_hits(), 1);
+    assert_eq!((board.slots[3].attack, board.slots[3].health), (6, 10));
+    assert_eq!((board.slots[4].attack, board.slots[4].health), (12, 11));
+
+    // 3. Avenge(1) GainDivineShield on slot 2 triggers listeners again.
+    board.slots[0].health = 0;
+    let mut wave = board.remove_dead(&compiled.templates);
+    board.record_deaths(
+        &mut enemy,
+        &wave,
+        &DeathWave::default(),
+        compiled.pools(),
+        &mut random,
+    );
+    board.resolve_deathrattles_and_avenge(
+        &mut enemy,
+        &mut wave,
+        &DeathWave::default(),
+        compiled.pools(),
+        &mut random,
+        &mut 0,
+    );
+    assert_eq!(board.slots[1].shield_hits(), 1);
+    assert_eq!((board.slots[2].attack, board.slots[2].health), (8, 12));
+    assert_eq!((board.slots[3].attack, board.slots[3].health), (15, 14));
+
+    // 4. Mission GainDivineShield on slot 4 (original slot 5 shifted left by 1) triggers listeners again.
+    board.advance_mission(4, CombatMissionEvent::Attacked, 1, compiled.pools(), false);
+    assert_eq!(board.slots[4].shield_hits(), 1);
+    assert_eq!((board.slots[2].attack, board.slots[2].health), (10, 14));
+    assert_eq!((board.slots[3].attack, board.slots[3].health), (18, 17));
+}
+
+#[test]
+fn lethal_combat_missions_advance_except_when_already_dead() {
+    use crate::{CombatMission, CombatMissionEvent, CombatMissionReward};
+    let mut loti = Minion {
+        attack: 60,
+        health: 5,
+        tier: 5,
+        tribes: vec![Tribe::Beast],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_324", &mut loti);
+
+    let damage_taken_minion = Minion {
+        attack: 2,
+        health: 5,
+        tier: 3,
+        combat_mission: Some(CombatMission {
+            event: CombatMissionEvent::DamageTaken,
+            remaining: 5,
+            reward: CombatMissionReward::GainHandCards {
+                count: NonZeroU8::MIN,
+            },
+        }),
+        ..Default::default()
+    };
+
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![damage_taken_minion, loti],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![Minion {
+                attack: 8,
+                health: 60,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut enemy] = compiled.boards;
+    let mut random = test_random();
+
+    // Lethal hit on slot 0 completes DamageTaken mission cleanly, while a pre-dead unit does NOT.
+    assert!(
+        friendly
+            .receive_strike(0, enemy.slots[0], true, compiled.pools())
+            .0
+    );
+    assert_eq!(friendly.hand_len, 1);
+    assert!(
+        !friendly
+            .receive_strike(0, enemy.slots[0], true, compiled.pools())
+            .0
+    );
+    assert_eq!(friendly.hand_len, 1);
+
+    // Lethal retaliation from slot 1 (60 Attack Loti) advances StrikeDamageDealt -> rewards hand card.
+    enemy.slots[0].health = 60;
+    let mut attacker_side = friendly;
+    attack(
+        &mut attacker_side,
+        &mut enemy,
+        1,
+        0,
+        compiled.pools(),
+        &mut random,
+        &mut 0,
+    );
+    assert_eq!(attacker_side.hand_len, 2);
+}
+
+#[test]
+fn golden_season_15_multipliers_and_remaining_hooks_work() {
+    use crate::{
+        CombatEffects, Deity, DeityKind, OnAllyStatGainEffect, OnFriendlyDeathEffect,
+        OnLoseShieldEffect, OnSummonEffect, StartOfCombatRule,
+    };
+    let two = NonZeroU8::new(2).unwrap();
+
+    // 1. Golden Hardlight (2x prevented damage), Timewarped Mecherel, Hammer Hero, Golden Soldier, Golden Eye of Go'rath.
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            deity: Some(Deity {
+                kind: DeityKind::CThun,
+                golden: false,
+                remaining: 2,
+                attack: 5,
+                health: 5,
+            }),
+            minions: vec![
+                // Slot 0: shielded unit losing shield -> triggers Mecherel, Hammer Hero, Golden Hardlight.
+                Minion {
+                    attack: 2,
+                    health: 6,
+                    tier: 2,
+                    keywords: vec![Keyword::DivineShield],
+                    ..Default::default()
+                },
+                // Slot 1: Timewarped Mecherel (receives DS when another ally loses DS).
+                Minion {
+                    attack: 12,
+                    health: 5,
+                    tier: 5,
+                    on_lose_shield: Some(OnLoseShieldEffect::GainDivineShieldOnOther),
+                    ..Default::default()
+                },
+                // Slot 2: Hammer Hero (warband +2/+2 when shield lost).
+                Minion {
+                    attack: 4,
+                    health: 4,
+                    tier: 4,
+                    on_lose_shield: Some(OnLoseShieldEffect::BuffWarband {
+                        attack: 2,
+                        health: 2,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 3: Golden Timewarped Hardlight (2x prevented damage as Attack).
+                Minion {
+                    attack: 2,
+                    health: 7,
+                    tier: 5,
+                    golden: true,
+                    shield_prevented_attack_mult: 2,
+                    ..Default::default()
+                },
+                // Slot 4: Golden Timewarped Soldier (2x SelfStatsToDeity).
+                Minion {
+                    attack: 4,
+                    health: 6,
+                    tier: 4,
+                    golden: true,
+                    on_ally_stat_gain: Some(OnAllyStatGainEffect::SelfStatsToDeity {
+                        multiplier: two,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 5: Golden Timewarped Eye of Go'rath (2x Deity stats SoC).
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 5,
+                    golden: true,
+                    start_of_combat_rule: Some(StartOfCombatRule::GainDeityStats {
+                        multiplier: two,
+                    }),
+                    ..Default::default()
+                },
+            ],
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![Minion {
+                attack: 9,
+                health: 20,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario_with_mode(&scenario, StartMode::PreCombat).unwrap();
+    let [mut friendly, enemy] = compiled.boards;
+    let mut random = test_random();
+
+    // Opening GainDeityStats { multiplier: 2 } doubled 5/5 -> +10/+10 -> slot 5 becomes 11/11.
+    let mut opening_friendly = friendly;
+    let mut opening_enemy = enemy;
+    let mut ops = 0;
+    execute_unit_soc_rule(
+        &mut opening_friendly,
+        &mut opening_enemy,
+        5,
+        StartOfCombatRule::GainDeityStats { multiplier: two },
+        compiled.pools(),
+        &mut random,
+        &mut ops,
+    );
+    assert_eq!(
+        (
+            opening_friendly.slots[5].attack,
+            opening_friendly.slots[5].health
+        ),
+        (11, 11)
+    );
+
+    // Shield break on slot 0: prevents 9 damage -> Golden Hardlight (slot 3) gains +18 Attack.
+    // Hammer Hero buffs warband +2/+2, including Golden Soldier -> Deity gains +4/+4 (from 5/5 to 9/9).
+    // Mecherel (slot 1) gains Divine Shield.
+    assert!(
+        !friendly
+            .receive_strike(0, enemy.slots[0], true, compiled.pools())
+            .0
+    );
+    friendly.resolve_shield_loss(compiled.pools(), &mut random);
+    assert_eq!(friendly.slots[1].shield_hits(), 1);
+    assert_eq!(friendly.slots[3].attack, 2 + 18 + 2);
+    assert_eq!((friendly.deity_attack, friendly.deity_health), (9, 9));
+
+    // 2. Remaining Season 15 Avenge, OnSummon, OnFriendlyDeath, and FriendlyDeathrattle hooks.
+    let scenario2 = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            deity: Some(Deity {
+                kind: DeityKind::NZoth,
+                golden: false,
+                remaining: 3,
+                attack: 1,
+                health: 1,
+            }),
+            minions: vec![
+                // Slot 0: Erupting Eyestalk (OnSummon Aberration: +2/+1 self & Deity).
+                Minion {
+                    attack: 1,
+                    health: 6,
+                    tier: 3,
+                    tribes: vec![Tribe::Aberration],
+                    on_summon: Some(OnSummonEffect::BuffSelfAndDeityOnAberration {
+                        attack: 2,
+                        health: 1,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 1: Merciless Warden (Avenge 1 -> deals Attack to highest-HP enemy).
+                Minion {
+                    attack: 7,
+                    health: 11,
+                    tier: 6,
+                    tribes: vec![Tribe::Aberration],
+                    avenge: Some(Avenge {
+                        deaths: NonZeroU8::MIN,
+                        effect: AvengeEffect::DamageHighestHealthEnemyByAttack,
+                    }),
+                    ..Default::default()
+                },
+                // Slot 2: Vindictive Preacher (Avenge 1 -> BuffDeity +7/+7).
+                Minion {
+                    attack: 2,
+                    health: 7,
+                    tier: 4,
+                    tribes: vec![Tribe::Aberration],
+                    avenge: Some(Avenge {
+                        deaths: NonZeroU8::MIN,
+                        effect: AvengeEffect::BuffDeity {
+                            attack: 7,
+                            health: 7,
+                        },
+                    }),
+                    ..Default::default()
+                },
+                // Slot 3: Shackled Shade (when DR minion dies, Undead +2 ATK).
+                Minion {
+                    attack: 4,
+                    health: 8,
+                    tier: 5,
+                    tribes: vec![Tribe::Undead],
+                    on_friendly_death: Some(
+                        OnFriendlyDeathEffect::ImproveUndeadAttackOnDeathrattle { attack: 2 },
+                    ),
+                    ..Default::default()
+                },
+                // Slot 4: Timewarped Spawn of N'Zoth (DR GiveMaxStatsToDeity 1x).
+                Minion {
+                    attack: 7,
+                    health: 9,
+                    tier: 5,
+                    tribes: vec![Tribe::Aberration],
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::GiveMaxStatsToDeity {
+                            multiplier: NonZeroU8::MIN,
+                        }),
+                        ..Deathrattle::default()
+                    }),
+                    ..Default::default()
+                },
+                // Slot 5: Underrot Infestor (DR summon 2 Tentacles with own Attack).
+                Minion {
+                    attack: 6,
+                    health: 4,
+                    tier: 4,
+                    tribes: vec![Tribe::Aberration],
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::SummonTentaclesWithOwnAttack {
+                            count: NonZeroU8::new(2).unwrap(),
+                            attack_multiplier: NonZeroU8::MIN,
+                        }),
+                        ..Deathrattle::default()
+                    }),
+                    ..Default::default()
+                },
+                // Slot 6: Timewarped Phalanx (DR BuffEachTribe +2/+2).
+                Minion {
+                    attack: 5,
+                    health: 5,
+                    tier: 5,
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::BuffEachTribe {
+                            attack: 2,
+                            health: 2,
+                        }),
+                        ..Deathrattle::default()
+                    }),
+                    ..Default::default()
+                },
+            ],
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            minions: vec![
+                Minion {
+                    attack: 1,
+                    health: 5,
+                    tier: 1,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 15,
+                    tier: 1,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled2 = Combat::from_scenario(&scenario2).unwrap();
+    let [mut board2, mut enemy2] = compiled2.boards;
+
+    // Kill slots 4, 5, 6 in one wave -> tests Shackled Shade, GiveMaxStatsToDeity, Underrot Infestor (summons Aberrations -> triggers Eyestalk!), BuffEachTribe, and Avenge hooks.
+    for s in 4..=6 {
+        board2.slots[s].health = 0;
+    }
+    let mut wave = board2.remove_dead(&compiled2.templates);
+    board2.record_deaths(
+        &mut enemy2,
+        &wave,
+        &DeathWave::default(),
+        compiled2.pools(),
+        &mut random,
+    );
+    board2.resolve_deathrattles_and_avenge(
+        &mut enemy2,
+        &mut wave,
+        &DeathWave::default(),
+        compiled2.pools(),
+        &mut random,
+        &mut 0,
+    );
+    // Undead slot 3 got +2*3 ATK (from 3 dead DR minions) + BuffEachTribe (+2/+2) = 12 ATK.
+    assert!(board2.slots[3].attack >= 12);
+    // Highest-HP enemy took 7 dmg per Avenge(1) trigger from Merciless Warden (slot 1): 15 - 2*7 or 3*7.
+    assert!(enemy2.slots[1].health <= 8);
+    // Deity received GiveMaxStatsToDeity (+7/+9) + Vindictive Preacher (+7/+7) + Eyestalk triggers (+2/+1 per Aberration summoned).
+    assert!(board2.deity_attack >= 1 + 7 + 7 + 2);
+    assert!(board2.deity_health > 1 + 9 + 7);
+    // Check Tentacles summoned by Underrot Infestor have 7 Attack (1/1 + 6 Attack, possibly +2 from BuffEachTribe).
+    assert!(
+        board2.slots[..board2.len()]
+            .iter()
+            .any(|u| u.is_tribe(Tribe::Aberration) && (u.attack == 7 || u.attack == 9))
+    );
+
+    // Performance invariants: 64-byte Unit and zero heap allocations per simulated trial.
+    assert_eq!(std::mem::size_of::<Unit>(), 64);
+    let mut trial_rng = test_random();
+    TRIAL_ALLOCATIONS.with(|counter| counter.set(Some(0)));
+    black_box(compiled2.run(&mut trial_rng, Some(1)));
+    assert_eq!(
+        TRIAL_ALLOCATIONS.with(|counter| counter.replace(None)),
+        Some(0)
+    );
+}
+
+#[test]
+fn season_15_nzoth_has_taunt_returns_to_sleep_and_reawakens_and_bg37_ids_bind() {
+    let mut random = test_random();
+    let scenario = crate::Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            deity: Some(crate::Deity {
+                kind: DeityKind::NZoth,
+                attack: 12,
+                health: 12,
+                remaining: 3,
+                golden: false,
+            }),
+            minions: (0..6)
+                .map(|_| Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                })
+                .collect(),
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![Minion {
+                attack: 20,
+                health: 50,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut board, mut enemy] = compiled.boards;
+
+    // 3 friendly Aberrations die -> N'Zoth awakens with Taunt.
+    for i in 0..3 {
+        board.slots[i].health = 0;
+    }
+    board.resolve_deaths(&mut enemy, compiled.pools(), &mut random, &mut 0);
+    assert_eq!(board.deity().unwrap().remaining, 0);
+    let nzoth_idx = board.slots[..board.len()]
+        .iter()
+        .position(|u| u.deity() == Some((DeityKind::NZoth, false)))
+        .expect("N'Zoth should be on board");
+    assert!(board.slots[nzoth_idx].has(Keyword::Taunt, &compiled.templates));
+
+    // N'Zoth dies -> Deathrattle returns N'Zoth to sleep (remaining = 3).
+    board.slots[nzoth_idx].health = 0;
+    board.resolve_deaths(&mut enemy, compiled.pools(), &mut random, &mut 0);
+    assert_eq!(board.deity().unwrap().remaining, 3);
+    assert!(
+        !board.slots[..board.len()]
+            .iter()
+            .any(|u| u.deity() == Some((DeityKind::NZoth, false)))
+    );
+
+    // 3 more friendly Aberrations die -> N'Zoth reawakens with Taunt.
+    for i in 0..board.len() {
+        board.slots[i].health = 0;
+    }
+    board.resolve_deaths(&mut enemy, compiled.pools(), &mut random, &mut 0);
+    assert_eq!(board.deity().unwrap().remaining, 0);
+    assert!(board.slots[..board.len()].iter().any(|u| {
+        u.deity() == Some((DeityKind::NZoth, false)) && u.has(Keyword::Taunt, &compiled.templates)
+    }));
+
+    // Verify live Patch 37.2 BG37_* card IDs bind to their rules.
+    let mut proto = Minion::default();
+    crate::apply_season_15_card_rules("BG37_018", &mut proto);
+    assert_eq!(
+        proto.start_of_combat_rule,
+        Some(StartOfCombatRule::PrototypeBuilder)
+    );
+
+    let mut infestor = Minion::default();
+    crate::apply_season_15_card_rules("BG37_051_G", &mut infestor);
+    assert!(matches!(
+        infestor.deathrattle.as_ref().and_then(|d| d.friendly_effect),
+        Some(FriendlyDeathrattle::SummonTentaclesWithOwnAttack { count, .. }) if count.get() == 4
+    ));
+
+    let mut tormentor = Minion::default();
+    crate::apply_season_15_card_rules("BG37_049", &mut tormentor);
+    assert!(matches!(
+        tormentor.on_summon,
+        Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
+            base: 3,
+            per_discard: 1
+        })
+    ));
+
+    let mut ucha = Minion::default();
+    crate::apply_season_15_card_rules("BG37_330", &mut ucha);
+    assert!(matches!(
+        ucha.deathrattle.as_ref().and_then(|d| d.friendly_effect),
+        Some(FriendlyDeathrattle::SummonBeastByTavernSpells {
+            base: 2,
+            per_spell: 2,
+            ..
+        })
+    ));
+
+    let mut colossus = Minion::default();
+    crate::apply_season_15_card_rules("BG37_039", &mut colossus);
+    assert_eq!(
+        colossus.on_excess_summon,
+        Some(crate::OnExcessSummonEffect::BuffHighestHealthAlly {
+            attack: 10,
+            health: 10,
+        })
+    );
+
+    let mut djinni = Minion::default();
+    crate::apply_season_15_card_rules("BG37_887", &mut djinni);
+    assert_eq!(
+        djinni.on_bonus_keyword_gained,
+        Some(crate::OnBonusKeywordGainedEffect::BuffSelf {
+            attack: 3,
+            health: 4,
+        })
+    );
+
+    // Deflect-o-Bot gains +2 Attack and Divine Shield when another friendly Mech is summoned.
+    let deflect_scenario = crate::Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            minions: vec![
+                Minion {
+                    attack: 3,
+                    health: 2,
+                    tier: 3,
+                    tribes: vec![Tribe::Mech],
+                    on_summon: crate::rules::on_summon("BGS_071", None),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 2,
+                    health: 1,
+                    tier: 2,
+                    tribes: vec![Tribe::Mech],
+                    deathrattle: Some(crate::Deathrattle {
+                        attack: 1,
+                        health: 1,
+                        tier: 1,
+                        count: 1,
+                        tribes: vec![Tribe::Mech],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            minions: vec![Minion {
+                attack: 10,
+                health: 10,
+                tier: 4,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_deflect = Combat::from_scenario(&deflect_scenario).unwrap();
+    let [mut d_board, mut d_enemy] = compiled_deflect.boards;
+    d_board.slots[1].health = 0;
+    d_board.resolve_deaths(&mut d_enemy, compiled_deflect.pools(), &mut random, &mut 0);
+    assert_eq!(d_board.slots[0].attack, 5);
+    assert!(d_board.slots[0].has(Keyword::DivineShield, &compiled_deflect.templates));
+
+    // Three Lil' Quilboar plays 3 Blood Gems on friendly Quilboar on death.
+    let ql_scenario = crate::Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            blood_gem: bg_state_engine::BloodGem {
+                attack: 2,
+                health: 2,
+            },
+            minions: vec![
+                Minion {
+                    attack: 3,
+                    health: 3,
+                    tier: 4,
+                    tribes: vec![Tribe::Quilboar],
+                    deathrattle: crate::rules::deathrattle("BG26_867"),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Quilboar],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            minions: vec![Minion {
+                attack: 10,
+                health: 10,
+                tier: 4,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_ql = Combat::from_scenario(&ql_scenario).unwrap();
+    let [mut q_board, mut q_enemy] = compiled_ql.boards;
+    q_board.slots[0].health = 0;
+    q_board.resolve_deaths(&mut q_enemy, compiled_ql.pools(), &mut random, &mut 0);
+    assert_eq!((q_board.slots[0].attack, q_board.slots[0].health), (7, 7));
+
+    // Timewarped Nightmare passes its SummonNightmare Deathrattle to a friendly Undead,
+    // which then summons an 8/5 Undead Nightmare when it dies.
+    let nm_scenario = crate::Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![
+                Minion {
+                    attack: 8,
+                    health: 5,
+                    tier: 5,
+                    tribes: vec![Tribe::Undead],
+                    deathrattle: crate::rules::deathrattle("BG37_Giant_822"),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 2,
+                    health: 2,
+                    tier: 1,
+                    tribes: vec![Tribe::Undead],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![Minion {
+                attack: 10,
+                health: 10,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_nm = Combat::from_scenario(&nm_scenario).unwrap();
+    let [mut nm_board, mut nm_enemy] = compiled_nm.boards;
+    nm_board.slots[0].health = 0;
+    nm_board.resolve_deaths(&mut nm_enemy, compiled_nm.pools(), &mut random, &mut 0);
+    assert_eq!(nm_board.len(), 1);
+    assert!(nm_board.slots[0].has_any_deathrattle());
+    nm_board.slots[0].health = 0;
+    nm_board.resolve_deaths(&mut nm_enemy, compiled_nm.pools(), &mut random, &mut 0);
+    assert_eq!(nm_board.len(), 1);
+    assert_eq!((nm_board.slots[0].attack, nm_board.slots[0].health), (8, 5));
+    assert!(nm_board.slots[0].has_any_deathrattle());
+
+    // Timewarped Replicator discards 2 hand cards to summon a 12/4 Aberration Replicator.
+    let rep_scenario = crate::Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            hand: vec![
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                },
+            ],
+            minions: vec![Minion {
+                attack: 12,
+                health: 4,
+                tier: 5,
+                tribes: vec![Tribe::Aberration],
+                deathrattle: crate::rules::deathrattle("BG37_515"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 5,
+            minions: vec![Minion {
+                attack: 10,
+                health: 10,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_rep = Combat::from_scenario(&rep_scenario).unwrap();
+    let [mut rep_board, mut rep_enemy] = compiled_rep.boards;
+    rep_board.slots[0].health = 0;
+    rep_board.resolve_deaths(&mut rep_enemy, compiled_rep.pools(), &mut random, &mut 0);
+    assert_eq!(rep_board.hand_len, 0);
+    assert_eq!(rep_board.discarded_this_game, 2);
+    assert_eq!(rep_board.len(), 1);
+    assert_eq!(
+        (rep_board.slots[0].attack, rep_board.slots[0].health),
+        (12, 4)
+    );
+
+    // Defense Mechanism and Timewarped Cage Gnawer bind cleanly.
+    let mut def_mech = Minion::default();
+    crate::apply_season_15_card_rules("BG37_182_G", &mut def_mech);
+    assert!(matches!(
+        def_mech.on_attacked,
+        Some(crate::OnAttackedEffect::ShieldOther { count }) if count.get() == 2
+    ));
+    let mut cage = Minion::default();
+    crate::apply_season_15_card_rules("BG37_Giant_303", &mut cage);
+    assert!(matches!(
+        cage.on_friendly_attack,
+        Some(crate::OnFriendlyAttackEffect::CastGoldrinnBlessing { count }) if count.get() == 1
+    ));
 }
