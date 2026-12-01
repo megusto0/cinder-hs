@@ -31,3 +31,6 @@ generated-plugins/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Local agent instructions (private)
+AGENTS.md
