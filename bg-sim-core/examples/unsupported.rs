@@ -10,7 +10,16 @@ fn main() {
     let cards_path = args
         .next()
         .expect("usage: unsupported <bg-cards.bin> <Power.log>...");
-    let cards = bg_card_db::decode(&fs::read(cards_path).unwrap()).unwrap();
+    let raw = fs::read(&cards_path).unwrap();
+    let cards = if cards_path.ends_with(".json") {
+        bg_card_db::import_with_text_slice(&raw)
+            .unwrap()
+            .into_iter()
+            .map(|(card, _)| card)
+            .collect()
+    } else {
+        bg_card_db::decode(&raw).unwrap()
+    };
     let verbose: Option<u32> = env::var("ROUND").ok().and_then(|round| round.parse().ok());
     for path in args {
         let log = BufReader::new(File::open(&path).unwrap());

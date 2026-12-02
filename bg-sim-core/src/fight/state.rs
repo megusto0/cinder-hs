@@ -853,10 +853,20 @@ impl Unit {
                         minion.on_friendly_death,
                         Some(OnFriendlyDeathEffect::ShadowyConstruct { .. })
                     )
+                    || matches!(
+                        minion.on_take_damage,
+                        Some(OnTakeDamageEffect::ImproveBloodGems { .. })
+                    )
                     || [minion.rally, minion.extra_rally]
                         .into_iter()
                         .flatten()
-                        .any(|rally| matches!(rally, RallyEffect::BuffEachTribeAndImprove { .. }))
+                        .any(|rally| {
+                            matches!(
+                                rally,
+                                RallyEffect::BuffEachTribeAndImprove { .. }
+                                    | RallyEffect::MultiplyOwnStats { .. }
+                            )
+                        })
                     || (minion.on_lose_shield.is_some()
                         && matches!(
                             minion.start_of_combat,
@@ -1067,6 +1077,12 @@ impl Unit {
         } else if let Some(OnFriendlyDeathEffect::ShadowyConstruct { charges }) =
             tpl.on_friendly_death
         {
+            self.mut_b = u16::from(charges);
+        } else if let Some(OnTakeDamageEffect::ImproveBloodGems { charges, .. }) =
+            tpl.on_take_damage
+        {
+            self.mut_b = u16::from(charges);
+        } else if let Some(RallyEffect::MultiplyOwnStats { charges, .. }) = tpl.rally {
             self.mut_b = u16::from(charges);
         } else if let Some(RallyEffect::BuffEachTribeAndImprove { attack, health, .. }) = tpl.rally
         {

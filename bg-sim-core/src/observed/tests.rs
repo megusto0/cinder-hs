@@ -3078,3 +3078,129 @@ fn goldrinn_blessing_aura_and_patch_37_2_diremuck_extract_cleanly() {
     assert_eq!((ritual.count, ritual.attack, ritual.health), (2, 1, 1));
     assert_eq!(ritual.tribes, vec![crate::Tribe::Undead]);
 }
+
+#[test]
+fn timewarped_sweep_cards_decode_and_clear_partial_warnings() {
+    let cases: &[(&str, &[&str], &[&str], &[(&str, &str)])] = &[
+        ("BG34_Giant_590", &["DEATHRATTLE"], &["DEATHRATTLE"], &[]), // Timewarped Festergut
+        (
+            "BG34_PreMadeChamp_004",
+            &["TRIGGER_VISUAL"],
+            &[],
+            &[
+                ("TAG_SCRIPT_DATA_NUM_1", "11"),
+                ("TAG_SCRIPT_DATA_NUM_2", "8"),
+            ],
+        ), // Timewarped Jungle King
+        (
+            "BG34_Giant_675",
+            &["START_OF_COMBAT"],
+            &[],
+            &[
+                ("TAG_SCRIPT_DATA_NUM_1", "18"),
+                ("TAG_SCRIPT_DATA_NUM_2", "18"),
+            ],
+        ), // Timewarped Stone Drake
+        ("BG34_Giant_684", &["START_OF_COMBAT"], &[], &[]),          // Timewarped Ultralisk
+        ("BG34_Treasure_994", &["START_OF_COMBAT"], &[], &[]),       // Timewarped Cleaver
+        ("BG34_Giant_304", &["DEATHRATTLE"], &["DEATHRATTLE"], &[]), // Timewarped Caretaker
+        ("BG34_Giant_328", &["DEATHRATTLE"], &["DEATHRATTLE"], &[]), // Timewarped Busker
+        ("BG34_Giant_376", &["AURA"], &["AURA"], &[]),               // Timewarped Deios
+        ("BG34_Giant_585", &["BACON_RALLY"], &["BACON_RALLY"], &[]), // Timewarped Sea Glass
+        (
+            "BG34_PreMadeChamp_091",
+            &["BACON_RALLY", "DEATHRATTLE"],
+            &["BACON_RALLY", "DEATHRATTLE"],
+            &[],
+        ), // Timewarped Nest Swarmer
+        ("BG37_Giant_806", &["BACON_RALLY"], &["BACON_RALLY"], &[]), // Timewarped Contortionist
+        ("BG37_Giant_823", &["TRIGGER_VISUAL"], &[], &[]),           // Timewarped Sabercat
+        (
+            "BG34_Giant_007",
+            &["DIVINE_SHIELD", "TRIGGER_VISUAL"],
+            &["DIVINE_SHIELD"],
+            &[],
+        ), // Timewarped Skipper (non-combat)
+    ];
+
+    let mut cards: Vec<bg_card_db::Card> = cases
+        .iter()
+        .enumerate()
+        .map(|(idx, &(card_id, mechanics, _, _))| bg_card_db::Card {
+            id: card_id.to_owned(),
+            dbf_id: 900_000 + idx as u32,
+            name: card_id.to_owned(),
+            kind: "MINION".into(),
+            tier: Some(5),
+            attack: Some(10),
+            health: Some(10),
+            cost: None,
+            pool_minion: false,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: Vec::new(),
+            mechanics: mechanics.iter().map(|s| (*s).to_owned()).collect(),
+        })
+        .collect();
+    cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+    for (idx, &(card_id, _, keywords, tags)) in cases.iter().enumerate() {
+        let board = [bg_state_engine::Minion {
+            entity_id: (idx + 1) as u32,
+            card_id: Some(card_id.to_owned()),
+            position: 1,
+            attack: Some(10),
+            health: Some(10),
+            tavern_tier: Some(5),
+            keywords: keywords.iter().map(|s| (*s).to_owned()).collect(),
+            golden: Some(false),
+            enchantments: Vec::new(),
+        }];
+        let snapshot = [bg_state_engine::EntityState {
+            entity_id: (idx + 1) as u32,
+            card_id: Some(card_id.to_owned()),
+            tags: tags
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+            ..Default::default()
+        }];
+        let decoded = super::effects::board_minions_with_mode(
+            &board,
+            &cards,
+            bg_state_engine::Fighter::default(),
+            None,
+            Some(&snapshot),
+            StartMode::PreCombat,
+        )
+        .unwrap();
+        assert!(
+            decoded[0].unmodeled_effects.is_empty(),
+            "{card_id} still reported unmodeled effects: {:?}",
+            decoded[0].unmodeled_effects
+        );
+        if card_id == "BG34_PreMadeChamp_004" {
+            assert_eq!(
+                decoded[0].stats.on_summon,
+                Some(crate::OnSummonEffect::BuffSummonedTribe {
+                    tribe: crate::Tribe::Beast,
+                    attack: 11,
+                    health: 8,
+                })
+            );
+        }
+        if card_id == "BG34_Giant_675" {
+            assert_eq!(
+                decoded[0].stats.start_of_combat_rule,
+                Some(crate::StartOfCombatRule::BuffSelf {
+                    attack: 18,
+                    health: 18,
+                })
+            );
+        }
+    }
+}

@@ -38,7 +38,8 @@ const MODIFIER_TILE_INDEX: &str = include_str!("../../assets/cards/modifier_tile
 
 const MAX_HOVER_CARDS: usize = 16;
 const MAX_HOVER_PORTRAITS: usize = 24;
-const MAX_DYNAMIC_STRIPS: usize = 160;
+const MAX_DYNAMIC_STRIPS: usize = 448;
+const MAX_STRIP_PENDING: usize = 96;
 const MAX_READ_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DISK_CACHE_BYTES: u64 = 50 * 1024 * 1024;
 const ART_HOST: &str = "art.hearthstonejson.com";
@@ -202,7 +203,7 @@ impl NetQueue {
         if self.strips.iter().any(|k| k == &id) {
             return None;
         }
-        let dropped = if self.strips.len() >= 48 {
+        let dropped = if self.strips.len() >= MAX_STRIP_PENDING {
             self.strips.pop_front().map(DecodedMsg::StripDropped)
         } else {
             None
@@ -268,8 +269,7 @@ pub struct OverlayAssets {
     frame_layers: HashMap<FrameLayer, TextureHandle>,
     base_premium_spans: Vec<[f32; 4]>,
     tribe_icons: HashMap<&'static str, TextureHandle>,
-    strips: HashMap<String, Option<TextureHandle>>,
-    dynamic_strip_order: VecDeque<String>,
+    strips: HashMap<String, CachedTex>,
     square_tiles: HashMap<String, Option<TextureHandle>>,
     hover_cards: HashMap<String, CachedTex>,
     portraits: HashMap<String, CachedTex>,
@@ -628,7 +628,6 @@ impl OverlayAssets {
             base_premium_spans: Vec::new(),
             tribe_icons: HashMap::new(),
             strips: HashMap::new(),
-            dynamic_strip_order: VecDeque::new(),
             square_tiles: HashMap::new(),
             hover_cards: HashMap::new(),
             portraits: HashMap::new(),
@@ -660,16 +659,15 @@ impl OverlayAssets {
                     let tex = ci.map(|c| {
                         ctx.load_texture(format!("strip-{id}"), c, egui::TextureOptions::LINEAR)
                     });
-                    self.strips.insert(id.clone(), tex);
-                    if let Some(pos) = self.dynamic_strip_order.iter().position(|k| k == &id) {
-                        self.dynamic_strip_order.remove(pos);
-                    }
-                    self.dynamic_strip_order.push_back(id);
-                    while self.dynamic_strip_order.len() > MAX_DYNAMIC_STRIPS {
-                        if let Some(oldest) = self.dynamic_strip_order.pop_front() {
-                            self.strips.remove(&oldest);
-                        }
-                    }
+                    self.clock += 1;
+                    self.strips.insert(
+                        id,
+                        CachedTex {
+                            texture: tex,
+                            last_used: self.clock,
+                            alpha_spans: Vec::new(),
+                        },
+                    );
                 }
                 DecodedMsg::SquareTile(id, ci) => {
                     self.tile_pending.remove(&id);
@@ -721,6 +719,7 @@ impl OverlayAssets {
                 }
             }
         }
+        evict_lru(&mut self.strips, MAX_DYNAMIC_STRIPS);
         evict_lru(&mut self.hover_cards, MAX_HOVER_CARDS);
         evict_lru(&mut self.portraits, MAX_HOVER_PORTRAITS);
     }
@@ -742,17 +741,19 @@ impl OverlayAssets {
     pub fn strip_art(&self, card_id: &str) -> Option<TextureId> {
         self.strips
             .get(card_id)
-            .and_then(|opt| opt.as_ref())
+            .and_then(|entry| entry.texture.as_ref())
             .map(TextureHandle::id)
     }
 
     pub fn strip_art_or_fetch(&mut self, card_id: &str) -> Option<TextureId> {
-        if let Some(opt) = self.strips.get(card_id) {
-            return opt.as_ref().map(TextureHandle::id);
+        if let Some(entry) = self.strips.get_mut(card_id) {
+            self.clock += 1;
+            entry.last_used = self.clock;
+            return entry.texture.as_ref().map(TextureHandle::id);
         }
         if !card_id.is_empty()
             && !self.strip_pending.contains(card_id)
-            && self.strip_pending.len() < 48
+            && self.strip_pending.len() < MAX_STRIP_PENDING
             && self
                 .requests
                 .try_send(DecodeReq::Strip(card_id.to_owned()))
@@ -790,11 +791,10 @@ impl OverlayAssets {
 
     #[allow(dead_code)]
     pub fn trim_ephemeral_textures(&mut self) {
-        self.strips.clear();
-        self.dynamic_strip_order.clear();
+        // Keep LRU-bounded tiny 168x34 library strips & modifier tiles across minimize so
+        // switching tiers stays instant; only drop heavy full-card hover renders & portraits.
         self.hover_cards.clear();
         self.portraits.clear();
-        self.square_tiles.clear();
         self.tokens.clear_portraits();
     }
 
@@ -2879,5 +2879,80 @@ mod tests {
             assert_eq!(img.width(), 48, "icon {key} width");
             assert_eq!(img.height(), 48, "icon {key} height");
         }
+    }
+
+    #[test]
+    fn all_active_pool_cards_have_bundled_strips_and_fit_in_lru_cap() {
+        let pool_json: serde_json::Value =
+            serde_json::from_str(include_str!("../../assets/overlay/bg36_pool.json"))
+                .expect("pool json");
+        let cards = pool_json
+            .as_array()
+            .or_else(|| pool_json["cards"].as_array())
+            .expect("pool cards array");
+        let ranges: HashMap<String, [usize; 2]> =
+            serde_json::from_str(STRIPS_INDEX).expect("strip index");
+
+        assert!(
+            MAX_DYNAMIC_STRIPS >= cards.len(),
+            "MAX_DYNAMIC_STRIPS ({MAX_DYNAMIC_STRIPS}) must hold entire active pool ({}) without tier-switch eviction",
+            cards.len()
+        );
+        let mut missing = Vec::new();
+        for card in cards {
+            let id = card["id"].as_str().expect("card id");
+            if let Some(&[start, end]) = ranges.get(id) {
+                assert!(
+                    end > start && end <= STRIPS_BYTES.len(),
+                    "bad range for {id}"
+                );
+            } else {
+                missing.push(id.to_owned());
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "active pool cards missing from strips.bin: {missing:?}"
+        );
+        // Spot-check Season 15 strips decode cleanly to 168x34.
+        for id in ["BG37_049", "BG37_514", "BG37_330", "BG37_182"] {
+            let [start, end] = ranges[id];
+            let ci = decode_prebuilt_strip(&STRIPS_BYTES[start..end])
+                .unwrap_or_else(|| panic!("failed to decode strip for {id}"));
+            assert_eq!(ci.size, [168, 34], "strip size for {id}");
+        }
+    }
+
+    #[test]
+    fn strip_lru_eviction_keeps_recently_touched_entries() {
+        let mut map = HashMap::new();
+        map.insert(
+            "tier1_a".to_owned(),
+            CachedTex {
+                texture: None,
+                last_used: 10,
+                alpha_spans: Vec::new(),
+            },
+        );
+        map.insert(
+            "tier2_b".to_owned(),
+            CachedTex {
+                texture: None,
+                last_used: 2,
+                alpha_spans: Vec::new(),
+            },
+        );
+        map.insert(
+            "tier3_c".to_owned(),
+            CachedTex {
+                texture: None,
+                last_used: 5,
+                alpha_spans: Vec::new(),
+            },
+        );
+        evict_lru(&mut map, 2);
+        assert!(map.contains_key("tier1_a"));
+        assert!(map.contains_key("tier3_c"));
+        assert!(!map.contains_key("tier2_b"));
     }
 }

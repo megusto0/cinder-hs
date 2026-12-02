@@ -269,7 +269,7 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
         "BG37_049" | "BG37_049_G" => {
             minion.on_summon = Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
                 base: 3 * u16::from(copies.get()),
-                per_discard: u16::from(copies.get()),
+                per_discard: 3 * u16::from(copies.get()),
             });
         }
         "BG37_Giant_528" | "BG37_Giant_528_G" => {
@@ -277,7 +277,7 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
                 count: 0,
                 friendly_effect: Some(FriendlyDeathrattle::BuffDeityByDiscards {
                     base: 4 * u16::from(copies.get()),
-                    per_discard: u16::from(copies.get()),
+                    per_discard: 4 * u16::from(copies.get()),
                 }),
                 ..Deathrattle::default()
             });
@@ -803,21 +803,57 @@ pub enum OnRebornEffect {
     SnazzyPhantom { multiplier: NonZeroU8 },
     BarrierBanshee { attack: u16, health: u16 },
     Arfus { multiplier: NonZeroU8 },
+    BuffWarband { attack: u16, health: u16 },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnSummonEffect {
-    BananaSlamma { multiplier: NonZeroU8 },
-    LurkingLeviathan { bonus: i32, step: u16 },
-    BuffSummonedAberrationByDiscards { base: u16, per_discard: u16 },
-    BuffSelfAndDeityOnAberration { attack: u16, health: u16 },
-    StalwartKodo { multiplier: NonZeroU8, charges: u8 },
-    BabyYShaarj { attack: u16, health: u16 },
-    ManyWhelps { attack: u16, health: u16 },
-    Tamuzo { multiplier: NonZeroU8 },
-    BuffSelfOnUndeadSummon { scale: NonZeroU8 },
-    DeflectOBot { attack: u16 },
+    BananaSlamma {
+        multiplier: NonZeroU8,
+    },
+    LurkingLeviathan {
+        bonus: i32,
+        step: u16,
+    },
+    BuffSummonedAberrationByDiscards {
+        base: u16,
+        per_discard: u16,
+    },
+    BuffSelfAndDeityOnAberration {
+        attack: u16,
+        health: u16,
+    },
+    StalwartKodo {
+        multiplier: NonZeroU8,
+        charges: u8,
+    },
+    BabyYShaarj {
+        attack: u16,
+        health: u16,
+    },
+    ManyWhelps {
+        attack: u16,
+        health: u16,
+    },
+    Tamuzo {
+        multiplier: NonZeroU8,
+    },
+    BuffSelfOnUndeadSummon {
+        scale: NonZeroU8,
+    },
+    DeflectOBot {
+        attack: u16,
+    },
+    BuffSummonedTribe {
+        tribe: Tribe,
+        attack: u16,
+        health: u16,
+    },
+    BuffWarband {
+        attack: u16,
+        health: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -887,10 +923,23 @@ pub enum OnExcessSummonEffect {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnFriendlyDeathEffect {
-    RotHideGnoll { attack: u16 },
-    Monstrosity { multiplier: NonZeroU8 },
-    ShadowyConstruct { charges: u8 },
-    ImproveUndeadAttackOnDeathrattle { attack: u16 },
+    RotHideGnoll {
+        attack: u16,
+    },
+    Monstrosity {
+        multiplier: NonZeroU8,
+    },
+    ShadowyConstruct {
+        charges: u8,
+    },
+    ImproveUndeadAttackOnDeathrattle {
+        attack: u16,
+    },
+    BuffSelfOnTribeDeath {
+        tribe: Tribe,
+        attack: u16,
+        health: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -907,14 +956,39 @@ pub enum OnLoseShieldEffect {
         attack: u16,
         health: u16,
     },
+    ImproveBloodGems {
+        attack: u16,
+        health: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnTakeDamageEffect {
-    BuffSelf { attack: u16, health: u16 },
-    BuffRandomHand { attack: u16, health: u16 },
-    SummonTauntFledgling { attack: u16, health: u16 },
+    BuffSelf {
+        attack: u16,
+        health: u16,
+    },
+    BuffRandomHand {
+        attack: u16,
+        health: u16,
+    },
+    SummonTauntFledgling {
+        attack: u16,
+        health: u16,
+    },
+    ImproveUndeadAttack {
+        attack: u16,
+    },
+    ImproveBloodGems {
+        attack: u16,
+        charges: u8,
+    },
+    BuffEachTribe {
+        attack: u16,
+        health: u16,
+        repeats: NonZeroU8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -961,6 +1035,12 @@ pub enum OnFriendlyTauntAttackedEffect {
 pub enum OnHandAddEffect {
     /// The Shadow of Doubt: whenever a card is added to hand, give your Deity +attack/+health.
     BuffDeity { attack: u16, health: u16 },
+    /// Timewarped Peggy: whenever a card is added to hand, give your Pirates +attack/+health.
+    BuffTribe {
+        tribe: Tribe,
+        attack: u16,
+        health: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -1099,10 +1179,36 @@ pub enum StartOfCombatRule {
     GainLeftNeighborAttack,
     /// Doppelganger: summon a copy of this minion.
     SummonExactCopy,
-    /// Hostility / Resistance / Transcendence: multiply this minion's Attack and/or Health.
+    /// Hostility / Resistance / Transcendence / Timewarped Ultralisk: multiply this minion's stats.
     MultiplyOwnStats {
         attack_mult: NonZeroU8,
         health_mult: NonZeroU8,
+    },
+    /// Timewarped Dragonling: give self and neighbors stats equal to multiplier * Tavern Tier.
+    BuffSelfAndNeighborsByTier {
+        multiplier: NonZeroU8,
+    },
+    /// Timewarped Immortal: gain stats of adjacent minions (x multiplier).
+    GainAdjacentStats {
+        multiplier: NonZeroU8,
+    },
+    /// Timewarped Ragnaros: deal multiplier * this minion's Attack to highest-Health enemy.
+    DamageHighestHealthEnemyByAttack {
+        multiplier: NonZeroU8,
+    },
+    /// Timewarped Stone Drake: gain logged sold-minion stats (+attack/+health).
+    BuffSelf {
+        attack: u16,
+        health: u16,
+    },
+    /// Timewarped Hawkstrider: trigger all friendly Deathrattles `repeats` times.
+    TriggerAllFriendlyDeathrattles {
+        repeats: NonZeroU8,
+    },
+    /// Timewarped Mythrax: gain stats of up to `count` friendly minions of different types (x multiplier).
+    GainDistinctTribeStats {
+        count: NonZeroU8,
+        multiplier: NonZeroU8,
     },
 }
 
@@ -1400,6 +1506,23 @@ pub enum RallyEffect {
     BuffBeastAttackAndGrantRally {
         attack: u16,
     },
+    /// Timewarped Guard: give `count` different friendly minions Divine Shield.
+    GrantOtherDivineShield {
+        count: NonZeroU8,
+    },
+    /// Timewarped Sea Glass: multiply this minion's stats (`charges` times per combat).
+    MultiplyOwnStats {
+        multiplier: NonZeroU8,
+        charges: u8,
+    },
+    /// Timewarped Nest Swarmer: buff Beetles and summon `count` Beetles.
+    SummonBeetles {
+        count: NonZeroU8,
+        buff_attack: u16,
+        buff_health: u16,
+    },
+    /// Non-combat Rally (e.g. Refresh Fodder).
+    NoOp,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -1464,6 +1587,13 @@ pub enum AvengeEffect {
     GainRandomChromadrake {
         count: NonZeroU8,
     },
+    /// Timewarped Geomancer: add a Blood Gem to hand and improve Blood Gems +attack/+health.
+    ImproveBloodGemsAndGainCard {
+        attack: u16,
+        health: u16,
+    },
+    /// Non-combat Avenge (e.g. Timewarped Recycler max gold).
+    NoOp,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
@@ -1788,6 +1918,24 @@ pub enum FriendlyDeathrattle {
     /// Timewarped Replicator: discard your 2 right-most hand cards to summon a Timewarped Replicator.
     DiscardTwoSummonReplicator {
         golden: bool,
+    },
+    /// Timewarped Trickster: give this minion's maximum Attack and Health to another friendly minion.
+    GiveMaxStatsToRandomAlly {
+        repeats: NonZeroU8,
+    },
+    /// Timewarped Icky Imp: summon `count` Imps with this minion's maximum stats.
+    SummonImpsWithOwnMaxStats {
+        count: NonZeroU8,
+    },
+    /// Timewarped Caretaker: summon `count` 1/1 Skeletons; overflow gives Undead +attack this game.
+    SummonSkeletonsOverflowUndeadAttack {
+        count: NonZeroU8,
+        attack: u16,
+    },
+    /// Timewarped Tide Razor: summon and get `count` random minions of `tribe`.
+    SummonRandomTribeAndGet {
+        tribe: Tribe,
+        count: NonZeroU8,
     },
     /// Shifty Snake / Grave Narrator: teammate hand add (no direct effect on this board).
     TeammateGainCard,

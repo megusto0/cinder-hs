@@ -546,7 +546,8 @@ fn decode_card_rules(
         taunt_while_shielded,
         eternal_knight,
         on_reborn: id.and_then(crate::rules::on_reborn),
-        on_summon: id.and_then(|id| crate::rules::on_summon(id, script_num_2)),
+        on_summon: id
+            .and_then(|id| crate::rules::on_summon_with_tags(id, script_num_1, script_num_2)),
         on_friendly_attack: id
             .and_then(crate::rules::on_friendly_attack)
             .filter(|effect| {

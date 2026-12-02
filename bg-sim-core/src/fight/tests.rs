@@ -7381,7 +7381,7 @@ fn season_15_nzoth_has_taunt_returns_to_sleep_and_reawakens_and_bg37_ids_bind() 
         tormentor.on_summon,
         Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
             base: 3,
-            per_discard: 1
+            per_discard: 3
         })
     ));
 
@@ -7632,4 +7632,371 @@ fn season_15_nzoth_has_taunt_returns_to_sleep_and_reawakens_and_bg37_ids_bind() 
         cage.on_friendly_attack,
         Some(crate::OnFriendlyAttackEffect::CastGoldrinnBlessing { count }) if count.get() == 1
     ));
+}
+
+#[test]
+fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
+    // 1. Timewarped Converter scales +4/+4 per discard (+8/+8 golden), Tainted Tormentor +3 (+6 golden).
+    let mut conv = Minion::default();
+    crate::apply_season_15_card_rules("BG37_Giant_528", &mut conv);
+    assert!(matches!(
+        conv.deathrattle.as_ref().and_then(|d| d.friendly_effect),
+        Some(FriendlyDeathrattle::BuffDeityByDiscards {
+            base: 4,
+            per_discard: 4
+        })
+    ));
+    let mut conv_g = Minion::default();
+    crate::apply_season_15_card_rules("BG37_Giant_528_G", &mut conv_g);
+    assert!(matches!(
+        conv_g.deathrattle.as_ref().and_then(|d| d.friendly_effect),
+        Some(FriendlyDeathrattle::BuffDeityByDiscards {
+            base: 8,
+            per_discard: 8
+        })
+    ));
+    let mut tormentor_g = Minion::default();
+    crate::apply_season_15_card_rules("BG37_049_G", &mut tormentor_g);
+    assert!(matches!(
+        tormentor_g.on_summon,
+        Some(OnSummonEffect::BuffSummonedAberrationByDiscards {
+            base: 6,
+            per_discard: 6
+        })
+    ));
+
+    // 2. Full 7-minion board with Reborn Aberrations in Season 15: N'Zoth awakens BEFORE Reborn
+    //    so Reborn cannot fill the 7th slot and lock out N'Zoth, AND Deathrattle buffs while
+    //    N'Zoth is awake persist onto its next reawakening.
+    let mut converter = Minion {
+        attack: 7,
+        health: 5,
+        tier: 5,
+        tribes: vec![Tribe::Aberration],
+        keywords: vec![Keyword::Reborn],
+        reborn_attack: Some(7),
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_Giant_528", &mut converter);
+
+    let mut minions = vec![converter.clone()];
+    for _ in 0..6 {
+        minions.push(Minion {
+            attack: 5,
+            health: 5,
+            tier: 3,
+            tribes: vec![Tribe::Aberration],
+            keywords: vec![Keyword::Reborn],
+            reborn_attack: Some(5),
+            ..Default::default()
+        });
+    }
+    let scenario = crate::Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            discarded_this_game: 17, // Timewarped Converter = 4 + 4*17 = +72/+72
+            effects: crate::CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            deity: Some(Deity {
+                kind: DeityKind::NZoth,
+                golden: false,
+                remaining: 1,
+                attack: 290,
+                health: 231,
+            }),
+            minions,
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 6,
+            minions: vec![Minion {
+                attack: 100,
+                health: 100,
+                tier: 6,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut board, mut enemy] = compiled.boards;
+    let mut random = test_random();
+
+    // Slot 0 (Timewarped Converter with Reborn) dies on a 7-minion board with remaining=1:
+    // Deathrattle buffs N'Zoth by +72/+72 (290/231 -> 362/303), then N'Zoth awakens BEFORE Reborn!
+    board.slots[0].health = 0;
+    board.resolve_deaths(&mut enemy, compiled.pools(), &mut random, &mut 0);
+    assert_eq!(board.len(), 7);
+    let nzoth_idx = board.slots[..board.len()]
+        .iter()
+        .position(|u| u.deity() == Some((DeityKind::NZoth, false)))
+        .expect("N'Zoth must awaken before Reborn fills the 7th slot");
+    assert_eq!(
+        (board.slots[nzoth_idx].attack, board.slots[nzoth_idx].health),
+        (362, 303)
+    );
+
+    // Buffing Deity while N'Zoth is awake must update BOTH the live N'Zoth AND stored Deity stats
+    // so the next reawakening keeps the buff.
+    board.buff_deity_stat_delta(72, 72, compiled.pools().templates);
+    assert_eq!(
+        (board.slots[nzoth_idx].attack, board.slots[nzoth_idx].health),
+        (434, 375)
+    );
+    assert_eq!((board.deity_attack, board.deity_health), (434, 375));
+}
+
+#[test]
+fn timewarped_sweep_mechanics_execute_accurately() {
+    use crate::{
+        Deathrattle, FriendlyDeathrattle, Keyword, Minion, OnHandAddEffect, OnRebornEffect,
+        OnSummonEffect, OnTakeDamageEffect, RallyEffect, Scenario, StartOfCombatRule, Tribe,
+        Warband,
+    };
+
+    // 1. Start-of-Combat: Timewarped Ultralisk (GainDistinctTribeStats), Timewarped Caretaker
+    //    (SummonSkeletonsOverflowUndeadAttack), Timewarped Jungle King (BuffSummonedTribe),
+    //    Timewarped Deadstomper (BuffWarband on summon), Timewarped Sea Glass (MultiplyOwnStats
+    //    with 1-charge limit), and Timewarped Busker (SummonRandomTribeAndGet with shop_pool).
+    let scenario = Scenario {
+        friendly: Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 6,
+                    health: 6,
+                    tier: 5,
+                    tribes: vec![Tribe::Beast],
+                    start_of_combat_rule: Some(StartOfCombatRule::GainDistinctTribeStats {
+                        count: NonZeroU8::new(3).unwrap(),
+                        multiplier: NonZeroU8::new(1).unwrap(),
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 10,
+                    health: 12,
+                    tier: 4,
+                    tribes: vec![Tribe::Dragon],
+                    rally: Some(RallyEffect::MultiplyOwnStats {
+                        multiplier: NonZeroU8::new(2).unwrap(),
+                        charges: 1,
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 4,
+                    health: 8,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    on_card_added_to_hand: Some(OnHandAddEffect::BuffTribe {
+                        tribe: Tribe::Pirate,
+                        attack: 2,
+                        health: 2,
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 5,
+                    health: 5,
+                    tier: 5,
+                    tribes: vec![Tribe::Undead],
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(
+                            FriendlyDeathrattle::SummonSkeletonsOverflowUndeadAttack {
+                                count: NonZeroU8::new(4).unwrap(),
+                                attack: 1,
+                            },
+                        ),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 3,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::SummonRandomTribeAndGet {
+                            tribe: Tribe::Pirate,
+                            count: NonZeroU8::new(1).unwrap(),
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 200,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    assert!(
+        !compiled.shop_pool.is_empty(),
+        "SummonRandomTribeAndGet must initialize shop_pool"
+    );
+    let mut boards = compiled.boards;
+    let mut random = test_random();
+    let mut issued = 0_u16;
+    start_of_combat(&mut boards, 0, compiled.pools(), &mut random, &mut issued);
+
+    // Ultralisk (slot 0) gained stats of 3 distinct other tribes: Dragon (10/12), Undead (5/5),
+    // and one of the two Pirates (4/8 or 3/3) -> total attack 6+10+5+{4,3} = 25 or 24.
+    assert!(
+        matches!(
+            (boards[0].slots[0].attack, boards[0].slots[0].health),
+            (25, 31) | (24, 26)
+        ),
+        "unexpected Ultralisk SoC stats: {}/{}",
+        boards[0].slots[0].attack,
+        boards[0].slots[0].health
+    );
+
+    // Trigger Timewarped Sea Glass Rally twice: doubles once (10/12 -> 20/24), second rally is capped.
+    let (atk_b, def_b) = split_boards(&mut boards, 0);
+    trigger_rally(
+        RallyEffect::MultiplyOwnStats {
+            multiplier: NonZeroU8::new(2).unwrap(),
+            charges: 1,
+        },
+        atk_b,
+        def_b,
+        1,
+        0,
+        compiled.pools(),
+        &mut random,
+        &mut issued,
+    );
+    assert_eq!((atk_b.slots[1].attack, atk_b.slots[1].health), (20, 24));
+    trigger_rally(
+        RallyEffect::MultiplyOwnStats {
+            multiplier: NonZeroU8::new(2).unwrap(),
+            charges: 1,
+        },
+        atk_b,
+        def_b,
+        1,
+        0,
+        compiled.pools(),
+        &mut random,
+        &mut issued,
+    );
+    assert_eq!((atk_b.slots[1].attack, atk_b.slots[1].health), (20, 24));
+
+    // Kill Timewarped Caretaker (slot 3) on a 5-minion board -> board drops to 4, fits 3 skeletons,
+    // 4th overflows and grants +1 Undead Attack!
+    let (f, o) = split_boards(&mut boards, 0);
+    f.slots[3].health = 0;
+    f.resolve_deaths(o, compiled.pools(), &mut random, &mut issued);
+    assert_eq!(f.len(), 7);
+    assert_eq!(f.undead_attack_bonus, 1);
+
+    // 2. Timewarped Jungle King (BuffSummonedTribe) + Timewarped Deadstomper (BuffWarband on summon)
+    //    + Timewarped Swabbie / Embalmer / Piper damage-taken 3-charge Blood Gem cap + OnReborn BuffWarband.
+    let scenario2 = Scenario {
+        friendly: Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            blood_gem: crate::BloodGem {
+                attack: 1,
+                health: 1,
+            },
+            minions: vec![
+                Minion {
+                    attack: 4,
+                    health: 6,
+                    tier: 5,
+                    tribes: vec![Tribe::Beast],
+                    on_summon: Some(OnSummonEffect::BuffSummonedTribe {
+                        tribe: Tribe::Beast,
+                        attack: 7,
+                        health: 5,
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 6,
+                    tier: 5,
+                    tribes: vec![Tribe::Undead, Tribe::Beast],
+                    on_summon: Some(OnSummonEffect::BuffWarband {
+                        attack: 4,
+                        health: 0,
+                    }),
+                    on_reborn: Some(OnRebornEffect::BuffWarband {
+                        attack: 2,
+                        health: 2,
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 2,
+                    health: 20,
+                    tier: 4,
+                    tribes: vec![Tribe::Quilboar],
+                    on_take_damage: Some(OnTakeDamageEffect::ImproveBloodGems {
+                        attack: 1,
+                        charges: 3,
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 2,
+                    tribes: vec![Tribe::Beast],
+                    keywords: vec![Keyword::Reborn],
+                    reborn_attack: Some(1),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 50,
+                tier: 4,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled2 = Combat::from_scenario(&scenario2).unwrap();
+    let [mut b2, mut e2] = compiled2.boards;
+    // Reborn Beast (slot 3) dies -> reborns as 1/1 Beast -> Jungle King gives +7/+5 (8/6) ->
+    // Deadstomper gives warband +4/+0 (12/6) -> OnReborn BuffWarband gives +2/+2 (14/8).
+    b2.slots[3].health = 0;
+    b2.resolve_deaths(&mut e2, compiled2.pools(), &mut random, &mut issued);
+    assert_eq!((b2.slots[3].attack, b2.slots[3].health), (14, 8));
+
+    // Damage Timewarped Piper (slot 2) 5 times -> capped at 3 charges (+3/+0 to Blood Gems: 1/1 -> 4/1).
+    for _ in 0..5 {
+        b2.receive_effect_damage(2, 1, 99, compiled2.pools());
+    }
+    b2.resolve_damage_taken(compiled2.pools(), &mut random);
+    assert_eq!((b2.blood_gem.attack, b2.blood_gem.health), (4, 1));
 }

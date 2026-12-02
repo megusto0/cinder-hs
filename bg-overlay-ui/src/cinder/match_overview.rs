@@ -6,7 +6,8 @@ use super::models::{
     fmt_match_meta, is_hero_power_card_id, placement_color, round_delta_ev,
 };
 use super::patch_notes::{
-    historical_card_for_build, historical_trinket_cost_for_build, patch_label_for_build,
+    PATCH_36_6_3_BUILD, historical_card_for_build, historical_trinket_cost_for_build,
+    patch_label_for_build,
 };
 use super::simulator::{
     SimulatorView, TechButtonState, format_tech_gain_pct, is_anomaly_card_id_pub,
@@ -727,6 +728,8 @@ pub fn show_overview(
             h_hairline(ui, pal.hairline);
 
             if !summary.is_live
+                && summary.hs_build > 0
+                && summary.hs_build < PATCH_36_6_3_BUILD
                 && let Some(ver) = patch_label_for_build(summary.hs_build)
             {
                 let (notice_rect, _) =

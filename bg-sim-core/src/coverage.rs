@@ -58,6 +58,7 @@ pub fn mechanic_status_by_id(card_id: &str, mechanic: &str) -> Status {
                 || rules::on_friendly_attack(card.id).is_some()
                 || rules::on_friendly_death(card.id).is_some()
                 || rules::on_friendly_kill(card.id).is_some()
+                || rules::on_lose_shield(card.id).is_some()
                 || rules::on_ally_stat_gain(card.id).is_some()
                 || rules::on_friendly_taunt_attacked(card.id).is_some()
                 || rules::on_take_damage(card.id).is_some()

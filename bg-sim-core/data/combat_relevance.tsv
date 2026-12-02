@@ -3200,8 +3200,8 @@ BG34_Giant_002	MINION	no_combat_effect	Timewarped Relaxer	recruit-only text
 BG34_Giant_002_G	MINION	no_combat_effect	Timewarped Relaxer	recruit-only text
 BG34_Giant_006	MINION	no_combat_effect	Timewarped Molten Rock	recruit-only text
 BG34_Giant_006_G	MINION	no_combat_effect	Timewarped Molten Rock	recruit-only text
-BG34_Giant_007	MINION	combat	Timewarped Annoy-o-Tron	taunt divine shield reborn
-BG34_Giant_007_G	MINION	combat	Timewarped Annoy-o-Tron	taunt divine shield reborn
+BG34_Giant_007	MINION	no_combat_effect	Timewarped Annoy-o-Tron	taunt divine shield reborn
+BG34_Giant_007_G	MINION	no_combat_effect	Timewarped Annoy-o-Tron	taunt divine shield reborn
 BG34_Giant_008	MINION	no_combat_effect	Timewarped Seer	recruit-only text
 BG34_Giant_008_G	MINION	no_combat_effect	Timewarped Seer	recruit-only text
 BG34_Giant_009	MINION	no_combat_effect	Timewarped Alleycat	recruit-only text
@@ -3209,8 +3209,8 @@ BG34_Giant_009_G	MINION	no_combat_effect	Timewarped Alleycat	recruit-only text
 BG34_Giant_009e	ENCHANTMENT	no_combat_effect	Alley-oop!	stats and keywords only (logged as tags)
 BG34_Giant_010	MINION	combat	Timewarped Trickster	deathrattle: give this minion's maximum stats to another friendly minion.
 BG34_Giant_010_G	MINION	combat	Timewarped Trickster	deathrattle: give this minion's maximum stats to another friendly minion, twice.
-BG34_Giant_012	MINION	combat	Timewarped Cyclone	divine shield windfury reborn
-BG34_Giant_012_G	MINION	combat	Timewarped Cyclone	divine shield windfury reborn
+BG34_Giant_012	MINION	no_combat_effect	Timewarped Cyclone	divine shield windfury reborn
+BG34_Giant_012_G	MINION	no_combat_effect	Timewarped Cyclone	divine shield windfury reborn
 BG34_Giant_015	MINION	no_combat_effect	Timewarped Hooktail	recruit-only text
 BG34_Giant_015_G	MINION	no_combat_effect	Timewarped Hooktail	recruit-only text
 BG34_Giant_017	MINION	combat	Timewarped Scourfin	deathrattle: give a random minion in your hand +7/+7 and summon it for this combat only.
@@ -3246,8 +3246,8 @@ BG34_Giant_042	MINION	start_of_combat	Timewarped Chameleon	start of combat: tran
 BG34_Giant_042_G	MINION	start_of_combat	Timewarped Chameleon	start of combat: transform into a golden copy of the minion to the left of this.
 BG34_Giant_064	MINION	combat	Timewarped Whelp Smuggler	whenever a friendly minion gains attack, give it +3 health.
 BG34_Giant_064_G	MINION	combat	Timewarped Whelp Smuggler	whenever a friendly minion gains attack, give it +6 health.
-BG34_Giant_065	MINION	combat	Timewarped Low-Flier	repeat with health.
-BG34_Giant_065_G	MINION	combat	Timewarped Low-Flier	repeat with health.
+BG34_Giant_065	MINION	no_combat_effect	Timewarped Low-Flier	repeat with health.
+BG34_Giant_065_G	MINION	no_combat_effect	Timewarped Low-Flier	repeat with health.
 BG34_Giant_066	MINION	no_combat_effect	Timewarped Lubber	recruit-only text
 BG34_Giant_066_G	MINION	no_combat_effect	Timewarped Lubber	recruit-only text
 BG34_Giant_067	MINION	no_combat_effect	Timewarped Sellemental	recruit-only text
@@ -4544,8 +4544,8 @@ BG37_900e	ENCHANTMENT	combat	Unholy Ritual	deathrattle: summon two 1/1 skeletons
 BG37_901	BATTLEGROUND_SPELL	no_combat_effect	Tumultuous Growth	Tavern spell cast in the Recruit phase
 BG37_Giant_170	MINION	no_combat_effect	Timewarped Recyclebot	recruit-only text
 BG37_Giant_170_G	MINION	no_combat_effect	Timewarped Recyclebot	recruit-only text
-BG37_Giant_171	MINION	combat	Timewarped Sanctifier	repeat for each friendly minion with divine shield.
-BG37_Giant_171_G	MINION	combat	Timewarped Sanctifier	repeat for each friendly minion with divine shield.
+BG37_Giant_171	MINION	no_combat_effect	Timewarped Sanctifier	repeat for each friendly minion with divine shield.
+BG37_Giant_171_G	MINION	no_combat_effect	Timewarped Sanctifier	repeat for each friendly minion with divine shield.
 BG37_Giant_172	MINION	start_of_combat	Timewarped Bubblebot	start of combat: give adjacent minions divine shield.
 BG37_Giant_172_G	MINION	start_of_combat	Timewarped Bubblebot	start of combat: give adjacent minions divine shield.
 BG37_Giant_230	MINION	no_combat_effect	Timewarped Breakout	recruit-only text

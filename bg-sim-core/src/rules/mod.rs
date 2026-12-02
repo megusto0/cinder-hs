@@ -53,6 +53,16 @@ pub(crate) fn start_of_combat_rule_with_tags(
             other_only: true,
         });
     }
+    if matches!(card_id, "BG34_Giant_675" | "BG34_Giant_675_G") {
+        let stat = |raw: Option<i64>| {
+            raw.filter(|&v| v > 0)
+                .map_or(0, |v| u16::try_from(v).unwrap_or(u16::MAX))
+        };
+        return Some(StartOfCombatRule::BuffSelf {
+            attack: stat(script_num_1),
+            health: stat(script_num_2),
+        });
+    }
     start_of_combat_rule(card_id)
 }
 
@@ -136,6 +146,15 @@ pub(crate) fn on_reborn(card_id: &str) -> Option<OnRebornEffect> {
 
 pub(crate) fn on_summon(card_id: &str, script_num_2: Option<i64>) -> Option<OnSummonEffect> {
     minions::on_summon(card_id, script_num_2).or_else(|| buddies::on_summon(card_id, script_num_2))
+}
+
+pub(crate) fn on_summon_with_tags(
+    card_id: &str,
+    script_num_1: Option<i64>,
+    script_num_2: Option<i64>,
+) -> Option<OnSummonEffect> {
+    minions::on_summon_with_tags(card_id, script_num_1, script_num_2)
+        .or_else(|| buddies::on_summon(card_id, script_num_2))
 }
 
 pub(crate) fn on_friendly_attack(card_id: &str) -> Option<OnFriendlyAttackEffect> {
