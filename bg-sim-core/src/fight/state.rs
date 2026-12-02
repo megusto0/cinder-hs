@@ -1114,6 +1114,7 @@ pub(super) mod bbits {
     pub(crate) const HAS_FIRST_DEAD_MECH: u16 = 1 << 10;
     pub(crate) const HAS_FIRST_DEAD_DEMON: u16 = 1 << 11;
     pub(crate) const DEFER_SPACE_SUMMONS: u16 = 1 << 12;
+    pub(crate) const DEITY_EVER_AWAKENED: u16 = 1 << 13;
 }
 
 #[derive(Clone, Copy, Default)]

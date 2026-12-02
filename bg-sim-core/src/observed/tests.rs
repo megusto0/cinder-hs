@@ -2740,6 +2740,8 @@ BLOCK_END";
             best_win_damage: None,
             first_attacker: Default::default(),
             second_attacker: Default::default(),
+            friendly_deity_awakened: 0,
+            opponent_deity_awakened: 0,
             damage: crate::DamageSummary {
                 mean: None,
                 minimum: None,

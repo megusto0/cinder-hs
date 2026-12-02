@@ -800,10 +800,10 @@ fn classify_choice(
     }
 
     let is_timewarp = source.contains("Timewarp")
-        || pending
-            .offered_entities
-            .iter()
-            .any(|(id, _)| entities.get(id).is_some_and(is_timewarp_shop_entity));
+        || source.contains("BlackMarket")
+        || pending.offered_entities.iter().any(|(id, card)| {
+            is_timewarp_card_id(card) || entities.get(id).is_some_and(is_timewarp_shop_entity)
+        });
     if is_timewarp {
         let shop_entity = pending.offered_entities.iter().find_map(|(id, _)| {
             entities
@@ -851,15 +851,21 @@ fn is_greater_trinket(entity: &Entity, turn: u8) -> bool {
     turn >= 8
 }
 
+fn is_timewarp_card_id(card_id: &str) -> bool {
+    card_id.contains("_Giant_")
+        || card_id.contains("_Treasure_")
+        || card_id.contains("_HeroPowerSpell_")
+        || card_id.contains("_PreMadeChamp_")
+        || card_id.contains("Timewarp")
+}
+
 fn is_timewarp_shop_entity(entity: &Entity) -> bool {
     entity.is_timewarp
         || entity.card_type.as_deref() == Some("BATTLEGROUND_TIMEWARP")
         || entity.tags.contains_key("BACON_CHRONUM_COST")
         || entity.tags.contains_key("CHRONUM_COST")
-        || entity
-            .card
-            .as_deref()
-            .is_some_and(|c| c.starts_with("BG34_Giant_") || c.contains("Timewarp"))
+        || entity.tags.contains_key("BACON_OVERRIDE_BG_COST")
+        || entity.card.as_deref().is_some_and(is_timewarp_card_id)
 }
 
 fn is_timewarp_passive_entity(entity: &Entity) -> bool {
@@ -880,6 +886,7 @@ fn entity_decision_cost(entity: &Entity, currency: CurrencyKind) -> Option<u8> {
             .tags
             .get("BACON_CHRONUM_COST")
             .or_else(|| entity.tags.get("CHRONUM_COST"))
+            .or_else(|| entity.tags.get("BACON_OVERRIDE_BG_COST"))
             .or_else(|| entity.tags.get("COST")),
         CurrencyKind::Gold => entity
             .tags
@@ -1223,5 +1230,39 @@ us|1|ddd|eee|fff||tpr/hs|host|srv|Windows|hs||34.0.0.237001||hsb
         assert_eq!(snap.modifiers[0].kind, ModifierKind::TrinketLesser);
         assert_eq!(snap.modifiers[1].card_id, "BG35_MagicItem_930");
         assert_eq!(snap.modifiers[1].kind, ModifierKind::TrinketGreater);
+    }
+
+    #[test]
+    fn season_15_black_market_timewarp_choice_with_bg37_cards_is_classified() {
+        let log_lines = [
+            "D 16:45:00.0000001 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 16:45:00.0000002 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            "D 16:45:00.0000003 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=5",
+            "D 16:45:00.0000004 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS",
+            "D 16:45:00.0000005 GameState.DebugPrintGame() - PlayerID=5, PlayerName=LocalPlayer#1",
+            "D 16:51:07.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=11",
+            "D 16:51:07.1000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=2854 CardID=BG37_Giant_525",
+            "D 16:51:07.1000001 GameState.DebugPrintPower() -     tag=BACON_TIMEWARPED value=1",
+            "D 16:51:07.1000002 GameState.DebugPrintPower() -     tag=BACON_OVERRIDE_BG_COST value=2",
+            "D 16:51:07.2000000 GameState.DebugPrintEntityChoices() - id=2 Player=LocalPlayer#1 TaskList=1096 ChoiceType=GENERAL CountMin=1 CountMax=1",
+            "D 16:51:07.2000001 GameState.DebugPrintEntityChoices() -   Source=[entityName=Timewarped Tavern System id=338 zone=PLAY zonePos=0 cardId=BG34_BlackMarket player=5]",
+            "D 16:51:07.2000002 GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Timewarped Sr. Scout id=2853 zone=SETASIDE zonePos=0 cardId=BG37_Giant_895 player=5]",
+            "D 16:51:07.2000003 GameState.DebugPrintEntityChoices() -   Entities[1]=[entityName=Timewarped Tumor id=2854 zone=SETASIDE zonePos=0 cardId=BG37_Giant_525 player=5]",
+            "D 16:51:47.9000000 GameState.SendChoices() - id=2 ChoiceType=GENERAL",
+            "D 16:51:47.9000001 GameState.SendChoices() -   m_chosenEntities[0]=[entityName=Timewarped Tumor id=2854 zone=SETASIDE zonePos=0 cardId=BG37_Giant_525 player=5]",
+            "D 16:51:48.2000000 GameState.DebugPrintEntitiesChosen() - id=2 Player=LocalPlayer#1 EntitiesCount=1",
+            "D 16:51:48.2000001 GameState.DebugPrintEntitiesChosen() -   Entities[0]=[entityName=Timewarped Tumor id=2854 zone=SETASIDE zonePos=0 cardId=BG37_Giant_525 player=5]",
+        ];
+        let mut tracker = Tracker::default();
+        for line in log_lines {
+            tracker.ingest(line.as_bytes());
+        }
+        let snap = tracker.snapshot().expect("snapshot");
+        assert_eq!(snap.decisions.len(), 1);
+        assert_eq!(snap.decisions[0].kind, DecisionKind::TimewarpMinor);
+        assert_eq!(snap.decisions[0].currency, CurrencyKind::Chronum);
+        assert_eq!(snap.decisions[0].chosen, vec!["BG37_Giant_525"]);
+        assert_eq!(snap.decisions[0].offered[1].cost, Some(2));
+        assert_eq!(snap.active_mechanic, "timewarps");
     }
 }

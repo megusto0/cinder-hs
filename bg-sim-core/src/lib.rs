@@ -1974,7 +1974,7 @@ impl DeityKind {
 
 /// Secret Deity: after `remaining` more friendly Aberrations die this combat, the Deity
 /// awakens with the stored stats at the position specified by the combat rules.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Deity {
     pub kind: DeityKind,
@@ -2460,6 +2460,10 @@ pub struct Simulation {
     pub first_attacker: CoinflipStats,
     #[serde(default)]
     pub second_attacker: CoinflipStats,
+    #[serde(default)]
+    pub friendly_deity_awakened: u32,
+    #[serde(default)]
+    pub opponent_deity_awakened: u32,
     pub damage: DamageSummary,
 }
 
@@ -3000,8 +3004,9 @@ fn simulate_solo(
         prevents_lethal,
         settings,
         |random| {
-            let (dmg, friendly_first) = initial.run_detailed(random, first_attacker);
-            (dmg, Some(friendly_first))
+            let (dmg, friendly_first, deity_awakened) =
+                initial.run_detailed(random, first_attacker);
+            (dmg, Some(friendly_first), deity_awakened)
         },
     )
 }
@@ -3013,7 +3018,7 @@ pub fn simulate_duos(scenario: &DuoScenario, settings: Settings) -> Result<Simul
         scenario.opponent.effective_health,
         [false, false],
         settings,
-        |random| (initial.run(random), None),
+        |random| (initial.run(random), None, [false, false]),
     )
 }
 
@@ -3022,7 +3027,7 @@ fn run_trials(
     opponent_health: u16,
     prevents_lethal: [bool; 2],
     settings: Settings,
-    fight: impl Fn(&mut TrialRandom) -> (Option<i16>, Option<bool>) + Sync,
+    fight: impl Fn(&mut TrialRandom) -> (Option<i16>, Option<bool>, [bool; 2]) + Sync,
 ) -> Result<Simulation> {
     ensure!(
         (1..=1_000_000).contains(&settings.iterations),
@@ -3036,10 +3041,18 @@ fn run_trials(
     );
     let health = [friendly_health, opponent_health];
     let start = Instant::now();
-    let ((first, first_attacker_flag), random) = trial(&fight, settings.seed, 0);
+    let ((first, first_attacker_flag, first_deity_awakened), random) =
+        trial(&fight, settings.seed, 0);
     let exact = !random && first.is_some();
     let mut totals = Totals::default();
-    totals.record(first, first_attacker_flag, health, prevents_lethal, 0);
+    totals.record(
+        first,
+        first_attacker_flag,
+        first_deity_awakened,
+        health,
+        prevents_lethal,
+        0,
+    );
     let mut converged = false;
     if !exact && settings.time_budget.is_none_or(|cap| start.elapsed() < cap) {
         let batch_size = if settings.precision.is_some() {
@@ -3070,11 +3083,12 @@ fn run_trials(
                         {
                             break;
                         }
-                        let ((signed_damage, friendly_first), _) =
+                        let ((signed_damage, friendly_first, deity_awakened), _) =
                             trial(&fight, settings.seed, index);
                         totals.record(
                             signed_damage,
                             friendly_first,
+                            deity_awakened,
                             health,
                             prevents_lethal,
                             index,
@@ -3137,6 +3151,8 @@ fn run_trials(
         best_win_damage: totals.best_win_trial.map(|_| totals.best_win_damage),
         first_attacker: totals.first_attacker,
         second_attacker: totals.second_attacker,
+        friendly_deity_awakened: totals.friendly_deity_awakened,
+        opponent_deity_awakened: totals.opponent_deity_awakened,
         damage: totals.summary(completed),
     })
 }
@@ -3220,6 +3236,8 @@ struct Totals {
     best_win_trial: Option<u32>,
     first_attacker: CoinflipStats,
     second_attacker: CoinflipStats,
+    friendly_deity_awakened: u32,
+    opponent_deity_awakened: u32,
 }
 
 impl Default for Totals {
@@ -3238,6 +3256,8 @@ impl Default for Totals {
             best_win_trial: None,
             first_attacker: CoinflipStats::default(),
             second_attacker: CoinflipStats::default(),
+            friendly_deity_awakened: 0,
+            opponent_deity_awakened: 0,
         }
     }
 }
@@ -3247,6 +3267,7 @@ impl Totals {
         &mut self,
         damage: Option<i16>,
         friendly_first: Option<bool>,
+        [friendly_deity_awakened, opponent_deity_awakened]: [bool; 2],
         [friendly_health, opponent_health]: [u16; 2],
         [friendly_prevents_lethal, opponent_prevents_lethal]: [bool; 2],
         trial_index: u32,
@@ -3255,6 +3276,8 @@ impl Totals {
             self.indeterminate += 1;
             return;
         };
+        self.friendly_deity_awakened += u32::from(friendly_deity_awakened);
+        self.opponent_deity_awakened += u32::from(opponent_deity_awakened);
         self.damage[(damage + MAX_DAMAGE as i16) as usize] += 1;
         if damage > 0 {
             self.wins += 1;
@@ -3318,6 +3341,8 @@ impl Totals {
         self.second_attacker.wins += rhs.second_attacker.wins;
         self.second_attacker.ties += rhs.second_attacker.ties;
         self.second_attacker.losses += rhs.second_attacker.losses;
+        self.friendly_deity_awakened += rhs.friendly_deity_awakened;
+        self.opponent_deity_awakened += rhs.opponent_deity_awakened;
         if let Some(rhs_trial) = rhs.worst_loss_trial {
             let take_rhs = match self.worst_loss_trial {
                 None => true,
@@ -3396,7 +3421,7 @@ mod precision_tests {
             ..Settings::default()
         };
         let sim = run_trials(10, 10, [false, false], settings, |random| {
-            (Some(i16::from(random.choose(2)) + 1), None)
+            (Some(i16::from(random.choose(2)) + 1), None, [false, false])
         })
         .unwrap();
         assert!(sim.converged);
@@ -3411,7 +3436,7 @@ mod precision_tests {
             ..Settings::default()
         };
         let sim = run_trials(10, 10, [false, false], settings, |random| {
-            (Some(-i16::from(random.choose(2))), None)
+            (Some(-i16::from(random.choose(2))), None, [false, false])
         })
         .unwrap();
         assert!(!sim.converged && !sim.budget_reached);
@@ -3427,7 +3452,7 @@ mod precision_tests {
             ..Settings::default()
         };
         let sim = run_trials(10, 10, [false, false], settings, |random| {
-            (Some(i16::from(random.choose(2))), None)
+            (Some(i16::from(random.choose(2))), None, [false, false])
         })
         .unwrap();
         assert_eq!(sim.completed, 1);

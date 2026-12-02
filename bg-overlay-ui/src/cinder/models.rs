@@ -295,6 +295,8 @@ pub struct SimSummary {
     pub seed: u64,
     pub partial_effects: u32,
     pub partial_details: Vec<String>,
+    pub friendly_deity_awaken_pct: f32,
+    pub opponent_deity_awaken_pct: f32,
 }
 
 impl SimSummary {
@@ -335,6 +337,8 @@ impl SimSummary {
             seed,
             partial_effects: 0,
             partial_details: Vec::new(),
+            friendly_deity_awaken_pct: to_pct(sim.friendly_deity_awakened),
+            opponent_deity_awaken_pct: to_pct(sim.opponent_deity_awakened),
         }
     }
 

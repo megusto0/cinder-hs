@@ -2446,7 +2446,7 @@ impl Tracker {
                 }
             }
             "BACON_IS_HEROPOWER_QUESTREWARD" => entity.is_hp_quest_reward = value == "1",
-            "BACON_TIMEWARP" => entity.is_timewarp = value == "1",
+            "BACON_TIMEWARP" | "BACON_TIMEWARPED" => entity.is_timewarp = value == "1",
             "BACON_TIMEWARP_PASSIVE" => entity.is_timewarp_passive = value == "1",
             "TAG_SCRIPT_DATA_NUM_1" => entity.counter = value.parse().ok(),
             "TAG_SCRIPT_DATA_NUM_2" => entity.counter2 = value.parse().ok(),

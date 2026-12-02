@@ -3685,6 +3685,7 @@ impl Board {
             return;
         }
         self.set_bbit(bbits::DEITY_AWAKENED, true);
+        self.set_bbit(bbits::DEITY_EVER_AWAKENED, true);
         let attack = deity.attack.max(0);
         let mut recipients = [0_usize; MAX_BOARD_SIZE];
         let mut others = 0;
@@ -5887,7 +5888,7 @@ impl Combat {
         initial: &FightState,
         random: &mut TrialRandom,
         first_attacker: Option<usize>,
-    ) -> (Option<i16>, bool) {
+    ) -> (Option<i16>, bool, [bool; 2]) {
         let mut boards = initial.boards;
         let pools = self.pools();
         let mut friendly_first = boards[0].len >= boards[1].len;
@@ -5910,7 +5911,11 @@ impl Combat {
             Some(FightResult::MutualElimination) => Some(0),
             Some(FightResult::Stalled) | None => None,
         };
-        (dmg, friendly_first)
+        let deity_awakened = [
+            boards[0].bbit(bbits::DEITY_EVER_AWAKENED),
+            boards[1].bbit(bbits::DEITY_EVER_AWAKENED),
+        ];
+        (dmg, friendly_first, deity_awakened)
     }
 
     #[allow(dead_code)]
@@ -5928,7 +5933,7 @@ impl Combat {
         &self,
         random: &mut TrialRandom,
         first_attacker: Option<usize>,
-    ) -> (Option<i16>, bool) {
+    ) -> (Option<i16>, bool, [bool; 2]) {
         self.run_state_detailed(
             &FightState {
                 boards: self.boards,

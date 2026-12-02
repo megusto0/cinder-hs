@@ -5143,6 +5143,8 @@ mod tests {
             best_win_damage: None,
             first_attacker: CoinflipStats::default(),
             second_attacker: CoinflipStats::default(),
+            friendly_deity_awakened: 0,
+            opponent_deity_awakened: 0,
             damage: DamageSummary {
                 mean: None,
                 minimum: Some(-15),
@@ -5386,6 +5388,8 @@ mod tests {
             best_win_damage: None,
             first_attacker: Default::default(),
             second_attacker: Default::default(),
+            friendly_deity_awakened: 0,
+            opponent_deity_awakened: 0,
             damage: bg_sim_core::DamageSummary {
                 mean: Some(5.2),
                 minimum: Some(-4),
@@ -5701,6 +5705,8 @@ mod tests {
             best_win_damage: None,
             first_attacker: Default::default(),
             second_attacker: Default::default(),
+            friendly_deity_awakened: 0,
+            opponent_deity_awakened: 0,
             damage: DamageSummary {
                 mean: None,
                 minimum: None,

@@ -485,6 +485,8 @@ mod tests {
                 best_win_damage: None,
                 first_attacker: Default::default(),
                 second_attacker: Default::default(),
+                friendly_deity_awakened: 0,
+                opponent_deity_awakened: 0,
                 damage: DamageSummary {
                     mean: Some(0.0),
                     minimum: Some(-10),

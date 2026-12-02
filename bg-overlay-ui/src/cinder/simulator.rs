@@ -270,6 +270,95 @@ fn edit_sandbox_deity(
     changed
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AwakeningDeityDisplay {
+    deity: bg_sim_core::Deity,
+    reborn: bool,
+}
+
+fn deity_card_id(kind: bg_sim_core::DeityKind, golden: bool) -> &'static str {
+    use bg_sim_core::DeityKind;
+    match (kind, golden) {
+        (DeityKind::CThun, false) => "BGFYM_000",
+        (DeityKind::CThun, true) => "BGFYM_000_G",
+        (DeityKind::NZoth, false) => "BGFYM_009",
+        (DeityKind::NZoth, true) => "BGFYM_009_G",
+        (DeityKind::YShaarj, false) => "BGFYM_011",
+        (DeityKind::YShaarj, true) => "BGFYM_011_G",
+    }
+}
+
+fn deity_display_minion(deity: bg_sim_core::Deity, reborn: bool) -> Minion {
+    use bg_sim_core::DeityKind;
+    let mut keywords = Vec::with_capacity(3);
+    if deity.kind == DeityKind::NZoth {
+        keywords.push("TAUNT".to_owned());
+    }
+    if matches!(deity.kind, DeityKind::NZoth | DeityKind::YShaarj) {
+        keywords.push("DEATHRATTLE".to_owned());
+    }
+    if reborn {
+        keywords.push("REBORN".to_owned());
+    }
+    Minion {
+        entity_id: 0,
+        card_id: Some(deity_card_id(deity.kind, deity.golden).to_owned()),
+        position: 0,
+        attack: Some(deity.attack.max(0)),
+        health: Some(deity.health.max(1)),
+        keywords,
+        golden: Some(deity.golden),
+        // `Some(0)` suppresses the catalog's fallback Tier 1 star on Deity tokens.
+        tavern_tier: Some(0),
+        enchantments: Vec::new(),
+    }
+}
+
+fn board_can_awaken_deity(deity: bg_sim_core::Deity, board: &[SimMinion], cards: &[Card]) -> bool {
+    use bg_sim_core::Tribe;
+    let needed = usize::from(deity.remaining);
+    if needed == 0 {
+        return !board.is_empty() || board.len() < bg_sim_core::MAX_BOARD_SIZE;
+    }
+    let is_aberration_tribe = |t: &Tribe| matches!(t, Tribe::Aberration | Tribe::All);
+    let mut possible_deaths = 0_usize;
+    for item in board {
+        let has_reborn = item.minion.keywords.iter().any(|k| k == "REBORN");
+        let is_aberration = if let Some(sim) = item.orig_sim.as_ref() {
+            sim.tribes.iter().any(is_aberration_tribe)
+        } else if let Some(cid) = item.minion.card_id.as_deref() {
+            let base = cid.strip_suffix("_G").unwrap_or(cid);
+            find_card(cards, cid)
+                .or_else(|| (base != cid).then(|| find_card(cards, base)).flatten())
+                .is_some_and(|card| {
+                    card.races.iter().any(|r| {
+                        r.eq_ignore_ascii_case("ABERRATION") || r.eq_ignore_ascii_case("ALL")
+                    })
+                })
+        } else {
+            false
+        };
+        if is_aberration {
+            possible_deaths += if has_reborn { 2 } else { 1 };
+        }
+        if let Some(sim) = item.orig_sim.as_ref() {
+            let mult = if has_reborn { 2 } else { 1 };
+            let dr_spawns = sim
+                .deathrattle
+                .iter()
+                .chain(sim.extra_deathrattles.iter())
+                .filter(|dr| dr.count > 0 && dr.tribes.iter().any(is_aberration_tribe))
+                .map(|dr| usize::from(dr.count))
+                .sum::<usize>();
+            possible_deaths += dr_spawns * mult;
+        }
+        if possible_deaths >= needed {
+            return true;
+        }
+    }
+    possible_deaths >= needed
+}
+
 const EDIT_KEYWORDS: [(&str, &str, &str); 9] = [
     ("RESILIENT", "Resil.", "Стойк."),
     ("TAUNT", "Taunt", "Провок."),
@@ -1131,6 +1220,41 @@ impl SimulatorView {
             }
         }
         predict_soc_ghosts(board, mods, hero_power)
+    }
+
+    fn active_awakening_deity(&self, side: Side, cards: &[Card]) -> Option<AwakeningDeityDisplay> {
+        let (deity, reborn) = if let Some(base) = self.base_ctx.as_ref() {
+            let wb = match side {
+                Side::Friendly => &base.scenario.friendly,
+                Side::Opponent => &base.scenario.opponent,
+            };
+            (wb.deity?, wb.effects.evil_experiment)
+        } else if self.sandbox_season_15 {
+            let idx = match side {
+                Side::Friendly => 0,
+                Side::Opponent => 1,
+            };
+            (self.sandbox_deities[idx]?, false)
+        } else {
+            return None;
+        };
+
+        if let Some(sum) = self.summary.as_ref()
+            && sum.completed > 0
+        {
+            let pct = match side {
+                Side::Friendly => sum.friendly_deity_awaken_pct,
+                Side::Opponent => sum.opponent_deity_awaken_pct,
+            };
+            return (pct > 0.0).then_some(AwakeningDeityDisplay { deity, reborn });
+        }
+
+        let board = match side {
+            Side::Friendly => &self.friendly,
+            Side::Opponent => &self.opponent,
+        };
+        board_can_awaken_deity(deity, board, cards)
+            .then_some(AwakeningDeityDisplay { deity, reborn })
     }
 
     pub fn summary(&self) -> Option<&SimSummary> {
@@ -3448,6 +3572,7 @@ impl SimulatorView {
         let mut edit_mode = EditTrigger::None;
         let is_ghost =
             side == Side::Opponent && (self.opponent_is_ghost || self.opponent_hp >= 900);
+        let active_deity = self.active_awakening_deity(side, assets.cards());
         let (hero_name, hero_card_id, hero_power, tier, hp, armor, current_mods) = match side {
             Side::Opponent => (
                 self.opponent_hero.clone(),
@@ -3708,6 +3833,56 @@ impl SimulatorView {
                 "Добавить аксессуар, задачу или модификатор",
             ))
             .on_hover_cursor(CursorIcon::PointingHand);
+
+        if let Some(info) = active_deity {
+            let pill_x = mx + mod_sz + 5.0;
+            let avail = rect.right() - pill_x - 2.0;
+            if avail >= 38.0 {
+                let stats_txt =
+                    format!("{}/{}", info.deity.attack.max(0), info.deity.health.max(1));
+                let pill_w = (stats_txt.len() as f32 * 6.0 + 10.0).clamp(38.0, avail);
+                let pill_r = Rect::from_min_size(
+                    Pos2::new(pill_x, mod_y - mod_sz * 0.5),
+                    Vec2::new(pill_w, mod_sz),
+                );
+                let pill_resp = ui.interact(
+                    pill_r,
+                    ui.make_persistent_id(("sim_compact_deity", side as u8)),
+                    Sense::hover(),
+                );
+                let cid = deity_card_id(info.deity.kind, info.deity.golden);
+                ui.painter()
+                    .rect_filled(pill_r, CornerRadius::same(3), pal.tonal_fill);
+                ui.painter().rect_stroke(
+                    pill_r,
+                    CornerRadius::same(3),
+                    Stroke::new(
+                        1.0,
+                        if info.deity.golden {
+                            GREATER_RING
+                        } else {
+                            TIMEWARP_RING
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    pill_r.center(),
+                    Align2::CENTER_CENTER,
+                    stats_txt,
+                    mono(9.0),
+                    if info.deity.golden {
+                        GREATER_RING
+                    } else {
+                        pal.text_primary
+                    },
+                );
+                attach_card_link_context_menu(&pill_resp, cid, info.deity.golden, assets);
+                if pill_resp.hovered() {
+                    assets.show_tile_card_preview(ui.ctx(), pill_r, cid, None);
+                }
+            }
+        }
 
         if let Some(m_idx) = remove_mod_idx {
             let mods = match side {
@@ -4922,6 +5097,7 @@ impl SimulatorView {
         let is_ghost =
             side == Side::Opponent && (self.opponent_is_ghost || self.opponent_hp >= 900);
         let current_round = self.loaded_review_key.as_ref().map(|(_, r)| *r);
+        let active_deity = self.active_awakening_deity(side, assets.cards());
         let (hero_name, hero_card_id, hero_power, hp_history, tier, hp, armor, current_mods) =
             match side {
                 Side::Opponent => (
@@ -4961,7 +5137,18 @@ impl SimulatorView {
         let trinket_sz = (46.0 * ui_scale).clamp(40.0, 72.0);
         let plus_sz = (36.0 * ui_scale).clamp(32.0, 50.0);
         let hp_med_sz = (52.0 * ui_scale).clamp(44.0, 80.0);
-        let cluster_w = (portrait_w + (trinket_sz + 8.0) * 5.0 + hp_med_sz + 185.0)
+        let deity_h = (portrait_h * 0.96).clamp(72.0, 124.0);
+        let deity_w = if active_deity.is_some() {
+            (deity_h / 1.18).round()
+        } else {
+            0.0
+        };
+        let deity_extra = if deity_w > 0.0 {
+            (deity_w + 12.0) * 2.0
+        } else {
+            0.0
+        };
+        let cluster_w = (portrait_w + (trinket_sz + 8.0) * 5.0 + deity_extra + hp_med_sz + 185.0)
             .min(ui.available_width())
             .max(460.0_f32.min(ui.available_width()));
 
@@ -5066,6 +5253,31 @@ impl SimulatorView {
                                     remove_mod_idx = Some(*orig_idx);
                                 }
                                 med_resp.on_hover_cursor(CursorIcon::PointingHand);
+                            }
+
+                            if let Some(info) = active_deity {
+                                ui.add_space((4.0 * ui_scale).clamp(4.0, 8.0));
+                                let (deity_r, deity_resp) = ui.allocate_exact_size(
+                                    Vec2::new(deity_w, deity_h),
+                                    Sense::hover(),
+                                );
+                                let deity_minion = deity_display_minion(info.deity, info.reborn);
+                                let cid = deity_card_id(info.deity.kind, info.deity.golden);
+                                assets.paint_sim_minion_token_in_rect(
+                                    ui,
+                                    deity_r,
+                                    &deity_minion,
+                                    false,
+                                );
+                                attach_card_link_context_menu(
+                                    &deity_resp,
+                                    cid,
+                                    info.deity.golden,
+                                    assets,
+                                );
+                                if deity_resp.hovered() {
+                                    assets.show_tile_card_preview(ui.ctx(), deity_r, cid, None);
+                                }
                             }
                         },
                     );
@@ -10996,5 +11208,147 @@ mod tests {
                 .0,
             1
         );
+    }
+
+    #[test]
+    fn deity_display_minion_maps_card_ids_keywords_and_suppresses_tier_star() {
+        use bg_sim_core::{Deity, DeityKind};
+
+        let cthun = deity_display_minion(
+            Deity {
+                kind: DeityKind::CThun,
+                golden: false,
+                remaining: 4,
+                attack: 42,
+                health: 37,
+            },
+            false,
+        );
+        assert_eq!(cthun.card_id.as_deref(), Some("BGFYM_000"));
+        assert_eq!((cthun.attack, cthun.health), (Some(42), Some(37)));
+        assert_eq!(cthun.golden, Some(false));
+        assert_eq!(cthun.tavern_tier, Some(0));
+        assert!(cthun.keywords.is_empty());
+
+        let nzoth = deity_display_minion(
+            Deity {
+                kind: DeityKind::NZoth,
+                golden: true,
+                remaining: 3,
+                attack: 120,
+                health: 150,
+            },
+            true,
+        );
+        assert_eq!(nzoth.card_id.as_deref(), Some("BGFYM_009_G"));
+        assert_eq!(nzoth.golden, Some(true));
+        assert_eq!(nzoth.tavern_tier, Some(0));
+        assert!(nzoth.keywords.iter().any(|k| k == "TAUNT"));
+        assert!(nzoth.keywords.iter().any(|k| k == "DEATHRATTLE"));
+        assert!(nzoth.keywords.iter().any(|k| k == "REBORN"));
+
+        let yshaarj = deity_display_minion(
+            Deity {
+                kind: DeityKind::YShaarj,
+                golden: false,
+                remaining: 4,
+                attack: 88,
+                health: 91,
+            },
+            false,
+        );
+        assert_eq!(yshaarj.card_id.as_deref(), Some("BGFYM_011"));
+        assert!(!yshaarj.keywords.iter().any(|k| k == "TAUNT"));
+        assert!(yshaarj.keywords.iter().any(|k| k == "DEATHRATTLE"));
+    }
+
+    #[test]
+    fn active_awakening_deity_shows_only_when_summoned_in_fight() {
+        use bg_sim_core::{Deity, DeityKind, Tribe};
+
+        let mut sim = SimulatorView {
+            sandbox_season_15: true,
+            sandbox_deities: [
+                Some(Deity {
+                    kind: DeityKind::YShaarj,
+                    golden: false,
+                    remaining: 4,
+                    attack: 1,
+                    health: 1,
+                }),
+                Some(Deity {
+                    kind: DeityKind::CThun,
+                    golden: false,
+                    remaining: 4,
+                    attack: 250,
+                    health: 220,
+                }),
+            ],
+            ..SimulatorView::default()
+        };
+
+        // Friendly has 2 non-Reborn Murlocs; Opponent has 2 Reborn Aberrations (= 4 deaths).
+        let mk_sim_minion = |id: u64, tribe: Tribe, reborn: bool| SimMinion {
+            id,
+            minion: Minion {
+                entity_id: id as u32,
+                card_id: None,
+                position: id as u8,
+                attack: Some(10),
+                health: Some(10),
+                keywords: if reborn {
+                    vec!["REBORN".to_owned()]
+                } else {
+                    Vec::new()
+                },
+                golden: Some(false),
+                tavern_tier: Some(3),
+                enchantments: Vec::new(),
+            },
+            orig_ui: None,
+            orig_sim: Some(bg_sim_core::Minion {
+                attack: 10,
+                health: 10,
+                tribes: vec![tribe],
+                ..bg_sim_core::Minion::default()
+            }),
+        };
+        sim.friendly = vec![
+            mk_sim_minion(1, Tribe::Murloc, false),
+            mk_sim_minion(2, Tribe::Murloc, false),
+        ];
+        sim.opponent = vec![
+            mk_sim_minion(3, Tribe::Aberration, true),
+            mk_sim_minion(4, Tribe::Aberration, true),
+        ];
+
+        // Before simulation finishes: fallback checks board Aberration deaths (>= remaining).
+        assert_eq!(sim.active_awakening_deity(Side::Friendly, &[]), None);
+        let opp_pre = sim
+            .active_awakening_deity(Side::Opponent, &[])
+            .expect("2 Reborn Aberrations = 4 deaths -> C'Thun can awaken");
+        assert_eq!(opp_pre.deity.attack, 250);
+
+        // Once simulation finishes: authoritative awaken_pct drives visibility.
+        sim.summary = Some(SimSummary {
+            completed: 1_000,
+            friendly_deity_awaken_pct: 0.0,
+            opponent_deity_awaken_pct: 94.5,
+            ..SimSummary::default()
+        });
+        assert_eq!(sim.active_awakening_deity(Side::Friendly, &[]), None);
+        let opp_post = sim
+            .active_awakening_deity(Side::Opponent, &[])
+            .expect("94.5% awaken rate must display opponent Deity");
+        assert_eq!(opp_post.deity.attack, 250);
+
+        // Even with an Aberration board, if sim confirms 0% awaken rate (e.g., stomp), hide it.
+        sim.summary = Some(SimSummary {
+            completed: 1_000,
+            friendly_deity_awaken_pct: 0.0,
+            opponent_deity_awaken_pct: 0.0,
+            ..SimSummary::default()
+        });
+        assert_eq!(sim.active_awakening_deity(Side::Opponent, &[]), None);
     }
 }

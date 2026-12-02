@@ -5855,6 +5855,76 @@ fn season_15_nzoth_awakens_on_the_third_death_at_its_slot() {
 }
 
 #[test]
+fn simulation_tracks_deity_awakening_counts_per_side_even_after_nzoth_sleeps() {
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            deity: Some(Deity {
+                kind: DeityKind::NZoth,
+                golden: false,
+                remaining: 3,
+                attack: 2,
+                health: 2,
+            }),
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            minions: vec![
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Aberration],
+                    ..Minion::default()
+                };
+                3
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            hero_health: 30,
+            tavern_tier: 4,
+            deity: Some(Deity {
+                kind: DeityKind::CThun,
+                golden: false,
+                remaining: 4,
+                attack: 1,
+                health: 1,
+            }),
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            minions: vec![Minion {
+                attack: 50,
+                health: 50,
+                tier: 6,
+                tribes: vec![Tribe::Murloc],
+                ..Minion::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let sim = crate::simulate_with_mode(
+        &scenario,
+        crate::Settings {
+            iterations: 32,
+            ..Default::default()
+        },
+        StartMode::PreCombat,
+    )
+    .unwrap();
+    assert!(sim.completed > 0);
+    // Friendly N'Zoth awakens after 3 Aberrations die, then dies & returns to sleep — still counted!
+    assert_eq!(sim.friendly_deity_awakened, sim.completed);
+    // Opponent Murloc board never summons its Secret Deity.
+    assert_eq!(sim.opponent_deity_awakened, 0);
+}
+
+#[test]
 fn bubblebot_shield_charges_stack_above_three() {
     let ctx = TestCtx::new();
     let mut board = Board::default();
