@@ -518,6 +518,87 @@ fn apply_logged_putricide_creations(
     }
 }
 
+fn apply_logged_cunning_deathrattles(
+    state: &SideSnapshot,
+    cards: &[Card],
+    side: CombatSide,
+    unsupported: &mut Vec<UnsupportedEffect>,
+) {
+    struct CarrierAudit {
+        all_resolved: bool,
+        unmodeled_parts: Vec<String>,
+    }
+
+    let mut by_carrier: std::collections::BTreeMap<String, CarrierAudit> =
+        std::collections::BTreeMap::new();
+    for minion in &state.minions {
+        let carrier_name = minion
+            .card_id
+            .as_deref()
+            .and_then(crate::relevance::lookup)
+            .map_or_else(
+                || {
+                    minion
+                        .card_id
+                        .clone()
+                        .unwrap_or_else(|| "Unknown minion".into())
+                },
+                |entry| entry.name.to_owned(),
+            );
+        for ench in &minion.enchantments {
+            if ench.card_id.as_deref() != Some(effects::CUNNING_DR_ENCH) {
+                continue;
+            }
+            let audit = by_carrier
+                .entry(carrier_name.clone())
+                .or_insert(CarrierAudit {
+                    all_resolved: true,
+                    unmodeled_parts: Vec::new(),
+                });
+            match effects::resolve_cunning_deathrattle(ench, cards) {
+                Some((_, Some(_))) => {}
+                Some((copied_card, None)) => {
+                    if !audit.unmodeled_parts.iter().any(|n| n == &copied_card.name) {
+                        audit.unmodeled_parts.push(copied_card.name.clone());
+                    }
+                }
+                None => {
+                    audit.all_resolved = false;
+                }
+            }
+        }
+    }
+
+    for (carrier_name, audit) in by_carrier {
+        if audit.all_resolved && audit.unmodeled_parts.is_empty() {
+            unsupported.retain(|effect| {
+                !(effect.side == Some(side)
+                    && effect.source == EffectSource::MinionEnchantment
+                    && effect.card_id.as_deref() == Some(effects::CUNNING_DR_ENCH)
+                    && effect.carrier.as_deref() == Some(carrier_name.as_str()))
+            });
+        } else {
+            let detail = if !audit.unmodeled_parts.is_empty() {
+                format!(
+                    "Copied Deathrattle from {} is not modeled",
+                    audit.unmodeled_parts.join(", ")
+                )
+            } else {
+                "Cunning copied Deathrattle target not logged".to_owned()
+            };
+            for effect in unsupported.iter_mut() {
+                if effect.side == Some(side)
+                    && effect.source == EffectSource::MinionEnchantment
+                    && effect.card_id.as_deref() == Some(effects::CUNNING_DR_ENCH)
+                    && effect.carrier.as_deref() == Some(carrier_name.as_str())
+                {
+                    effect.detail = detail.clone();
+                }
+            }
+        }
+    }
+}
+
 fn resolve_fighter(mut fighter: Fighter, has_snapshot: bool) -> Fighter {
     if has_snapshot {
         // In a full snapshot, Hearthstone creates BG26_159pe / BG25_008pe only once
@@ -686,6 +767,7 @@ fn apply_side_snapshot_common(
     apply_logged_tentacular(state, side, warband, unsupported);
     apply_logged_broodmother(state, side, unsupported);
     apply_logged_putricide_creations(state, cards, side, start_mode, unsupported);
+    apply_logged_cunning_deathrattles(state, cards, side, unsupported);
     apply_logged_lock_and_load(
         state,
         cards,
@@ -877,12 +959,26 @@ fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
     let Some(side) = side else {
         return (base_atk, base_hp);
     };
-    let mut atk = 0_i32;
-    for entity in &side.minions {
-        match entity.card_id.as_deref() {
-            Some("BG26_805") => atk = atk.saturating_add(1),
-            Some("BG26_805_G") => atk = atk.saturating_add(2),
-            _ => {}
+    let mut atk: i32 = side
+        .player
+        .iter()
+        .flat_map(|player| &player.enchantments)
+        .filter(|effect| effect.card_id.as_deref() == Some("BG26_805pe"))
+        .map(|effect| {
+            effect
+                .script_num(1)
+                .and_then(|val| i32::try_from(val).ok())
+                .filter(|&val| val > 0)
+                .unwrap_or(1)
+        })
+        .fold(0_i32, i32::saturating_add);
+    if atk == 0 {
+        for entity in &side.minions {
+            match entity.card_id.as_deref() {
+                Some("BG26_805") => atk = atk.saturating_add(1),
+                Some("BG26_805_G") => atk = atk.saturating_add(2),
+                _ => {}
+            }
         }
     }
     if atk == 0 {

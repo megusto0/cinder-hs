@@ -568,6 +568,8 @@ pub struct Snapshot {
     pub tier7_active: bool,
     #[serde(default)]
     pub visual_phase: Option<Phase>,
+    #[serde(default)]
+    pub game_seed: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -648,6 +650,8 @@ pub struct Tracker {
     local_state_seq: u64,
     cached_accordotron_gold: u32,
     open_choice_id: Option<u32>,
+    game_seed: Option<i64>,
+    prev_game_seed: Option<i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -705,6 +709,9 @@ struct CombatLookahead {
     seen_main_start: bool,
     anim_minion_attacks: u16,
     anim_minion_triggers: u16,
+    anim_deathrattle_triggers: u16,
+    anim_secret_triggers: u16,
+    anim_soc_triggers: u16,
     anim_mid_summons: u16,
 }
 
@@ -727,18 +734,25 @@ impl CombatLookahead {
         self.seen_main_start = false;
         self.anim_minion_attacks = 0;
         self.anim_minion_triggers = 0;
+        self.anim_deathrattle_triggers = 0;
+        self.anim_secret_triggers = 0;
+        self.anim_soc_triggers = 0;
         self.anim_mid_summons = 0;
     }
 
     /// Estimates real-time combat animation length (seconds) from logged combat actions,
     /// calibrated against live `PowerTaskList` visual combat playback durations.
     fn estimated_combat_secs(&self, had_hero_strike: bool) -> u16 {
-        let base = 6.3_f32 + if had_hero_strike { 5.7 } else { 0.0 };
-        let attacks = f32::from(self.anim_minion_attacks) * 1.40;
+        let base = 5.54_f32 + if had_hero_strike { 7.26 } else { 0.0 };
+        let a = f32::from(self.anim_minion_attacks);
+        let attacks = a.min(10.0) * 1.71 + (a - 10.0).max(0.0) * 0.48;
         let t = f32::from(self.anim_minion_triggers);
-        let triggers = t.min(15.0) * 0.46 + (t - 15.0).max(0.0) * 0.13;
-        let summons = f32::from(self.anim_mid_summons) * 0.58;
-        (base + attacks + triggers + summons)
+        let triggers = t.min(16.0) * 0.24 + (t - 16.0).max(0.0) * 0.14;
+        let dr = f32::from(self.anim_deathrattle_triggers) * 0.94;
+        let secrets = f32::from(self.anim_secret_triggers) * 4.18;
+        let soc = f32::from(self.anim_soc_triggers) * 0.41;
+        let summons = f32::from(self.anim_mid_summons) * 0.49;
+        (base + attacks + triggers + dr + secrets + soc + summons)
             .round()
             .clamp(5.0, 180.0) as u16
     }
@@ -1686,11 +1700,11 @@ impl Tracker {
                 self.awaiting_combat_start = None;
                 self.combat_hero_attacked = false;
                 self.combat_lookahead.clear();
-                self.active_tribes.clear();
                 self.tier7_active = false;
                 self.local_state_seq = 0;
                 self.cached_accordotron_gold = 0;
                 self.open_choice_id = None;
+                self.prev_game_seed = self.game_seed.take();
             }
             Event::GameEntity(id) => {
                 self.game_entity = Some(id);
@@ -1709,7 +1723,9 @@ impl Tracker {
                 self.mode = mode.into();
                 if self.awaiting_type {
                     self.awaiting_type = false;
-                    let resume = self.match_open && self.turn > 0;
+                    let same_seed =
+                        self.game_seed.is_some() && self.game_seed == self.prev_game_seed;
+                    let resume = (self.match_open && self.turn > 0) || same_seed;
                     self.match_open = true;
                     if !resume {
                         self.fresh_history = self.turn == 0;
@@ -1884,15 +1900,47 @@ impl Tracker {
                             return change;
                         }
                     } else if kind == "TRIGGER" {
-                        if self.combat_lookahead.seen_main_start
-                            && source
-                                .and_then(|id| self.entities.get(&id))
-                                .is_some_and(|entity| {
-                                    entity.is_minion && entity.zone.as_deref() == Some("PLAY")
-                                })
-                        {
-                            self.combat_lookahead.anim_minion_triggers =
-                                self.combat_lookahead.anim_minion_triggers.saturating_add(1);
+                        if !self.combat_lookahead.seen_main_start {
+                            if !self.is_system_source(source)
+                                && source
+                                    .and_then(|id| self.entities.get(&id))
+                                    .is_some_and(|e| {
+                                        e.is_minion
+                                            || matches!(
+                                                Self::entity_card_type(e),
+                                                Some(
+                                                    "HERO_POWER"
+                                                        | "BATTLEGROUND_TRINKET"
+                                                        | "BATTLEGROUND_QUEST_REWARD"
+                                                )
+                                            )
+                                    })
+                            {
+                                self.combat_lookahead.anim_soc_triggers =
+                                    self.combat_lookahead.anim_soc_triggers.saturating_add(1);
+                            }
+                        } else if trigger_keyword == Some("DEATHRATTLE") {
+                            self.combat_lookahead.anim_deathrattle_triggers = self
+                                .combat_lookahead
+                                .anim_deathrattle_triggers
+                                .saturating_add(1);
+                        } else if let Some(entity) = source.and_then(|id| self.entities.get(&id)) {
+                            if entity.zone.as_deref() == Some("SECRET")
+                                && entity.card.as_deref() != Some("BG_OldGod")
+                            {
+                                self.combat_lookahead.anim_secret_triggers =
+                                    self.combat_lookahead.anim_secret_triggers.saturating_add(1);
+                            } else if entity.is_minion
+                                && entity.zone.as_deref() == Some("GRAVEYARD")
+                            {
+                                self.combat_lookahead.anim_deathrattle_triggers = self
+                                    .combat_lookahead
+                                    .anim_deathrattle_triggers
+                                    .saturating_add(1);
+                            } else if entity.is_minion && entity.zone.as_deref() == Some("PLAY") {
+                                self.combat_lookahead.anim_minion_triggers =
+                                    self.combat_lookahead.anim_minion_triggers.saturating_add(1);
+                            }
                         }
                         if let Some(id) = source
                             && let Some(entity) = self.entities.get(&id)
@@ -2174,6 +2222,7 @@ impl Tracker {
                             .is_some_and(|tier| tier >= 7)
                 }),
             visual_phase: self.visual_phase,
+            game_seed: self.game_seed,
         })
     }
 
@@ -2217,6 +2266,12 @@ impl Tracker {
             }
         }
         if Some(id) == self.game_entity {
+            if tag == "GAME_SEED"
+                && let Ok(seed) = value.parse::<i64>()
+                && seed != 0
+            {
+                self.game_seed = Some(seed);
+            }
             if tag == "PROPOSED_DEFENDER"
                 && let Some(strike) = &mut self.hero_strike
                 && strike.depth == self.block_depth
@@ -5237,24 +5292,34 @@ BLOCK_END";
         };
         let short_tie = short.estimated_combat_secs(false);
         let short_strike = short.estimated_combat_secs(true);
-        assert!((9..=13).contains(&short_tie), "short_tie={short_tie}");
+        assert!((8..=12).contains(&short_tie), "short_tie={short_tie}");
         assert!(
-            (14..=18).contains(&short_strike),
+            (15..=19).contains(&short_strike),
             "short_strike={short_strike}"
         );
         assert!(short_strike > short_tie);
+
+        let with_secret = CombatLookahead {
+            anim_secret_triggers: 1,
+            ..short
+        };
+        assert!(
+            with_secret.estimated_combat_secs(true) >= short_strike + 4,
+            "secret reveal must add ~4s to combat estimate"
+        );
 
         let heavy = CombatLookahead {
             seen_main_start: true,
             anim_minion_attacks: 16,
             anim_minion_triggers: 30,
+            anim_deathrattle_triggers: 4,
             anim_mid_summons: 15,
             ..Default::default()
         };
         let heavy_secs = heavy.estimated_combat_secs(true);
         assert!(
-            (46..=58).contains(&heavy_secs),
-            "expected heavy combat ~52s, got {heavy_secs}s"
+            (46..=56).contains(&heavy_secs),
+            "expected heavy combat ~50s, got {heavy_secs}s"
         );
         assert!(heavy_secs > short_strike);
     }

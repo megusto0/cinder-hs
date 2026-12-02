@@ -649,6 +649,8 @@ impl Board {
         let mut deity_hp = 0_u16;
         let mut tribe_buffs = [(Tribe::Beast, 0_i32, 0_i32); MAX_BOARD_SIZE];
         let mut tribe_buffs_len = 0_usize;
+        let mut random_other_buffs = [(0_u16, Tribe::Beast, 0_i32, 0_i32, 0_u8); MAX_BOARD_SIZE];
+        let mut random_other_len = 0_usize;
         for board_unit in &self.slots[..self.len()] {
             if board_unit.is_dead() {
                 continue;
@@ -666,6 +668,21 @@ impl Board {
                     tribe_buffs[tribe_buffs_len] = (tribe, i32::from(attack), i32::from(health));
                     tribe_buffs_len += 1;
                 }
+                Some(OnHandAddEffect::BuffRandomOtherTribe {
+                    tribe,
+                    attack,
+                    health,
+                    repeats,
+                }) => {
+                    random_other_buffs[random_other_len] = (
+                        board_unit.serial,
+                        tribe,
+                        i32::from(attack),
+                        i32::from(health),
+                        repeats.get(),
+                    );
+                    random_other_len += 1;
+                }
                 None => {}
             }
         }
@@ -674,6 +691,25 @@ impl Board {
             for pos in 0..self.len() {
                 if !self.slots[pos].is_dead() && self.slots[pos].is_tribe(tribe) {
                     self.grant_stats(pos, atk, hp, templates);
+                }
+            }
+        }
+        for &(source_serial, tribe, atk, hp, repeats) in &random_other_buffs[..random_other_len] {
+            for rep in 0..repeats {
+                let mut candidates = [0_usize; MAX_BOARD_SIZE];
+                let mut count = 0_usize;
+                for (pos, unit) in self.slots[..self.len()].iter().enumerate() {
+                    if !unit.is_dead() && unit.serial != source_serial && unit.is_tribe(tribe) {
+                        candidates[count] = pos;
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    let seed = usize::from(self.serial)
+                        .wrapping_add(usize::from(source_serial))
+                        .wrapping_add(usize::from(rep));
+                    let target = candidates[seed % count];
+                    self.grant_stats(target, atk, hp, templates);
                 }
             }
         }

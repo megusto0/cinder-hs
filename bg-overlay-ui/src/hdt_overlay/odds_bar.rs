@@ -230,11 +230,15 @@ fn resolve_combat_timer(
     }
     let anchor = ctx.data_mut(|d| {
         let next = match d.get_temp::<CombatTimerAnchor>(id) {
-            Some(prev) if prev.turn == turn => CombatTimerAnchor {
-                turn,
-                total_secs,
-                started_at: prev.started_at,
-            },
+            // GameState often advances `turn` by +1 (to the upcoming Recruit round) while
+            // visual_phase is still Combat; keep the original anchor until phase leaves Combat.
+            Some(prev) if prev.turn == turn || turn == prev.turn.saturating_add(1) => {
+                CombatTimerAnchor {
+                    turn: prev.turn,
+                    total_secs,
+                    started_at: prev.started_at,
+                }
+            }
             _ => CombatTimerAnchor {
                 turn,
                 total_secs,

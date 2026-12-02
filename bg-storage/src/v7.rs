@@ -253,6 +253,7 @@ pub(crate) fn ensure_matches_v7_columns(tx: &Transaction<'_>) -> Result<()> {
         ("order_ev", "REAL"),
         ("order_lul_receipt", "TEXT"),
         ("v7", "INTEGER NOT NULL DEFAULT 0"),
+        ("game_seed", "INTEGER"),
     ];
     for (name, ty) in cols {
         if !existing.contains(name) {
@@ -279,6 +280,27 @@ pub(crate) fn ensure_round_hero_power_columns(tx: &Transaction<'_>) -> Result<()
             tx.execute_batch(&format!("ALTER TABLE match_rounds ADD COLUMN {name} {ty};"))?;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn ensure_game_seed_column(tx: &Transaction<'_>) -> Result<()> {
+    let mut has_col = false;
+    {
+        let mut stmt = tx.prepare("PRAGMA table_info(matches)")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        for col in rows {
+            if col? == "game_seed" {
+                has_col = true;
+                break;
+            }
+        }
+    }
+    if !has_col {
+        tx.execute_batch("ALTER TABLE matches ADD COLUMN game_seed INTEGER;")?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_matches_game_seed ON matches(game_seed) WHERE game_seed IS NOT NULL;",
+    )?;
     Ok(())
 }
 
@@ -639,6 +661,117 @@ pub(crate) fn upsert_match_doc(
         params![match_id, codec, payload],
     )?;
     Ok(())
+}
+
+pub(crate) fn merge_match_doc(
+    tx: &Transaction<'_>,
+    match_id: i64,
+    snapshot: &Snapshot,
+) -> Result<()> {
+    let existing: Option<(i32, Vec<u8>)> = tx
+        .query_row(
+            "SELECT codec, payload FROM match_docs WHERE match_id = ?1",
+            params![match_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((codec, bytes)) = existing else {
+        return upsert_match_doc(tx, match_id, snapshot);
+    };
+    let Ok(mut merged) = decompress_json::<Snapshot>(codec, &bytes) else {
+        return upsert_match_doc(tx, match_id, snapshot);
+    };
+    merged.round = merged.round.max(snapshot.round);
+    merged.phase = snapshot.phase;
+    if snapshot.local_seat.is_some() {
+        merged.local_seat = snapshot.local_seat;
+    }
+    if snapshot.local_hero.is_some() {
+        merged.local_hero = snapshot.local_hero.clone();
+    }
+    if snapshot.teammate.is_some() {
+        merged.teammate = snapshot.teammate.clone();
+    }
+    if snapshot.observed_placement.is_some() {
+        merged.observed_placement = snapshot.observed_placement;
+    }
+    if !snapshot.friendly.is_empty() {
+        merged.friendly = snapshot.friendly.clone();
+    }
+    if !snapshot.lobby_heroes.is_empty() {
+        merged.lobby_heroes = snapshot.lobby_heroes.clone();
+    }
+    if snapshot.hs_build > merged.hs_build {
+        merged.hs_build = snapshot.hs_build;
+    }
+    if !snapshot.season_tag.is_empty() {
+        merged.season_tag = snapshot.season_tag.clone();
+    }
+    if !snapshot.active_mechanic.is_empty() {
+        merged.active_mechanic = snapshot.active_mechanic.clone();
+    }
+    merged.tier7_active |= snapshot.tier7_active;
+    merged.game_seed = snapshot.game_seed.or(merged.game_seed);
+    for tribe in &snapshot.active_tribes {
+        if !merged.active_tribes.contains(tribe) {
+            merged.active_tribes.push(tribe.clone());
+        }
+    }
+    for m in &snapshot.modifiers {
+        if !merged
+            .modifiers
+            .iter()
+            .any(|e| e.side == m.side && e.kind == m.kind && e.card_id == m.card_id)
+        {
+            merged.modifiers.push(m.clone());
+        }
+    }
+    for d in &snapshot.decisions {
+        if !merged
+            .decisions
+            .iter()
+            .any(|e| e.turn == d.turn && e.kind == d.kind && e.chosen == d.chosen)
+        {
+            merged.decisions.push(d.clone());
+        }
+    }
+    for (k, v) in &snapshot.scaling {
+        merged.scaling.insert(k.clone(), *v);
+    }
+    upsert_match_doc(tx, match_id, &merged)
+}
+
+pub(crate) fn estimate_merged_duration_secs(
+    tx: &Transaction<'_>,
+    match_id: i64,
+    existing_duration: Option<u32>,
+    snapshot: &Snapshot,
+) -> u32 {
+    let first_combat: Option<(i32, Vec<u8>)> = tx
+        .query_row(
+            "SELECT codec, payload FROM match_combats WHERE match_id = ?1 ORDER BY round ASC LIMIT 1",
+            params![match_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some((codec, bytes)) = first_combat
+        && let Ok(first) = decompress_json::<Combat>(codec, &bytes)
+        && let Some(last) = snapshot.fights.last()
+        && let (Some(a), Some(b)) = (
+            parse_clock_secs(&first.clock),
+            parse_clock_secs(&last.clock),
+        )
+    {
+        let diff = if b >= a { b - a } else { 86_400 - a + b };
+        if diff <= 5_400 {
+            return (diff + 90).max(existing_duration.unwrap_or(0));
+        }
+    }
+    existing_duration
+        .unwrap_or(0)
+        .max(estimate_duration_secs_from_snapshot(snapshot))
 }
 
 fn match_summary_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<MatchSummaryRow> {
@@ -1005,6 +1138,7 @@ impl Store {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         });
         let mut summary = summary;
         if summary.final_board.is_empty() {

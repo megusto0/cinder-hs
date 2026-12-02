@@ -506,7 +506,8 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         | "BG34_Giant_584"
         | "BG34_Giant_588"
         | "BG34_PreMadeChamp_031"
-        | "BG34_PreMadeChamp_091" => Some(GainHandCards {
+        | "BG34_PreMadeChamp_091"
+        | "BG36_731" => Some(GainHandCards {
             count: NonZeroU8::new(1).unwrap(),
         }),
         "BG36_854_G"
@@ -531,7 +532,8 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         | "BG34_Giant_584_G"
         | "BG34_Giant_588_G"
         | "BG34_PreMadeChamp_031_G"
-        | "BG34_PreMadeChamp_091_G" => Some(GainHandCards {
+        | "BG34_PreMadeChamp_091_G"
+        | "BG36_731_G" => Some(GainHandCards {
             count: NonZeroU8::new(2).unwrap(),
         }),
         "BG34_Giant_001"
@@ -1345,6 +1347,18 @@ pub(crate) fn on_card_added_to_hand(card_id: &str) -> Option<OnHandAddEffect> {
             tribe: Tribe::Pirate,
             attack: 2,
             health: 2,
+        },
+        "BG25_032" => OnHandAddEffect::BuffRandomOtherTribe {
+            tribe: Tribe::Pirate,
+            attack: 2,
+            health: 2,
+            repeats: NonZeroU8::new(1).unwrap(),
+        },
+        "BG25_032_G" => OnHandAddEffect::BuffRandomOtherTribe {
+            tribe: Tribe::Pirate,
+            attack: 2,
+            health: 2,
+            repeats: NonZeroU8::new(2).unwrap(),
         },
         _ => return None,
     })

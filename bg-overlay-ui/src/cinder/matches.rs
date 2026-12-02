@@ -10,8 +10,8 @@ use super::models::{
 use super::models::{format_compact_match_date, format_compact_match_date_with_offset};
 use super::patch_notes::{
     PatchBannerInfo, PatchId, PatchNotesState, historical_card_for_build,
-    historical_trinket_cost_for_build, is_patch_37_2_match, patch_37_2_banner,
-    patch_label_for_build, show_patch_notes,
+    historical_patch_label_for_build, historical_trinket_cost_for_build, is_patch_37_2_match,
+    patch_37_2_banner, show_patch_notes,
 };
 use super::simulator::SimulatorView;
 use super::theme::{
@@ -336,6 +336,16 @@ impl MatchesView {
                                     .clicked()
                                     {
                                         enter_sandbox = true;
+                                    }
+                                    if hairline_action(
+                                        ui,
+                                        t("Season 15 Patch Notes", "Патчноут 15 сезона"),
+                                        false,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.patch_notes = Some(PatchNotesState::new_37_2());
                                     }
                                 });
                             }
@@ -967,7 +977,7 @@ fn paint_summary_row(
                 Language::Ru => "р.",
             }
         );
-        let patch_suffix = patch_label_for_build(m.hs_build)
+        let patch_suffix = historical_patch_label_for_build(m.hs_build)
             .map(|v| format!(" · {v}"))
             .unwrap_or_default();
         let sub_raw = if m.is_live {

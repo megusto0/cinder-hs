@@ -263,7 +263,7 @@ fn compute_popover_window_rect(game_rect: Rect, rail_w: f32, strip_h: f32) -> Op
     let right = (game_rect.right() - rail_w).max(game_rect.left());
     let left = (right - pop_w).max(game_rect.left());
     let top = (game_rect.top() + strip_h + 2.0).min(game_rect.bottom());
-    let bottom = (game_rect.top() + 560.0_f32).min(game_rect.bottom());
+    let bottom = (game_rect.top() + 660.0_f32).min((game_rect.bottom() - 8.0).max(top));
     (right > left && bottom > top)
         .then(|| Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom)))
 }
@@ -4012,7 +4012,7 @@ mod tests {
         assert_eq!(popover_rect.width(), 198.0);
         assert_eq!(popover_rect.right(), 1700.0);
         assert_eq!(popover_rect.top(), 36.0);
-        assert_eq!(popover_rect.bottom(), 560.0);
+        assert_eq!(popover_rect.bottom(), 660.0);
 
         // 3. Counters envelope still detects tight bounds vs hidden in GameOver/HeroSelect/empty.
         state.counters = OverlayState::sample_bg36_lobby().counters;

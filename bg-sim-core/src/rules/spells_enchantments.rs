@@ -27,6 +27,10 @@ pub(crate) fn is_implemented(card_id: &str) -> bool {
             | "BG35_MagicItem_701pe"
             | "BG36_MagicItem_216pe"
             | "BG25_HERO_103pe"
+            // Humming Bird combat Beast attack aura & Enchanted Sentinel magnetized Tavern spell aura.
+            | "BG26_805pe"
+            | "BG35_341e"
+            | "BG35_341_Ge"
             // Secrets modelled in `CombatEffects`.
             | BOON_OF_BEETLES
             | "TB_Bacon_Secrets_01"

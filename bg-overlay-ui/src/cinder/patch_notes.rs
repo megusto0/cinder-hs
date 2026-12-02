@@ -446,6 +446,7 @@ pub struct PreviewMatchBundle {
     pub detail: MatchDetailEntry,
 }
 
+/// Returns the patch label for patch-boundary markers (used on Analytics charts).
 pub fn patch_label_for_build(hs_build: u32) -> Option<&'static str> {
     if hs_build >= PATCH_37_2_BUILD {
         Some("v37.2")
@@ -453,6 +454,17 @@ pub fn patch_label_for_build(hs_build: u32) -> Option<&'static str> {
         Some("v36.6.2")
     } else {
         None
+    }
+}
+
+/// Returns a patch version tag ONLY for older/historical matches (omitted on current Season 15).
+pub fn historical_patch_label_for_build(hs_build: u32) -> Option<&'static str> {
+    if hs_build == 0 || hs_build >= PATCH_37_2_BUILD {
+        None
+    } else if hs_build >= PATCH_36_6_3_BUILD {
+        Some("v36.6.3")
+    } else {
+        Some("v36.6.2")
     }
 }
 
@@ -4362,10 +4374,15 @@ mod tests {
         assert!(historical_card_for_build("BG36_115", POST_36_6_3_PREVIEW_BUILD).is_none());
         assert!(historical_card_for_build("BGS_004", PRE_36_6_3_PREVIEW_BUILD).is_none());
         assert_eq!(
-            patch_label_for_build(PRE_36_6_3_PREVIEW_BUILD),
+            historical_patch_label_for_build(PRE_36_6_3_PREVIEW_BUILD),
             Some("v36.6.2")
         );
-        assert_eq!(patch_label_for_build(POST_36_6_3_PREVIEW_BUILD), None);
+        assert_eq!(
+            historical_patch_label_for_build(POST_36_6_3_PREVIEW_BUILD),
+            Some("v36.6.3")
+        );
+        assert_eq!(historical_patch_label_for_build(PATCH_37_2_BUILD), None);
+        assert_eq!(patch_label_for_build(PATCH_37_2_BUILD), Some("v37.2"));
     }
 
     #[test]

@@ -825,6 +825,7 @@ impl RightRailState {
         let pop_w = 168.0_f32;
         let pop_x = (rail_rect.left() - pop_w - 4.0).max(8.0) + slide_x;
         let pop_y = rail_rect.top() + LIVE_STRIP_H + 4.0;
+        let max_inner_h = (ctx.content_rect().bottom() - pop_y - 20.0).max(160.0);
 
         let area = egui::Area::new(Id::new("hdt_filter_popover"))
             .order(Order::Foreground)
@@ -838,101 +839,191 @@ impl RightRailState {
                     .inner_margin(egui::Margin::symmetric(8, 8))
                     .show(ui, |ui| {
                         ui.set_width(pop_w - 16.0);
-                        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("hdt_filter_popover_scroll")
+                            .max_height(max_inner_h)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_width(pop_w - 16.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
 
-                        // Card Types header
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(t("CARD TYPES", "ТИПЫ КАРТ"))
-                                    .font(sans_bold(10.0))
-                                    .color(TEXT_MUTED),
-                            );
-                        });
-                        ui.add_space(2.0);
+                                // Card Types header
+                                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                                    ui.label(
+                                        egui::RichText::new(t("CARD TYPES", "ТИПЫ КАРТ"))
+                                            .font(sans_bold(10.0))
+                                            .color(TEXT_MUTED),
+                                    );
+                                });
+                                ui.add_space(2.0);
 
-                        // 3-column grid of TribeIcons (filtered to active lobby tribes, or all 11 when empty)
-                        let col_w = (pop_w - 16.0 - 8.0) / 3.0;
-                        let cell_h = 44.0_f32;
-                        let grid = CardTypeFilter::grid_for_lobby(&state.active_tribes);
+                                // 3-column grid of TribeIcons (filtered to active lobby tribes, or all 11 when empty)
+                                let col_w = (pop_w - 16.0 - 8.0) / 3.0;
+                                let cell_h = 44.0_f32;
+                                let grid = CardTypeFilter::grid_for_lobby(&state.active_tribes);
 
-                        for row in grid.chunks(3) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                for &ct in row {
-                                    let (cell_r, resp) = ui.allocate_exact_size(
-                                        Vec2::new(col_w, cell_h),
+                                for row in grid.chunks(3) {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        for &ct in row {
+                                            let (cell_r, resp) = ui.allocate_exact_size(
+                                                Vec2::new(col_w, cell_h),
+                                                Sense::click(),
+                                            );
+                                            let selected = self.selected_type == Some(ct);
+                                            let is_lobby_active = state.active_tribes.is_empty()
+                                                || matches!(
+                                                    ct,
+                                                    CardTypeFilter::All
+                                                        | CardTypeFilter::Neutral
+                                                        | CardTypeFilter::Spells
+                                                )
+                                                || state.active_tribes.contains(&ct);
+
+                                            let p = ui.painter();
+                                            let bg = if selected {
+                                                EMBER_FILL_OPAQUE
+                                            } else if resp.hovered() {
+                                                BUTTON_HOVER_BG
+                                            } else {
+                                                BUTTON_BG
+                                            };
+                                            p.rect_filled(cell_r, CornerRadius::ZERO, bg);
+                                            p.rect_stroke(
+                                                cell_r,
+                                                CornerRadius::ZERO,
+                                                Stroke::new(
+                                                    1.0,
+                                                    if selected {
+                                                        EMBER_ACCENT
+                                                    } else if resp.hovered() {
+                                                        TEXT_MUTED
+                                                    } else {
+                                                        ROW_SEP
+                                                    },
+                                                ),
+                                                StrokeKind::Inside,
+                                            );
+
+                                            let icon_r = Rect::from_center_size(
+                                                Pos2::new(cell_r.center().x, cell_r.top() + 16.0),
+                                                Vec2::splat(24.0),
+                                            );
+                                            let tint = if selected || resp.hovered() {
+                                                Color32::WHITE
+                                            } else if is_lobby_active {
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 165)
+                                            } else {
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 70)
+                                            };
+                                            paint_tribe_badge(p, icon_r, ct, assets, tint);
+                                            p.text(
+                                                Pos2::new(cell_r.center().x, cell_r.bottom() - 7.5),
+                                                Align2::CENTER_CENTER,
+                                                ct.label(),
+                                                sans_bold(6.8),
+                                                if selected { EMBER_ACCENT } else { TEXT_MUTED },
+                                            );
+
+                                            if resp.clicked() {
+                                                if self.selected_type == Some(ct) {
+                                                    self.selected_type = None;
+                                                    self.spells_mode = false;
+                                                    if self.selected_tier.is_none()
+                                                        && !self.has_active_filter()
+                                                    {
+                                                        self.collapse_live_library();
+                                                    }
+                                                } else {
+                                                    self.selected_type = Some(ct);
+                                                    self.spells_mode = ct == CardTypeFilter::Spells;
+                                                    // Selecting a Tribe clears Tier & Mechanic so filters never lock each other
+                                                    self.selected_tier = None;
+                                                    self.selected_mechanic = None;
+                                                    if self.collapsed {
+                                                        self.collapsed = false;
+                                                        self.opened_at = Some(Instant::now());
+                                                    }
+                                                }
+                                            }
+                                            resp.on_hover_cursor(CursorIcon::PointingHand);
+                                        }
+                                    });
+                                }
+
+                                ui.add_space(4.0);
+                                let (sep, _) = ui.allocate_exact_size(
+                                    Vec2::new(pop_w - 16.0, 1.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().line_segment(
+                                    [sep.left_center(), sep.right_center()],
+                                    Stroke::new(1.0, ROW_SEP),
+                                );
+                                ui.add_space(3.0);
+
+                                // Mechanics header
+                                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                                    ui.label(
+                                        egui::RichText::new(t("MECHANICS", "МЕХАНИКИ"))
+                                            .font(sans_bold(10.0))
+                                            .color(TEXT_MUTED),
+                                    );
+                                });
+                                ui.add_space(2.0);
+
+                                // Vertical stack of compact mechanic filter buttons
+                                for &mech in MECHANIC_FILTERS {
+                                    let active = self.selected_mechanic == Some(mech);
+                                    let (br, resp) = ui.allocate_exact_size(
+                                        Vec2::new(pop_w - 16.0, 22.0),
                                         Sense::click(),
                                     );
-                                    let selected = self.selected_type == Some(ct);
-                                    let is_lobby_active = state.active_tribes.is_empty()
-                                        || matches!(
-                                            ct,
-                                            CardTypeFilter::All
-                                                | CardTypeFilter::Neutral
-                                                | CardTypeFilter::Spells
-                                        )
-                                        || state.active_tribes.contains(&ct);
-
                                     let p = ui.painter();
-                                    let bg = if selected {
+                                    let fill = if active {
                                         EMBER_FILL_OPAQUE
                                     } else if resp.hovered() {
                                         BUTTON_HOVER_BG
                                     } else {
                                         BUTTON_BG
                                     };
-                                    p.rect_filled(cell_r, CornerRadius::ZERO, bg);
+                                    p.rect_filled(br, CornerRadius::ZERO, fill);
                                     p.rect_stroke(
-                                        cell_r,
+                                        br,
                                         CornerRadius::ZERO,
                                         Stroke::new(
                                             1.0,
-                                            if selected {
-                                                EMBER_ACCENT
-                                            } else if resp.hovered() {
-                                                TEXT_MUTED
-                                            } else {
-                                                ROW_SEP
-                                            },
+                                            if active { EMBER_ACCENT } else { ROW_SEP },
                                         ),
                                         StrokeKind::Inside,
                                     );
-
+                                    let icon_col = if active { EMBER_ACCENT } else { TEXT_MUTED };
                                     let icon_r = Rect::from_center_size(
-                                        Pos2::new(cell_r.center().x, cell_r.top() + 16.0),
-                                        Vec2::splat(24.0),
+                                        Pos2::new(br.left() + 14.0, br.center().y),
+                                        Vec2::splat(10.0),
                                     );
-                                    let tint = if selected || resp.hovered() {
-                                        Color32::WHITE
-                                    } else if is_lobby_active {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 165)
-                                    } else {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 70)
-                                    };
-                                    paint_tribe_badge(p, icon_r, ct, assets, tint);
+                                    paint_mechanic_icon(p, icon_r, mech, icon_col);
                                     p.text(
-                                        Pos2::new(cell_r.center().x, cell_r.bottom() - 7.5),
-                                        Align2::CENTER_CENTER,
-                                        ct.label(),
-                                        sans_bold(6.8),
-                                        if selected { EMBER_ACCENT } else { TEXT_MUTED },
+                                        Pos2::new(br.left() + 26.0, br.center().y),
+                                        Align2::LEFT_CENTER,
+                                        mechanic_filter_label(mech),
+                                        sans_bold(10.5),
+                                        if active { EMBER_ACCENT } else { TEXT_LIGHT },
                                     );
-
                                     if resp.clicked() {
-                                        if self.selected_type == Some(ct) {
-                                            self.selected_type = None;
-                                            self.spells_mode = false;
+                                        if active {
+                                            self.selected_mechanic = None;
                                             if self.selected_tier.is_none()
                                                 && !self.has_active_filter()
                                             {
                                                 self.collapse_live_library();
                                             }
                                         } else {
-                                            self.selected_type = Some(ct);
-                                            self.spells_mode = ct == CardTypeFilter::Spells;
-                                            // Selecting a Tribe clears Tier & Mechanic so filters never lock each other
+                                            self.selected_mechanic = Some(mech);
+                                            // Selecting a Mechanic clears Tier & Tribe so all cards with that keyword appear
                                             self.selected_tier = None;
-                                            self.selected_mechanic = None;
+                                            self.selected_type = None;
+                                            self.spells_mode = false;
                                             if self.collapsed {
                                                 self.collapsed = false;
                                                 self.opened_at = Some(Instant::now());
@@ -942,80 +1033,6 @@ impl RightRailState {
                                     resp.on_hover_cursor(CursorIcon::PointingHand);
                                 }
                             });
-                        }
-
-                        ui.add_space(4.0);
-                        let (sep, _) =
-                            ui.allocate_exact_size(Vec2::new(pop_w - 16.0, 1.0), Sense::hover());
-                        ui.painter().line_segment(
-                            [sep.left_center(), sep.right_center()],
-                            Stroke::new(1.0, ROW_SEP),
-                        );
-                        ui.add_space(3.0);
-
-                        // Mechanics header
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(t("MECHANICS", "МЕХАНИКИ"))
-                                    .font(sans_bold(10.0))
-                                    .color(TEXT_MUTED),
-                            );
-                        });
-                        ui.add_space(2.0);
-
-                        // Vertical stack of compact mechanic filter buttons
-                        for &mech in MECHANIC_FILTERS {
-                            let active = self.selected_mechanic == Some(mech);
-                            let (br, resp) = ui
-                                .allocate_exact_size(Vec2::new(pop_w - 16.0, 22.0), Sense::click());
-                            let p = ui.painter();
-                            let fill = if active {
-                                EMBER_FILL_OPAQUE
-                            } else if resp.hovered() {
-                                BUTTON_HOVER_BG
-                            } else {
-                                BUTTON_BG
-                            };
-                            p.rect_filled(br, CornerRadius::ZERO, fill);
-                            p.rect_stroke(
-                                br,
-                                CornerRadius::ZERO,
-                                Stroke::new(1.0, if active { EMBER_ACCENT } else { ROW_SEP }),
-                                StrokeKind::Inside,
-                            );
-                            let icon_col = if active { EMBER_ACCENT } else { TEXT_MUTED };
-                            let icon_r = Rect::from_center_size(
-                                Pos2::new(br.left() + 14.0, br.center().y),
-                                Vec2::splat(10.0),
-                            );
-                            paint_mechanic_icon(p, icon_r, mech, icon_col);
-                            p.text(
-                                Pos2::new(br.left() + 26.0, br.center().y),
-                                Align2::LEFT_CENTER,
-                                mechanic_filter_label(mech),
-                                sans_bold(10.5),
-                                if active { EMBER_ACCENT } else { TEXT_LIGHT },
-                            );
-                            if resp.clicked() {
-                                if active {
-                                    self.selected_mechanic = None;
-                                    if self.selected_tier.is_none() && !self.has_active_filter() {
-                                        self.collapse_live_library();
-                                    }
-                                } else {
-                                    self.selected_mechanic = Some(mech);
-                                    // Selecting a Mechanic clears Tier & Tribe so all cards with that keyword appear
-                                    self.selected_tier = None;
-                                    self.selected_type = None;
-                                    self.spells_mode = false;
-                                    if self.collapsed {
-                                        self.collapsed = false;
-                                        self.opened_at = Some(Instant::now());
-                                    }
-                                }
-                            }
-                            resp.on_hover_cursor(CursorIcon::PointingHand);
-                        }
                     });
             });
         hit_regions.push(area.response.rect);
@@ -2009,6 +2026,42 @@ fn paint_mechanic_icon(painter: &egui::Painter, rect: Rect, mech: &str, color: C
             painter.circle_stroke(c, r * 0.85, stroke);
             painter.line_segment([c, c + Vec2::new(0.0, -r * 0.55)], stroke);
             painter.line_segment([c, c + Vec2::new(r * 0.5, r * 0.15)], stroke);
+        }
+        "Resilient" => {
+            // Reinforced shield with inner core
+            let outer = vec![
+                c + Vec2::new(-r * 0.85, -r * 0.85),
+                c + Vec2::new(r * 0.85, -r * 0.85),
+                c + Vec2::new(r * 0.85, r * 0.15),
+                c + Vec2::new(0.0, r),
+                c + Vec2::new(-r * 0.85, r * 0.15),
+            ];
+            painter.add(egui::Shape::closed_line(outer, stroke));
+            painter.line_segment(
+                [c + Vec2::new(0.0, -r * 0.45), c + Vec2::new(0.0, r * 0.5)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + Vec2::new(-r * 0.45, 0.0), c + Vec2::new(r * 0.45, 0.0)],
+                stroke,
+            );
+        }
+        "Mission" => {
+            // Target / bullseye crosshair
+            painter.circle_stroke(c, r * 0.82, stroke);
+            painter.circle_filled(c, (r * 0.28).max(1.2), color);
+        }
+        "Activate" => {
+            // Crisp lightning bolt trigger
+            let bolt = vec![
+                c + Vec2::new(r * 0.18, -r * 0.95),
+                c + Vec2::new(-r * 0.55, r * 0.08),
+                c + Vec2::new(r * 0.05, r * 0.08),
+                c + Vec2::new(-r * 0.18, r * 0.95),
+                c + Vec2::new(r * 0.55, -r * 0.08),
+                c + Vec2::new(-r * 0.05, -r * 0.08),
+            ];
+            painter.add(egui::Shape::closed_line(bolt, stroke));
         }
         _ => {
             // Start Of Combat: crossed blades
@@ -3126,12 +3179,12 @@ mod tests {
             "rail viewport must defer filter popover when defer_popovers is true"
         );
 
-        // Separate 198x524 deferred popover viewport renders CARD TYPES cleanly.
+        // Separate 198x624 deferred popover viewport renders CARD TYPES and all 11 mechanics cleanly.
         let pop_local_game = full_game_rect.translate(-Vec2::new(1920.0 - 220.0 - 198.0, 36.0));
         let run_popover = |r: &mut RightRailState| {
             ctx.run(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(198.0, 524.0))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(198.0, 624.0))),
                     ..Default::default()
                 },
                 |c| {
@@ -3155,6 +3208,15 @@ mod tests {
                 .any(|cs| matches!(&cs.shape, Shape::Text(ts) if ts.galley.text() == "CARD TYPES")),
             "deferred popover viewport should render CARD TYPES cleanly"
         );
+        let activate_shape = pop_out
+            .shapes
+            .iter()
+            .find(|cs| matches!(&cs.shape, Shape::Text(ts) if ts.galley.text() == "Activate"))
+            .expect("deferred popover viewport should render bottom Activate mechanic");
+        assert!(
+            activate_shape.shape.visual_bounding_rect().bottom() <= 624.0,
+            "Activate mechanic should not be clipped by popover viewport bottom"
+        );
     }
 
     #[test]
@@ -3172,7 +3234,7 @@ mod tests {
         let run_popover = |r: &mut RightRailState, events: Vec<egui::Event>| {
             ctx.run(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(198.0, 524.0))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(198.0, 624.0))),
                     events,
                     ..Default::default()
                 },

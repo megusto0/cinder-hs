@@ -9567,6 +9567,7 @@ mod tests {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         };
 
         let mut lf = LiveFriendlyState {
@@ -9702,6 +9703,7 @@ mod tests {
                 active_tribes: Vec::new(),
                 tier7_active: false,
                 visual_phase: None,
+                game_seed: None,
             };
             let lf = LiveFriendlyState {
                 seat: 1,

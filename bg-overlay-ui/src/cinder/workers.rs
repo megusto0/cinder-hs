@@ -2904,8 +2904,12 @@ fn enqueue_post_match_audit(
     if rounds.is_empty() {
         return;
     }
-    let session = session_key_for_log(log_path);
-    let match_key = normalize_match_key(&session, snapshot.match_number);
+    let (session, match_num) = db
+        .match_session_and_number(db_match_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| (session_key_for_log(log_path), snapshot.match_number));
+    let match_key = normalize_match_key(&session, match_num);
     let _ = audit_tx.send(AuditJob {
         db_match_id,
         match_key,

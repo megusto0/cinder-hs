@@ -20,6 +20,7 @@ fn main() {
     } else {
         bg_card_db::decode(&raw).unwrap()
     };
+    let verbose_all = env::var("ROUND").ok().as_deref() == Some("all");
     let verbose: Option<u32> = env::var("ROUND").ok().and_then(|round| round.parse().ok());
     for path in args {
         let log = BufReader::new(File::open(&path).unwrap());
@@ -45,7 +46,7 @@ fn main() {
                             fight.observed_damage,
                             estimate.unsupported_effects.len()
                         );
-                        if verbose == Some(fight.round) {
+                        if verbose_all || verbose == Some(fight.round) {
                             for effect in &estimate.unsupported_effects {
                                 println!("    {}", effect.describe());
                             }

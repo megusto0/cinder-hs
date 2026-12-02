@@ -1100,7 +1100,11 @@ pub fn empty_overlay_state() -> OverlayState {
 pub fn is_placeholder_modifier(card_id: &str) -> bool {
     matches!(
         card_id,
-        "BG30_Trinket_1st" | "BG30_Trinket_2nd" | "BG30_Trinket_1st_t" | "BG30_Trinket_2nd_t"
+        "BG30_Trinket_1st"
+            | "BG30_Trinket_2nd"
+            | "BG30_Trinket_1st_t"
+            | "BG30_Trinket_2nd_t"
+            | "BG_OldGod"
     )
 }
 

@@ -2897,6 +2897,160 @@ BLOCK_END";
             est.unsupported_effects
         );
     }
+
+    #[test]
+    fn observed_partials_cunning_peggy_hummingbird_and_enchanted_sentinel_resolve() {
+        let mut cards = demo_cards();
+        let mk_card =
+            |id: &str, dbf_id: u32, name: &str, races: Vec<String>, mechanics: Vec<String>| {
+                bg_card_db::Card {
+                    id: id.into(),
+                    dbf_id,
+                    name: name.into(),
+                    kind: "MINION".into(),
+                    tier: Some(4),
+                    attack: Some(4),
+                    health: Some(4),
+                    cost: None,
+                    pool_minion: false,
+                    pool_spell: false,
+                    duos_exclusive: false,
+                    buddy: false,
+                    hero_dbf_id: None,
+                    normal_dbf_id: None,
+                    golden_dbf_id: None,
+                    races,
+                    mechanics,
+                }
+            };
+        cards.push(mk_card(
+            "BG37_321",
+            136_106,
+            "Cunning Chameleon",
+            vec!["BEAST".into()],
+            vec![],
+        ));
+        cards.push(mk_card(
+            "BG37_326",
+            136_125,
+            "Flying Monkey",
+            vec!["BEAST".into()],
+            vec!["DEATHRATTLE".into()],
+        ));
+        cards.push(mk_card(
+            "BG36_731",
+            132_899,
+            "Imp-lusionist",
+            vec!["DEMON".into()],
+            vec!["DEATHRATTLE".into()],
+        ));
+        cards.push(mk_card(
+            "BG25_032",
+            97_535,
+            "Peggy Sturdybone",
+            vec!["PIRATE".into()],
+            vec!["TRIGGER_VISUAL".into()],
+        ));
+        cards.push(mk_card(
+            "BGS_071",
+            60_261,
+            "Deflect-o-Bot",
+            vec!["MECHANICAL".into()],
+            vec!["DIVINE_SHIELD".into(), "TRIGGER_VISUAL".into()],
+        ));
+        cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let cunning_monkey =
+            entity_with_tags(501, "BG37_321e", &[("TAG_SCRIPT_DATA_NUM_2", "136125")]);
+        let cunning_imp =
+            entity_with_tags(502, "BG37_321e", &[("TAG_SCRIPT_DATA_NUM_2", "132899")]);
+        let sentinel_ench = entity_with_tags(
+            503,
+            "BG35_341e",
+            &[
+                ("TAG_SCRIPT_DATA_NUM_1", "1"),
+                ("TAG_SCRIPT_DATA_NUM_2", "1"),
+            ],
+        );
+        let hummingbird_pe = entity_with_tags(504, "BG26_805pe", &[("TAG_SCRIPT_DATA_NUM_1", "2")]);
+
+        let mut fight = known_demo_fight();
+        fight.friendly = vec![
+            bg_state_engine::Minion {
+                entity_id: 10,
+                card_id: Some("BG37_321".into()),
+                position: 1,
+                attack: Some(6),
+                health: Some(6),
+                keywords: vec!["DEATHRATTLE".into()],
+                golden: Some(false),
+                tavern_tier: Some(4),
+                enchantments: vec![cunning_monkey.clone(), cunning_imp.clone()],
+            },
+            bg_state_engine::Minion {
+                entity_id: 11,
+                card_id: Some("BG25_032".into()),
+                position: 2,
+                attack: Some(4),
+                health: Some(4),
+                keywords: vec![],
+                golden: Some(false),
+                tavern_tier: Some(4),
+                enchantments: Vec::new(),
+            },
+        ];
+        fight.opposing = vec![bg_state_engine::Minion {
+            entity_id: 20,
+            card_id: Some("BGS_071".into()),
+            position: 1,
+            attack: Some(6),
+            health: Some(4),
+            keywords: vec!["DIVINE_SHIELD".into(), "AURA".into()],
+            golden: Some(false),
+            tavern_tier: Some(3),
+            enchantments: vec![sentinel_ench.clone()],
+        }];
+        if let Some(snap) = fight.snapshot.as_mut() {
+            let s = Arc::make_mut(snap);
+            s.friendly.minions = vec![
+                bg_state_engine::EntityState {
+                    entity_id: 10,
+                    card_id: Some("BG37_321".into()),
+                    enchantments: vec![cunning_monkey, cunning_imp],
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 11,
+                    card_id: Some("BG25_032".into()),
+                    ..Default::default()
+                },
+            ];
+            s.opposing.minions = vec![bg_state_engine::EntityState {
+                entity_id: 20,
+                card_id: Some("BGS_071".into()),
+                enchantments: vec![sentinel_ench],
+                ..Default::default()
+            }];
+            s.opposing.player = Some(bg_state_engine::EntityState {
+                entity_id: 2,
+                enchantments: vec![hummingbird_pe],
+                ..Default::default()
+            });
+        }
+
+        let scenario =
+            scenario_from_combat(&fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert_eq!(scenario.friendly.minions[0].extra_deathrattles.len(), 2);
+        assert_eq!(scenario.opponent.beast_aura, (2, 0));
+        assert_eq!(scenario.opponent.minions[0].tavern_spell_aura, (1, 1));
+
+        let est = super::estimate(&fight, &cards, Settings::default()).unwrap();
+        assert!(
+            est.unsupported_effects.is_empty(),
+            "expected zero partials for Cunning/Peggy/HummingBird/EnchantedSentinel, got: {:?}",
+            est.unsupported_effects
+        );
+    }
 }
 
 #[test]
@@ -3081,7 +3235,13 @@ fn goldrinn_blessing_aura_and_patch_37_2_diremuck_extract_cleanly() {
 
 #[test]
 fn timewarped_sweep_cards_decode_and_clear_partial_warnings() {
-    let cases: &[(&str, &[&str], &[&str], &[(&str, &str)])] = &[
+    type TimewarpedCase<'a> = (
+        &'a str,
+        &'a [&'a str],
+        &'a [&'a str],
+        &'a [(&'a str, &'a str)],
+    );
+    let cases: &[TimewarpedCase<'_>] = &[
         ("BG34_Giant_590", &["DEATHRATTLE"], &["DEATHRATTLE"], &[]), // Timewarped Festergut
         (
             "BG34_PreMadeChamp_004",

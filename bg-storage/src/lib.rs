@@ -401,6 +401,7 @@ impl Store {
             transaction.execute_batch("PRAGMA user_version = 7;")?;
         }
         v7::ensure_round_hero_power_columns(&transaction)?;
+        v7::ensure_game_seed_column(&transaction)?;
         transaction.commit()?;
         Ok(Self { connection })
     }
@@ -446,6 +447,18 @@ impl Store {
             .context("lookup completed match")
     }
 
+    /// Returns the canonical `(session, match_number)` for a stored match id.
+    pub fn match_session_and_number(&self, match_id: i64) -> Result<Option<(String, u32)>> {
+        self.connection
+            .query_row(
+                "SELECT session, match_number FROM matches WHERE id = ?1",
+                params![match_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .context("lookup match session and number")
+    }
+
     fn upsert_snapshot_v7(
         &self,
         source: &Path,
@@ -460,60 +473,162 @@ impl Store {
         let active_tribes_json = serde_json::to_string(&snapshot.active_tribes)?;
 
         let tx = self.connection.unchecked_transaction()?;
-        let prev_in_progress_v7: bool = tx
+        let direct_row: Option<(i64, bool)> = tx
             .query_row(
-                "SELECT placement IS NULL AND v7 = 1 FROM matches WHERE session = ?1 AND match_number = ?2",
+                "SELECT id, (placement IS NULL AND v7 = 1) FROM matches WHERE session = ?1 AND match_number = ?2",
                 params![session, snapshot.match_number],
-                |row| row.get::<_, bool>(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        struct ReconnectTarget {
+            id: i64,
+            duration_secs: Option<u32>,
+            friendly_mods_json: Option<String>,
+            active_tribes_json: Option<String>,
+        }
+
+        // Cross-restart reconnect detection: if `(session, match_number)` is brand-new, check if
+        // an earlier session already stored the same Battlegrounds lobby (`game_seed`) and merge
+        // the reconnected rounds/placement/duration into that original match instead of duplicating.
+        let reconnect_target: Option<ReconnectTarget> = if direct_row.is_none()
+            && let Some(seed) = snapshot.game_seed
+        {
+            tx.query_row(
+                "SELECT id, duration_secs, friendly_mods_json, active_tribes_json
+                 FROM matches
+                 WHERE game_seed = ?1
+                   AND mode = ?2
+                   AND (hero_card IS NULL OR ?3 IS NULL OR hero_card = ?3)
+                 ORDER BY id DESC
+                 LIMIT 1",
+                params![seed, snapshot.mode, snapshot.local_hero],
+                |row| {
+                    Ok(ReconnectTarget {
+                        id: row.get(0)?,
+                        duration_secs: row.get(1)?,
+                        friendly_mods_json: row.get(2)?,
+                        active_tribes_json: row.get(3)?,
+                    })
+                },
             )
             .optional()?
-            .unwrap_or(false);
-        tx.execute(
-            "
-            INSERT INTO matches (
-                session, match_number, mode, rounds, hero_card, placement,
-                hs_build, season_tag, active_mechanic, snapshot,
-                duration_secs, final_board_json, friendly_mods_json, active_tribes_json, v7
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?11, ?12, ?13, 1)
-            ON CONFLICT (session, match_number) DO UPDATE SET
-                mode = excluded.mode,
-                rounds = excluded.rounds,
-                hero_card = excluded.hero_card,
-                placement = excluded.placement,
-                hs_build = excluded.hs_build,
-                season_tag = excluded.season_tag,
-                active_mechanic = excluded.active_mechanic,
-                snapshot = '',
-                duration_secs = excluded.duration_secs,
-                final_board_json = excluded.final_board_json,
-                friendly_mods_json = excluded.friendly_mods_json,
-                active_tribes_json = excluded.active_tribes_json,
-                v7 = 1
-            ",
-            params![
-                session,
-                snapshot.match_number,
-                snapshot.mode,
-                snapshot.round,
-                snapshot.local_hero,
-                snapshot.observed_placement,
-                snapshot.hs_build,
-                snapshot.season_tag,
-                snapshot.active_mechanic,
-                duration_secs,
-                final_board_json,
-                friendly_mods_json,
-                active_tribes_json,
-            ],
-        )?;
-        let match_id: i64 = tx.query_row(
-            "SELECT id FROM matches WHERE session = ?1 AND match_number = ?2",
-            params![session, snapshot.match_number],
-            |row| row.get(0),
-        )?;
+        } else {
+            None
+        };
 
-        if full_save && !prev_in_progress_v7 {
+        let (match_id, prev_in_progress_v7, merged_reconnect) = if let Some(ReconnectTarget {
+            id: existing_id,
+            duration_secs: existing_dur,
+            friendly_mods_json: existing_mods_json,
+            active_tribes_json: existing_tribes_json,
+        }) = reconnect_target
+        {
+            let mut merged_mods: Vec<String> = existing_mods_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            for m in &friendly_mods {
+                if !merged_mods.contains(m) {
+                    merged_mods.push(m.clone());
+                }
+            }
+            let merged_mods_json = serde_json::to_string(&merged_mods)?;
+
+            let mut merged_tribes: Vec<String> = existing_tribes_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            for tr in &snapshot.active_tribes {
+                if !merged_tribes.contains(tr) {
+                    merged_tribes.push(tr.clone());
+                }
+            }
+            let merged_tribes_json = serde_json::to_string(&merged_tribes)?;
+
+            let merged_duration =
+                v7::estimate_merged_duration_secs(&tx, existing_id, existing_dur, snapshot);
+            tx.execute(
+                "UPDATE matches SET
+                        rounds = MAX(rounds, ?2),
+                        hero_card = COALESCE(?3, hero_card),
+                        placement = COALESCE(?4, placement),
+                        hs_build = MAX(hs_build, ?5),
+                        season_tag = CASE WHEN ?6 != '' THEN ?6 ELSE season_tag END,
+                        active_mechanic = CASE WHEN ?7 != '' THEN ?7 ELSE active_mechanic END,
+                        duration_secs = ?8,
+                        final_board_json = CASE WHEN ?9 != '[]' THEN ?9 ELSE final_board_json END,
+                        friendly_mods_json = ?10,
+                        active_tribes_json = ?11,
+                        v7 = 1
+                     WHERE id = ?1",
+                params![
+                    existing_id,
+                    snapshot.round,
+                    snapshot.local_hero,
+                    snapshot.observed_placement,
+                    snapshot.hs_build,
+                    snapshot.season_tag,
+                    snapshot.active_mechanic,
+                    merged_duration,
+                    final_board_json,
+                    merged_mods_json,
+                    merged_tribes_json,
+                ],
+            )?;
+            (existing_id, true, true)
+        } else {
+            let prev_in_progress_v7 = direct_row.is_some_and(|(_, in_prog)| in_prog);
+            tx.execute(
+                    "
+                    INSERT INTO matches (
+                        session, match_number, mode, rounds, hero_card, placement,
+                        hs_build, season_tag, active_mechanic, snapshot,
+                        duration_secs, final_board_json, friendly_mods_json, active_tribes_json, v7, game_seed
+                    )
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?11, ?12, ?13, 1, ?14)
+                    ON CONFLICT (session, match_number) DO UPDATE SET
+                        mode = excluded.mode,
+                        rounds = excluded.rounds,
+                        hero_card = excluded.hero_card,
+                        placement = excluded.placement,
+                        hs_build = excluded.hs_build,
+                        season_tag = excluded.season_tag,
+                        active_mechanic = excluded.active_mechanic,
+                        snapshot = '',
+                        duration_secs = excluded.duration_secs,
+                        final_board_json = excluded.final_board_json,
+                        friendly_mods_json = excluded.friendly_mods_json,
+                        active_tribes_json = excluded.active_tribes_json,
+                        v7 = 1,
+                        game_seed = COALESCE(excluded.game_seed, matches.game_seed)
+                    ",
+                    params![
+                        session,
+                        snapshot.match_number,
+                        snapshot.mode,
+                        snapshot.round,
+                        snapshot.local_hero,
+                        snapshot.observed_placement,
+                        snapshot.hs_build,
+                        snapshot.season_tag,
+                        snapshot.active_mechanic,
+                        duration_secs,
+                        final_board_json,
+                        friendly_mods_json,
+                        active_tribes_json,
+                        snapshot.game_seed,
+                    ],
+                )?;
+            let match_id: i64 = tx.query_row(
+                "SELECT id FROM matches WHERE session = ?1 AND match_number = ?2",
+                params![session, snapshot.match_number],
+                |row| row.get(0),
+            )?;
+            (match_id, prev_in_progress_v7, false)
+        };
+
+        if full_save && !prev_in_progress_v7 && !merged_reconnect {
             for fight in &snapshot.fights {
                 v7::upsert_round_row_and_combat(&tx, match_id, fight)?;
             }
@@ -548,52 +663,119 @@ impl Store {
                     v7::upsert_round_row_and_combat(&tx, match_id, fight)?;
                 }
             }
-            if full_save {
+            if merged_reconnect {
+                v7::merge_match_doc(&tx, match_id, snapshot)?;
+            } else if full_save {
                 v7::upsert_match_doc(&tx, match_id, snapshot)?;
             }
         }
 
-        tx.execute(
-            "DELETE FROM match_decisions WHERE match_id = ?1",
-            params![match_id],
-        )?;
-        for decision in &snapshot.decisions {
-            let offered_json = serde_json::to_string(&decision.offered)?;
-            let chosen_json = serde_json::to_string(&decision.chosen)?;
+        if merged_reconnect {
+            for decision in &snapshot.decisions {
+                let offered_json = serde_json::to_string(&decision.offered)?;
+                let chosen_json = serde_json::to_string(&decision.chosen)?;
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(
+                            SELECT 1 FROM match_decisions
+                            WHERE match_id = ?1 AND turn = ?2 AND kind = ?3 AND chosen_json = ?4
+                        )",
+                        params![
+                            match_id,
+                            decision.turn,
+                            decision.kind.as_db_str().as_ref(),
+                            chosen_json,
+                        ],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or(false);
+                if !exists {
+                    tx.execute(
+                        "INSERT INTO match_decisions (match_id, turn, kind, currency, offered_json, chosen_json)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            match_id,
+                            decision.turn,
+                            decision.kind.as_db_str().as_ref(),
+                            decision.currency.as_db_str(),
+                            offered_json,
+                            chosen_json,
+                        ],
+                    )?;
+                }
+            }
+            for modifier in &snapshot.modifiers {
+                let side = match modifier.side {
+                    CombatSide::Friendly => "friendly",
+                    CombatSide::Opposing => "opposing",
+                };
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(
+                            SELECT 1 FROM match_modifiers
+                            WHERE match_id = ?1 AND side = ?2 AND kind = ?3 AND card_id = ?4
+                        )",
+                        params![match_id, side, modifier.kind.as_db_str(), modifier.card_id],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or(false);
+                if !exists {
+                    tx.execute(
+                        "INSERT INTO match_modifiers (match_id, side, kind, card_id, acquired_turn)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            match_id,
+                            side,
+                            modifier.kind.as_db_str(),
+                            modifier.card_id,
+                            modifier.acquired_turn,
+                        ],
+                    )?;
+                }
+            }
+        } else {
             tx.execute(
-                "INSERT INTO match_decisions (match_id, turn, kind, currency, offered_json, chosen_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    match_id,
-                    decision.turn,
-                    decision.kind.as_db_str().as_ref(),
-                    decision.currency.as_db_str(),
-                    offered_json,
-                    chosen_json,
-                ],
+                "DELETE FROM match_decisions WHERE match_id = ?1",
+                params![match_id],
             )?;
-        }
+            for decision in &snapshot.decisions {
+                let offered_json = serde_json::to_string(&decision.offered)?;
+                let chosen_json = serde_json::to_string(&decision.chosen)?;
+                tx.execute(
+                    "INSERT INTO match_decisions (match_id, turn, kind, currency, offered_json, chosen_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        match_id,
+                        decision.turn,
+                        decision.kind.as_db_str().as_ref(),
+                        decision.currency.as_db_str(),
+                        offered_json,
+                        chosen_json,
+                    ],
+                )?;
+            }
 
-        tx.execute(
-            "DELETE FROM match_modifiers WHERE match_id = ?1",
-            params![match_id],
-        )?;
-        for modifier in &snapshot.modifiers {
-            let side = match modifier.side {
-                CombatSide::Friendly => "friendly",
-                CombatSide::Opposing => "opposing",
-            };
             tx.execute(
-                "INSERT INTO match_modifiers (match_id, side, kind, card_id, acquired_turn)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    match_id,
-                    side,
-                    modifier.kind.as_db_str(),
-                    modifier.card_id,
-                    modifier.acquired_turn,
-                ],
+                "DELETE FROM match_modifiers WHERE match_id = ?1",
+                params![match_id],
             )?;
+            for modifier in &snapshot.modifiers {
+                let side = match modifier.side {
+                    CombatSide::Friendly => "friendly",
+                    CombatSide::Opposing => "opposing",
+                };
+                tx.execute(
+                    "INSERT INTO match_modifiers (match_id, side, kind, card_id, acquired_turn)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        match_id,
+                        side,
+                        modifier.kind.as_db_str(),
+                        modifier.card_id,
+                        modifier.acquired_turn,
+                    ],
+                )?;
+            }
         }
 
         v7::recompute_match_rollups(&tx, match_id)?;
@@ -1345,6 +1527,7 @@ mod tests {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         };
 
         let log_path = PathBuf::from("Hearthstone_2026_11_25/Power.log");
@@ -1445,6 +1628,7 @@ mod tests {
             active_tribes: vec!["BEAST".into(), "DEMON".into()],
             tier7_active: true,
             visual_phase: None,
+            game_seed: None,
         };
 
         let log_path = PathBuf::from("Hearthstone_2026_11_25/Power.log");
@@ -1587,6 +1771,7 @@ mod tests {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         };
 
         let log_path = PathBuf::from("Hearthstone_2026_11_26/Power.log");
@@ -1659,6 +1844,7 @@ mod tests {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         };
 
         let log_path = PathBuf::from("Hearthstone_2026_11_26/Power.log");
@@ -1751,6 +1937,7 @@ mod tests {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         };
         let seed_json = serde_json::to_string(&seed_snapshot)?;
 
@@ -1959,6 +2146,7 @@ mod tests {
             active_tribes: Vec::new(),
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         };
 
         let log_path = PathBuf::from(r"C:\HS\Logs\Hearthstone_2026_11_26\Power.log");
@@ -2173,6 +2361,7 @@ mod tests {
             active_tribes: vec!["PIRATE".to_owned(), "DRAGON".to_owned()],
             tier7_active: false,
             visual_phase: None,
+            game_seed: None,
         }
     }
 
@@ -2715,6 +2904,68 @@ mod tests {
                 "BG37_Giant_880",
                 "BG34_Giant_042"
             ]
+        );
+
+        drop(store);
+        let _ = fs::remove_file(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn reconnect_across_log_sessions_merges_by_game_seed() -> Result<()> {
+        let path = temp_db_path("reconnect_game_seed_merge");
+        let store = Store::open(&path)?;
+
+        // Session 1: Akazamzarak plays Rounds 1-2 with a T6 modifier, then disconnects (in-progress).
+        let mut pre_dc = make_test_v7_snapshot(1, 2);
+        pre_dc.phase = Phase::Recruit;
+        pre_dc.observed_placement = None;
+        pre_dc.local_hero = Some("TB_BaconShop_HERO_21".to_owned());
+        pre_dc.game_seed = Some(360_252_357);
+        pre_dc.active_tribes = vec!["PIRATE".to_owned(), "BEAST".to_owned()];
+        pre_dc.modifiers = vec![MatchModifier {
+            side: CombatSide::Friendly,
+            kind: ModifierKind::TimewarpPassive,
+            card_id: "BG34_HeroPowerSpell_009".to_owned(),
+            acquired_turn: 6,
+        }];
+        let src1 = Path::new("Hearthstone_2026_12_02_12_22_12/Power.log");
+        let id1 = store.save_in_progress(src1, &pre_dc)?;
+
+        // Session 2: Client restarted/reconnected mid-game with the SAME game_seed, plays Round 3, finishes #4.
+        let mut post_rc = make_test_v7_snapshot(1, 3);
+        post_rc.fights.retain(|f| f.round == 3);
+        post_rc.phase = Phase::GameOver;
+        post_rc.observed_placement = Some(4);
+        post_rc.local_hero = Some("TB_BaconShop_HERO_21".to_owned());
+        post_rc.game_seed = Some(360_252_357);
+        post_rc.active_tribes = vec!["PIRATE".to_owned(), "UNDEAD".to_owned()];
+        post_rc.modifiers.clear();
+        let src2 = Path::new("Hearthstone_2026_12_02_12_47_03/Power.log");
+        let id2 = store.save(src2, &post_rc)?;
+
+        assert_eq!(
+            id1, id2,
+            "reconnected session must merge into original match id"
+        );
+        let summaries = store.load_summaries()?;
+        assert_eq!(summaries.len(), 1, "must not create a duplicate match row");
+        assert_eq!(summaries[0].observed_placement, Some(4));
+        assert_eq!(summaries[0].rounds, 3);
+        assert_eq!(
+            summaries[0].friendly_mods,
+            vec!["BG34_HeroPowerSpell_009"],
+            "pre-disconnect modifiers must be preserved"
+        );
+        assert!(summaries[0].active_tribes.contains(&"BEAST".to_owned()));
+        assert!(summaries[0].active_tribes.contains(&"UNDEAD".to_owned()));
+
+        let detail = store.load_match_detail(id1)?.expect("merged detail exists");
+        let rounds: Vec<u32> = detail.rounds.iter().map(|r| r.round).collect();
+        assert_eq!(
+            rounds,
+            vec![1, 2, 3],
+            "all pre- and post-disconnect rounds preserved"
         );
 
         drop(store);

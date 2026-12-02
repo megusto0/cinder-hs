@@ -331,6 +331,7 @@ fn blood_gem_stats_from_enchantments(enchantments: &[bg_state_engine::EntityStat
 
 #[derive(Clone, Copy)]
 struct HookContext<'a> {
+    cards: &'a [Card],
     fighter: Fighter,
     entity: Option<&'a bg_state_engine::EntityState>,
     enchantments: &'a [bg_state_engine::EntityState],
@@ -339,6 +340,29 @@ struct HookContext<'a> {
     check_rally: bool,
     require_knight_deaths_for_dr: bool,
     has_deathrattle: bool,
+}
+
+pub(super) const CUNNING_DR_ENCH: &str = "BG37_321e";
+
+/// Resolves the copied Deathrattle card and modeled effect from a `Cunning` (`BG37_321e`) enchantment.
+pub(super) fn resolve_cunning_deathrattle<'a>(
+    effect: &bg_state_engine::EntityState,
+    cards: &'a [Card],
+) -> Option<(&'a Card, Option<crate::Deathrattle>)> {
+    if effect.card_id.as_deref() != Some(CUNNING_DR_ENCH) {
+        return None;
+    }
+    let dbf = effect
+        .script_num(2)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)?;
+    let copied = cards.iter().find(|c| c.dbf_id == dbf)?;
+    let mut probe = crate::Minion {
+        deathrattle: crate::rules::deathrattle(&copied.id),
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules(&copied.id, &mut probe);
+    Some((copied, probe.deathrattle))
 }
 
 struct DecodedCardRules {
@@ -437,12 +461,21 @@ fn decode_card_rules(
                 Some(crate::FriendlyDeathrattle::ImproveBloodGems { .. })
             ) || ctx.fighter.blood_gem.is_some()
         });
-    let extra_deathrattles: Vec<crate::Deathrattle> = ctx
+    let mut extra_deathrattles: Vec<crate::Deathrattle> = ctx
         .enchantments
         .iter()
         .filter_map(|effect| effect.card_id.as_deref())
         .filter_map(enchantment_deathrattle_with_trinket_drs)
         .collect();
+    for effect in ctx.enchantments {
+        if let Some((_, Some(mut dr))) = resolve_cunning_deathrattle(effect, ctx.cards) {
+            if let Some(knight) = &mut dr.summoned_knight {
+                knight.previous_deaths = knight_deaths_or_zero;
+                knight.undead_attack_bonus = undead_bonus;
+            }
+            extra_deathrattles.push(dr);
+        }
+    }
     let eternal_knight = id
         .filter(|_| ctx.has_aura)
         .and_then(|id| crate::rules::eternal_knight(id, knight_deaths_or_zero, undead_bonus));
@@ -481,6 +514,7 @@ fn decode_card_rules(
     let mut remembered_elements = 0_u8;
     let mut ench_combat_stat_doubler = None;
     let mut ench_tavern_spell_scaling: Option<(u16, u16)> = None;
+    let mut ench_tavern_spell_aura = (0_u16, 0_u16);
     let mut extra_rally = None;
     let mut extra_start_of_combat_rule = None;
     for effect in ctx.enchantments {
@@ -496,6 +530,25 @@ fn decode_card_rules(
             }
             Some("BG22_HERO_001_Buddy_e4") => {
                 remembered_elements |= crate::BrukanElement::Lightning.bit();
+            }
+            Some("BG35_341e" | "BG35_341_Ge") => {
+                let default_val = if effect.card_id.as_deref() == Some("BG35_341_Ge") {
+                    2_u16
+                } else {
+                    1_u16
+                };
+                let atk = effect
+                    .script_num(1)
+                    .and_then(|v| u16::try_from(v).ok())
+                    .filter(|&v| v > 0)
+                    .unwrap_or(default_val);
+                let hp = effect
+                    .script_num(2)
+                    .and_then(|v| u16::try_from(v).ok())
+                    .filter(|&v| v > 0)
+                    .unwrap_or(default_val);
+                ench_tavern_spell_aura.0 = ench_tavern_spell_aura.0.saturating_add(atk);
+                ench_tavern_spell_aura.1 = ench_tavern_spell_aura.1.saturating_add(hp);
             }
             Some(eid) => {
                 if let Some(doubler) = crate::rules::combat_stat_doubler(eid) {
@@ -522,6 +575,15 @@ fn decode_card_rules(
         entry.0 = entry.0.saturating_add(a);
         entry.1 = entry.1.saturating_add(h);
     }
+    let base_tavern_spell_aura = id.map_or((0, 0), crate::rules::tavern_spell_aura);
+    let tavern_spell_aura = (
+        base_tavern_spell_aura
+            .0
+            .saturating_add(ench_tavern_spell_aura.0),
+        base_tavern_spell_aura
+            .1
+            .saturating_add(ench_tavern_spell_aura.1),
+    );
     DecodedCardRules {
         deathrattle,
         extra_deathrattles,
@@ -569,7 +631,7 @@ fn decode_card_rules(
         combat_stat_doubler: id
             .and_then(crate::rules::combat_stat_doubler)
             .or(ench_combat_stat_doubler),
-        tavern_spell_aura: id.map_or((0, 0), crate::rules::tavern_spell_aura),
+        tavern_spell_aura,
         targeted_spell_extra_casts: id.map_or(0, crate::rules::targeted_spell_extra_casts),
         tavern_spell_scaling,
         extra_rally,
@@ -616,6 +678,7 @@ fn build_golden_upgrade(golden_card: &Card, fighter: Fighter) -> Minion {
         Some(&golden_card.id),
         Some(golden_card),
         HookContext {
+            cards: &[],
             fighter,
             entity: None,
             enchantments: &[],
@@ -777,6 +840,7 @@ pub(super) fn entity_to_minion(
         Some(card_id),
         card,
         HookContext {
+            cards,
             fighter,
             entity: Some(entity),
             enchantments: &entity.enchantments,
@@ -1022,6 +1086,7 @@ pub(super) fn board_minions_with_mode<'a>(
                 id,
                 card,
                 HookContext {
+                    cards,
                     fighter,
                     entity: snap_entity,
                     enchantments,

@@ -1041,6 +1041,13 @@ pub enum OnHandAddEffect {
         attack: u16,
         health: u16,
     },
+    /// Peggy Sturdybone: whenever a card is added to hand, give another friendly Pirate +attack/+health.
+    BuffRandomOtherTribe {
+        tribe: Tribe,
+        attack: u16,
+        health: u16,
+        repeats: NonZeroU8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

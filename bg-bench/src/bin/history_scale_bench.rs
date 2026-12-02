@@ -170,6 +170,7 @@ fn load_seed_snapshots(source_db: Option<&Path>) -> Result<Vec<Snapshot>> {
         active_tribes: vec!["PIRATE".to_owned(), "DRAGON".to_owned()],
         tier7_active: false,
         visual_phase: None,
+        game_seed: None,
     }])
 }
 

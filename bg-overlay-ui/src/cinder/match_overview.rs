@@ -6,8 +6,8 @@ use super::models::{
     fmt_match_meta, is_hero_power_card_id, placement_color, round_delta_ev,
 };
 use super::patch_notes::{
-    PATCH_36_6_3_BUILD, historical_card_for_build, historical_trinket_cost_for_build,
-    patch_label_for_build,
+    PATCH_36_6_3_BUILD, historical_card_for_build, historical_patch_label_for_build,
+    historical_trinket_cost_for_build,
 };
 use super::simulator::{
     SimulatorView, TechButtonState, format_tech_gain_pct, is_anomaly_card_id_pub,
@@ -730,7 +730,7 @@ pub fn show_overview(
             if !summary.is_live
                 && summary.hs_build > 0
                 && summary.hs_build < PATCH_36_6_3_BUILD
-                && let Some(ver) = patch_label_for_build(summary.hs_build)
+                && let Some(ver) = historical_patch_label_for_build(summary.hs_build)
             {
                 let (notice_rect, _) =
                     ui.allocate_exact_size(Vec2::new(avail_w, 24.0), Sense::hover());
@@ -1321,7 +1321,7 @@ fn paint_header(
 
     // Line 2 grouped directly under Hero name (Audit #7): Tribe · Meta · Luck · Order EV
     let mut x = text_x;
-    let patch_tag = patch_label_for_build(summary.hs_build)
+    let patch_tag = historical_patch_label_for_build(summary.hs_build)
         .filter(|_| !summary.is_live)
         .map(|v| format!(" · {v}"))
         .unwrap_or_default();
@@ -2818,7 +2818,7 @@ fn paint_round_detail(
             let (age_txt, age_col, opp_opacity) = format_live_opponent_age(payload, pal);
 
             // 1. Live Title Line (30 px)
-            let (title_rect, mut title_resp) =
+            let (title_rect, _) =
                 ui.allocate_exact_size(Vec2::new(avail_w, DETAIL_TITLE_H), Sense::hover());
             let cy = title_rect.center().y;
             let (right_edge, lib_clicked, chip_clicked) = {
@@ -2867,14 +2867,17 @@ fn paint_round_detail(
             }
 
             let mut lx = title_rect.left();
+            let opp_display_name = assets
+                .hero_display_info(&payload.opponent_hero_card_id, &payload.opponent_hero)
+                .base_name;
             let title_text = if current_lang() == Language::Ru {
                 if payload.opponent_round.is_some() {
-                    format!("Раунд {} · против {}", payload.round, payload.opponent_hero)
+                    format!("Раунд {} · против {opp_display_name}", payload.round)
                 } else {
                     format!("Раунд {}", payload.round)
                 }
             } else if payload.opponent_round.is_some() {
-                format!("Round {} · vs {}", payload.round, payload.opponent_hero)
+                format!("Round {} · vs {opp_display_name}", payload.round)
             } else {
                 format!("Round {}", payload.round)
             };
@@ -2899,55 +2902,111 @@ fn paint_round_detail(
             if lx + agw <= right_edge {
                 ui.painter()
                     .galley(Pos2::new(lx, cy - age_g.size().y * 0.5), age_g, age_col);
-                lx += agw + 12.0;
+                lx += agw + 10.0;
             }
 
-            if let Some(sim_sum) = sim.summary() {
-                let (dom_lbl, dom_col) =
-                    dominant_odds_label(sim_sum.win_pct, sim_sum.tie_pct, sim_sum.loss_pct, pal);
-                let g = ui
-                    .painter()
-                    .layout_no_wrap(dom_lbl, mono(TYPE_CARD), dom_col);
-                let gw = g.size().x;
-                if lx + gw <= right_edge {
-                    let o_rect = Rect::from_min_size(Pos2::new(lx, cy - 10.0), Vec2::new(gw, 20.0));
+            if let Some(delta) = sim.win_delta_since_last().filter(|d| d.abs() >= 0.5) {
+                let d_col = if delta > 0.0 {
+                    pal.semantic_win
+                } else {
+                    pal.semantic_loss
+                };
+                let d_txt = if current_lang() == Language::Ru {
+                    format!("{delta:+.0}% побед")
+                } else {
+                    format!("{delta:+.0}% win")
+                };
+                let dg = ui.painter().layout_no_wrap(d_txt, mono(TYPE_BODY), d_col);
+                if lx + dg.size().x <= right_edge {
                     ui.painter()
-                        .galley(Pos2::new(lx, cy - g.size().y * 0.5), g, dom_col);
-                    lx += gw + 8.0;
-                    if ui.rect_contains_pointer(o_rect) {
-                        let tip = if current_lang() == Language::Ru {
-                            format!(
-                                "Победа {:.1}% · Ничья {:.1}% · Поражение {:.1}%",
-                                sim_sum.win_pct, sim_sum.tie_pct, sim_sum.loss_pct
-                            )
-                        } else {
-                            format!(
-                                "Win {:.1}% · Tie {:.1}% · Loss {:.1}%",
-                                sim_sum.win_pct, sim_sum.tie_pct, sim_sum.loss_pct
-                            )
-                        };
-                        title_resp = title_resp.on_hover_text(tip);
-                    }
-                }
-                if let Some(delta) = sim.win_delta_since_last() {
-                    let d_col = if delta > 0.0 {
-                        pal.semantic_win
-                    } else {
-                        pal.semantic_loss
-                    };
-                    let d_txt = format!("{delta:+.0}%");
-                    let dg = ui.painter().layout_no_wrap(d_txt, mono(TYPE_BODY), d_col);
-                    if lx + dg.size().x <= right_edge {
-                        ui.painter()
-                            .galley(Pos2::new(lx, cy - dg.size().y * 0.5), dg, d_col);
-                    }
+                        .galley(Pos2::new(lx, cy - dg.size().y * 0.5), dg, d_col);
                 }
             }
-            let _ = title_resp;
+            let _ = lx;
 
-            let show_action_bar = !sim.friendly.is_empty() && !sim.opponent.is_empty();
+            let can_show_live_odds = !sim.friendly.is_empty() && !sim.opponent.is_empty();
+            let mut odds_hud_h = 0.0_f32;
+            if can_show_live_odds {
+                let compact_hud = detail_h < 500.0 || avail_w < 680.0;
+                let live_summary = sim.summary().cloned();
+                let (hud_odds, hud_status, hud_partial_details, hud_coinflip) =
+                    if let Some(sim_sum) = live_summary.filter(|s| {
+                        s.completed > 0 && !sim.is_optimizing() && !sim.is_order_animating()
+                    }) {
+                        let sim_running = sim.is_sim_running();
+                        let odds = sim.summary_to_combat_odds(&sim_sum, sim_running);
+                        let status = if sim_running {
+                            t("Simulating…", "Симуляция…").to_owned()
+                        } else if payload.phase == Phase::Combat {
+                            t("Live combat", "Текущий бой").to_owned()
+                        } else if let Some(opp_r) = payload.opponent_round {
+                            if current_lang() == Language::Ru {
+                                format!("Текущее усиление · против стола рд {opp_r}")
+                            } else {
+                                format!("Live scaling · vs Rd {opp_r} board")
+                            }
+                        } else {
+                            t("Live simulation", "Живая симуляция").to_owned()
+                        };
+                        (
+                            odds,
+                            status,
+                            sim_sum.partial_details.clone(),
+                            Some((
+                                sim_sum.first_attacker_win_pct,
+                                sim_sum.second_attacker_win_pct,
+                            )),
+                        )
+                    } else {
+                        let status = if sim.is_optimizing() || sim.is_order_animating() {
+                            t("Optimizing…", "Оптимизация…").to_owned()
+                        } else {
+                            t("Simulating…", "Симуляция…").to_owned()
+                        };
+                        (
+                            CombatOdds {
+                                calculating: true,
+                                bar_phase: CombatBarPhase::CurrentCombat,
+                                ..CombatOdds::default()
+                            },
+                            status,
+                            Vec::new(),
+                            None,
+                        )
+                    };
+
+                let opp_hp = sim.opponent_hp.saturating_add(sim.opponent_armor);
+                let fr_hp = sim.friendly_hp.saturating_add(sim.friendly_armor);
+                let hud_top_y = ui.cursor().top();
+                ui.vertical_centered(|ui| {
+                    paint_odds_hud_in_ui(
+                        ui,
+                        hud_odds,
+                        &hud_status,
+                        &hud_partial_details,
+                        None,
+                        OddsBarStyle {
+                            alpha: 1.0,
+                            compact: compact_hud,
+                            dark_mode: pal.is_dark(),
+                        },
+                        Some(OddsBarExtras {
+                            status_override: Some(&hud_status),
+                            coinflip_split: hud_coinflip,
+                            damage_buckets: &[],
+                            opponent_hp: opp_hp,
+                            friendly_hp: fr_hp,
+                            damage_bar_width: None,
+                        }),
+                    );
+                });
+                ui.add_space(4.0);
+                odds_hud_h = (ui.cursor().top() - hud_top_y).max(0.0);
+            }
+
+            let show_action_bar = can_show_live_odds;
             let action_h = if show_action_bar { ACTION_BAR_H } else { 0.0 };
-            let scene_h = (detail_h - DETAIL_TITLE_H - action_h - 4.0).max(118.0);
+            let scene_h = (detail_h - DETAIL_TITLE_H - odds_hud_h - action_h - 4.0).max(118.0);
             let (scene_rect, _) =
                 ui.allocate_exact_size(Vec2::new(avail_w, scene_h), Sense::hover());
 
@@ -3100,26 +3159,6 @@ fn paint_round_detail(
                 paint_final_state_scene(ui, scene_rect, summary, state, last_round, assets, pal);
             });
         }
-    }
-}
-
-fn dominant_odds_label(w: f32, t_pct: f32, l: f32, pal: Palette) -> (String, Color32) {
-    let ru = current_lang() == Language::Ru;
-    if w >= l && w >= t_pct {
-        (
-            format!("{} {:.0}%", if ru { "ПОБЕДА" } else { "WIN" }, w.round()),
-            pal.semantic_win,
-        )
-    } else if l >= w && l >= t_pct {
-        (
-            format!("{} {:.0}%", if ru { "ПОРАЖ." } else { "LOSS" }, l.round()),
-            pal.semantic_loss,
-        )
-    } else {
-        (
-            format!("{} {:.0}%", if ru { "НИЧЬЯ" } else { "TIE" }, t_pct.round()),
-            pal.text_primary,
-        )
     }
 }
 
