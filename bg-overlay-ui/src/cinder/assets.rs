@@ -6034,6 +6034,7 @@ mod tests {
                 .collect(),
             friendly_modifiers: vec!["LIVE_MOD_F".to_owned()],
             opponent_modifiers: vec!["LIVE_MOD_O".to_owned()],
+            opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };
         assets.warm_live_sim(&sim);

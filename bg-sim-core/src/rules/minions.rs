@@ -94,7 +94,9 @@ pub(crate) fn start_of_combat_rule(card_id: &str) -> Option<StartOfCombatRule> {
         "BG34_Giant_580" => {
             StartOfCombatRule::DamageHighestHealthEnemyByAttack { multiplier: mult }
         }
-        "BG34_Giant_597" => StartOfCombatRule::GainAdjacentStats { multiplier: mult },
+        "BG34_Giant_597" | "BG31_HERO_802pt4" => {
+            StartOfCombatRule::GainAdjacentStats { multiplier: mult }
+        }
         "BG34_Giant_599" => StartOfCombatRule::CopyLeftmostDeathrattles {
             count: NonZeroU8::new(2).unwrap(),
             copies_per_dr: mult,

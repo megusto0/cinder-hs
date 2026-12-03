@@ -834,6 +834,7 @@ pub struct SimMinion {
 struct SimBaseContext {
     scenario: bg_sim_core::Scenario,
     start_mode: StartMode,
+    opponent_soc_already_resolved: bool,
     friendly_fighter: Fighter,
     opponent_fighter: Fighter,
     snapshot: Option<CombatSnapshot>,
@@ -843,6 +844,40 @@ struct SimBaseContext {
     friendly_comp_orig: Vec<bg_sim_core::Minion>,
     #[allow(dead_code)]
     opponent_comp_orig: Vec<bg_sim_core::Minion>,
+}
+
+fn resolve_combat_scenario(
+    combat: &bg_state_engine::Combat,
+    cards: &[Card],
+) -> anyhow::Result<(bg_sim_core::Scenario, StartMode)> {
+    if observed::is_partial_opening_only(combat, cards) {
+        observed::scenario_from_combat(combat, cards, StartMode::FirstAttackSnapshot)
+            .map(|s| (s, StartMode::FirstAttackSnapshot))
+            .or_else(|_| {
+                observed::scenario_from_combat(combat, cards, StartMode::PreCombat)
+                    .map(|s| (s, StartMode::PreCombat))
+            })
+    } else {
+        observed::scenario_from_combat(combat, cards, StartMode::PreCombat)
+            .map(|s| (s, StartMode::PreCombat))
+            .or_else(|_| {
+                observed::scenario_from_combat(combat, cards, StartMode::FirstAttackSnapshot)
+                    .map(|s| (s, StartMode::FirstAttackSnapshot))
+            })
+    }
+}
+
+fn strip_already_resolved_start_of_combat(warband: &mut bg_sim_core::Warband) {
+    for minion in &mut warband.minions {
+        minion.start_of_combat = None;
+        minion.start_of_combat_rule = None;
+    }
+    warband.effects.start_effects = [None; bg_sim_core::MAX_SIDE_START_EFFECTS];
+    warband.effects.start_effects_len = 0;
+    warband.effects.wingmen = false;
+    warband.effects.blessed_or_blighted = false;
+    warband.effects.anomalous_twin = false;
+    warband.effects.fragrant_phylactery = None;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1855,12 +1890,7 @@ impl SimulatorView {
             return;
         }
         if let Some(combat) = req.combat.as_ref() {
-            let resolved = observed::scenario_from_combat(combat, cards, StartMode::PreCombat)
-                .map(|s| (s, StartMode::PreCombat))
-                .or_else(|_| {
-                    observed::scenario_from_combat(combat, cards, StartMode::FirstAttackSnapshot)
-                        .map(|s| (s, StartMode::FirstAttackSnapshot))
-                });
+            let resolved = resolve_combat_scenario(combat, cards);
             if let Ok((base_scenario, start_mode)) = resolved {
                 let (friendly_board, opponent_board, setup, active_snapshot) = if start_mode
                     == StartMode::PreCombat
@@ -1960,6 +1990,7 @@ impl SimulatorView {
                     opponent_comp_orig: o_comp.clone(),
                     scenario: base_scenario.clone(),
                     start_mode,
+                    opponent_soc_already_resolved: false,
                     friendly_fighter,
                     opponent_fighter,
                     snapshot: active_snapshot.cloned(),
@@ -2196,12 +2227,7 @@ impl SimulatorView {
         let mut obs_o_ghosts: Vec<SocGhostMinion> = Vec::new();
 
         if let Some(combat) = req.combat.as_ref() {
-            let resolved = observed::scenario_from_combat(combat, cards, StartMode::PreCombat)
-                .map(|s| (s, StartMode::PreCombat))
-                .or_else(|_| {
-                    observed::scenario_from_combat(combat, cards, StartMode::FirstAttackSnapshot)
-                        .map(|s| (s, StartMode::FirstAttackSnapshot))
-                });
+            let resolved = resolve_combat_scenario(combat, cards);
             if let Ok((base_scenario, start_mode)) = resolved {
                 let (friendly_board, opponent_board, setup, active_snapshot) = if start_mode
                     == StartMode::PreCombat
@@ -2322,6 +2348,7 @@ impl SimulatorView {
                     opponent_comp_orig: base_scenario.opponent.minions.clone(),
                     scenario: base_scenario,
                     start_mode,
+                    opponent_soc_already_resolved: false,
                     friendly_fighter,
                     opponent_fighter,
                     snapshot: active_snapshot.cloned(),
@@ -2551,7 +2578,12 @@ impl SimulatorView {
                     observed::scenario_from_combat(combat, cards, StartMode::FirstAttackSnapshot)
                         .map(|s| (s, StartMode::FirstAttackSnapshot))
                 });
-            if let Ok((base_scenario, start_mode)) = resolved {
+            if let Ok((mut base_scenario, start_mode)) = resolved {
+                let opponent_soc_already_resolved =
+                    payload.opponent_is_first_attack_snapshot && start_mode == StartMode::PreCombat;
+                if opponent_soc_already_resolved {
+                    strip_already_resolved_start_of_combat(&mut base_scenario.opponent);
+                }
                 let (setup, active_snapshot) = if start_mode == StartMode::PreCombat
                     && let Some(start) = combat.start.as_deref()
                 {
@@ -2576,6 +2608,7 @@ impl SimulatorView {
                         opponent_comp_orig: o_comp.clone(),
                         scenario: base_scenario,
                         start_mode,
+                        opponent_soc_already_resolved,
                         friendly_fighter,
                         opponent_fighter,
                         snapshot: active_snapshot.cloned(),
@@ -4440,6 +4473,9 @@ impl SimulatorView {
                 effects.season_15 = scenario.opponent.effects.season_15;
                 scenario.opponent.effects = effects;
             }
+            if base.opponent_soc_already_resolved {
+                strip_already_resolved_start_of_combat(&mut scenario.opponent);
+            }
             return (scenario, base.start_mode);
         }
 
@@ -4608,6 +4644,10 @@ impl SimulatorView {
     ) -> (u32, Vec<String>) {
         let mut details = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let opponent_soc_already_resolved = self
+            .base_ctx
+            .as_ref()
+            .is_some_and(|b| b.opponent_soc_already_resolved);
         let mut check_id = |side_label: &'static str,
                             warband: &bg_sim_core::Warband,
                             raw_id: &str| {
@@ -4617,16 +4657,21 @@ impl SimulatorView {
             }) else {
                 return;
             };
+            let effective_mode = if side_label == "Opponent" && opponent_soc_already_resolved {
+                StartMode::FirstAttackSnapshot
+            } else {
+                start_mode
+            };
             let (sup, reason) = bg_sim_core::support::status(&card.id, &card.kind, &card.mechanics);
             if sup == bg_sim_core::support::Support::Partial
-                && Self::is_partial_effect_simulated_in_warband(&card.id, warband, start_mode)
+                && Self::is_partial_effect_simulated_in_warband(&card.id, warband, effective_mode)
             {
                 return;
             }
             let partial = matches!(
                 sup,
                 bg_sim_core::support::Support::Partial | bg_sim_core::support::Support::Missing
-            ) || (start_mode == StartMode::PreCombat
+            ) || (effective_mode == StartMode::PreCombat
                 && sup == bg_sim_core::support::Support::BeforeFirstAttack);
             if !partial {
                 return;
@@ -10122,6 +10167,7 @@ mod tests {
             }],
             friendly_modifiers: Vec::new(),
             opponent_modifiers: Vec::new(),
+            opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };
 
@@ -11350,5 +11396,233 @@ mod tests {
             ..SimSummary::default()
         });
         assert_eq!(sim.active_awakening_deity(Side::Opponent, &[]), None);
+    }
+
+    #[test]
+    fn live_now_matches_first_attack_opponent_board_and_strips_resolved_soc() {
+        use super::super::models::build_live_sim_payload;
+        use bg_state_engine::{
+            CombatSetup, CombatSide, CombatSnapshot, CombatStart, EntityState, Fighter,
+            MatchModifier, ModifierKind, Phase, SideSnapshot, Snapshot,
+        };
+        use std::collections::BTreeMap;
+
+        let mk_card = |id: &str, name: &str, kind: &str, tier: Option<u8>, mechs: &[&str]| Card {
+            dbf_id: 1,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            tier,
+            cost: None,
+            attack: Some(10),
+            health: Some(10),
+            pool_minion: kind == "MINION",
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: Vec::new(),
+            mechanics: mechs.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let mut cards = vec![
+            mk_card(
+                "BG31_HERO_802pt4",
+                "Immortal",
+                "MINION",
+                Some(5),
+                &["START_OF_COMBAT"],
+            ),
+            mk_card(
+                "BGS_071",
+                "Deflect-o-Bot",
+                "MINION",
+                Some(3),
+                &["DIVINE_SHIELD", "TRIGGER_VISUAL"],
+            ),
+            mk_card("BG22_HERO_000p", "Deadeye", "HERO_POWER", None, &[]),
+            mk_card(
+                "BG30_MagicItem_917",
+                "Rusty Trident",
+                "BATTLEGROUND_TRINKET",
+                None,
+                &[],
+            ),
+        ];
+        cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let opp_hp_entity = EntityState {
+            entity_id: 900,
+            card_id: Some("BG22_HERO_000p".to_owned()),
+            zone: Some("PLAY".to_owned()),
+            ..EntityState::default()
+        };
+        let opp_pre_board = vec![Minion {
+            entity_id: 201,
+            card_id: Some("BG31_HERO_802pt4".to_owned()),
+            position: 1,
+            attack: Some(38),
+            health: Some(12),
+            keywords: Vec::new(),
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: Vec::new(),
+        }];
+        let opp_first_attack_board = vec![Minion {
+            entity_id: 201,
+            card_id: Some("BG31_HERO_802pt4".to_owned()),
+            position: 1,
+            attack: Some(252),
+            health: Some(94),
+            keywords: Vec::new(),
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: Vec::new(),
+        }];
+        let friendly_board = vec![Minion {
+            entity_id: 101,
+            card_id: Some("BGS_071".to_owned()),
+            position: 1,
+            attack: Some(50),
+            health: Some(50),
+            keywords: Vec::new(),
+            golden: Some(false),
+            tavern_tier: Some(3),
+            enchantments: Vec::new(),
+        }];
+
+        let mut opp_side = SideSnapshot {
+            seat: 2,
+            hero_powers: vec![opp_hp_entity],
+            ..SideSnapshot::default()
+        };
+        opp_side.minions.push(EntityState {
+            entity_id: 201,
+            card_id: Some("BG31_HERO_802pt4".to_owned()),
+            zone: Some("PLAY".to_owned()),
+            ..EntityState::default()
+        });
+        let snap_pre = Arc::new(CombatSnapshot {
+            friendly: SideSnapshot {
+                seat: 1,
+                minions: vec![EntityState {
+                    entity_id: 101,
+                    card_id: Some("BGS_071".to_owned()),
+                    zone: Some("PLAY".to_owned()),
+                    ..EntityState::default()
+                }],
+                ..SideSnapshot::default()
+            },
+            opposing: opp_side.clone(),
+            ..CombatSnapshot::default()
+        });
+        let setup = CombatSetup {
+            friendly: Fighter {
+                tavern_tier: Some(6),
+                effective_health: Some(20),
+                blood_gem: Some(Default::default()),
+                eternal_knight_deaths: Some(0),
+                ..Fighter::default()
+            },
+            opposing: Fighter {
+                tavern_tier: Some(6),
+                effective_health: Some(24),
+                blood_gem: Some(Default::default()),
+                eternal_knight_deaths: Some(0),
+                ..Fighter::default()
+            },
+            damage_cap: Some(bg_state_engine::DamageCap::Capped(15)),
+            ..CombatSetup::default()
+        };
+        let fight = bg_state_engine::Combat {
+            round: 11,
+            clock: String::new(),
+            expected_opponent_seat: Some(2),
+            observed_opponent_seat: Some(2),
+            observed_opponent_hero: Some("BG37_HERO_301".to_owned()),
+            observed_ghost: Some(false),
+            friendly: friendly_board.clone(),
+            opposing: opp_first_attack_board.clone(),
+            setup,
+            observed_damage: Some(-15),
+            snapshot: Some(Arc::clone(&snap_pre)),
+            start: Some(Arc::new(CombatStart {
+                clock: String::new(),
+                friendly: friendly_board.clone(),
+                opposing: opp_pre_board,
+                setup,
+                snapshot: Some(snap_pre),
+            })),
+            combat_resolved: true,
+            lookahead_revision: 0,
+            estimated_combat_secs: None,
+        };
+        let snapshot = Snapshot {
+            match_number: 1,
+            mode: "BG".to_owned(),
+            round: 12,
+            phase: Phase::Recruit,
+            local_seat: Some(1),
+            local_hero: Some("BG24_HERO_100".to_owned()),
+            teammate: None,
+            observed_placement: None,
+            next_opponent_seat: Some(2),
+            reported_timeout_seconds: None,
+            recruit_timer: None,
+            phase_clock_ms: None,
+            friendly: friendly_board,
+            lobby_heroes: Vec::new(),
+            fights: vec![fight],
+            triples: Vec::new(),
+            upgrades: Vec::new(),
+            actions: Vec::new(),
+            scaling: BTreeMap::new(),
+            hs_build: 0,
+            season_tag: String::new(),
+            active_mechanic: String::new(),
+            decisions: Vec::new(),
+            modifiers: vec![MatchModifier {
+                side: CombatSide::Friendly,
+                kind: ModifierKind::TrinketLesser,
+                card_id: "BG30_MagicItem_917".to_owned(),
+                acquired_turn: 6,
+            }],
+            active_tribes: Vec::new(),
+            tier7_active: false,
+            visual_phase: None,
+            game_seed: None,
+        };
+
+        let payload = build_live_sim_payload(&snapshot, None, &cards).expect("live payload");
+        assert!(
+            payload.opponent_is_first_attack_snapshot,
+            "Round 11 fell back to FirstAttackSnapshot; Now must copy the same opponent board"
+        );
+        assert_eq!(payload.opponent_board[0].attack, Some(252));
+        assert!(
+            payload
+                .friendly_modifiers
+                .iter()
+                .any(|cid| cid == "BG30_MagicItem_917"),
+            "Friendly modifiers from snapshot must stay visible on Now tab"
+        );
+
+        let mut sim = SimulatorView::default();
+        let (tx, _rx) = channel();
+        let sim_gen = AtomicU64::new(1);
+        sim.sync_live_payload(&payload, None, &cards, &tx, &sim_gen);
+        let (scenario, mode) = sim.build_scenario_and_mode(&cards);
+        assert_eq!(mode, StartMode::PreCombat);
+        assert!(
+            scenario.opponent.minions[0].start_of_combat_rule.is_none(),
+            "Opponent Immortal SoC must be stripped so it doesn't double-buff"
+        );
+        let (partial_count, partial_details) =
+            sim.collect_manual_sim_partial_effects(&scenario, mode, &cards);
+        assert_eq!(
+            partial_count, 0,
+            "Opponent BeforeFirstAttack partial must not warn when already resolved; got: {partial_details:?}"
+        );
     }
 }

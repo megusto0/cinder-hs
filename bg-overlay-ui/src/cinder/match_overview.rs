@@ -4718,6 +4718,7 @@ mod tests {
             opponent_board: Vec::new(),
             friendly_modifiers: Vec::new(),
             opponent_modifiers: Vec::new(),
+            opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };
 
@@ -5381,6 +5382,7 @@ mod tests {
             opponent_board: Vec::new(),
             friendly_modifiers: Vec::new(),
             opponent_modifiers: Vec::new(),
+            opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };
         let mut state = OverviewState::new(rec.match_key.clone());

@@ -1535,6 +1535,7 @@ BLOCK_END";
             ("BG36_104", "DEATHRATTLE"),
             ("BG34_920", "DEATHRATTLE"),
             ("BG34_Giant_330", "DEATHRATTLE"),
+            ("BG31_HERO_802pt4", "START_OF_COMBAT"),
             ("BG31_HERO_802pt7", "AVENGE"),
         ] {
             assert_eq!(

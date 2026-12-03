@@ -887,6 +887,7 @@ pub struct LiveSimPayload {
     pub opponent_board: Vec<Minion>,
     pub friendly_modifiers: Vec<String>,
     pub opponent_modifiers: Vec<String>,
+    pub opponent_is_first_attack_snapshot: bool,
     pub synthetic_combat: Option<Combat>,
 }
 
@@ -1463,12 +1464,15 @@ pub fn build_live_sim_payload(
     };
 
     if friendly_fighter.tavern_tier.is_none() {
-        friendly_fighter.tavern_tier = local_lobby_hero.and_then(|h| h.tavern_tier);
+        friendly_fighter.tavern_tier = local_lobby_hero
+            .and_then(|h| h.tavern_tier)
+            .or_else(|| latest_fight.and_then(|f| f.setup.friendly.tavern_tier));
     }
     if friendly_fighter.effective_health.is_none() {
         friendly_fighter.effective_health = local_lobby_hero
             .and_then(|h| h.health)
-            .and_then(|hp| u16::try_from(hp.max(1)).ok());
+            .and_then(|hp| u16::try_from(hp.max(1)).ok())
+            .or_else(|| latest_fight.and_then(|f| f.setup.friendly.effective_health));
     }
     for (idx, m) in friendly_board.iter_mut().enumerate() {
         m.position = idx as u8 + 1;
@@ -1514,42 +1518,58 @@ pub fn build_live_sim_payload(
         opponent_fighter,
         friendly_modifiers,
         opponent_modifiers,
+        opponent_is_first_attack_snapshot,
         combined_friendly_side,
         combined_opp_side,
         synthetic_combat,
     ) = if let Some(fight) = latest_fight {
-        let (mut opp_board, opp_fighter, opp_side_opt, fight_anomalies, fight_game, fight_cap) =
-            if let Some(start) = fight
+        // Keep Live `Now` aligned with the exact board shown on that round:
+        // when the round fell back to `FirstAttackSnapshot` due to an unmodeled opening effect
+        // (e.g. Teron/Wingmen/etc.), copy `fight.opposing` instead of reverting to `fight.start.opposing`.
+        let prefer_first_attack_opp = !matches!(snapshot.phase, Phase::Combat)
+            && bg_sim_core::observed::is_partial_opening_only(fight, cards);
+        let (
+            mut opp_board,
+            opp_fighter,
+            opp_side_opt,
+            fight_anomalies,
+            fight_game,
+            fight_cap,
+            opp_from_first_attack,
+        ) = if !prefer_first_attack_opp
+            && let Some(start) = fight
                 .start
                 .as_deref()
                 .filter(|s| !s.opposing.is_empty() || fight.opposing.is_empty())
-            {
-                (
-                    start.opposing.clone(),
-                    start.setup.opposing,
-                    start.snapshot.as_ref().map(|c| c.opposing.clone()),
-                    start
-                        .snapshot
-                        .as_ref()
-                        .map(|c| c.anomalies.clone())
-                        .unwrap_or_default(),
-                    start.snapshot.as_ref().and_then(|c| c.game.clone()),
-                    start.setup.damage_cap,
-                )
-            } else {
-                (
-                    fight.opposing.clone(),
-                    fight.setup.opposing,
-                    fight.snapshot.as_ref().map(|c| c.opposing.clone()),
-                    fight
-                        .snapshot
-                        .as_ref()
-                        .map(|c| c.anomalies.clone())
-                        .unwrap_or_default(),
-                    fight.snapshot.as_ref().and_then(|c| c.game.clone()),
-                    fight.setup.damage_cap,
-                )
-            };
+        {
+            (
+                start.opposing.clone(),
+                start.setup.opposing,
+                start.snapshot.as_ref().map(|c| c.opposing.clone()),
+                start
+                    .snapshot
+                    .as_ref()
+                    .map(|c| c.anomalies.clone())
+                    .unwrap_or_default(),
+                start.snapshot.as_ref().and_then(|c| c.game.clone()),
+                start.setup.damage_cap,
+                false,
+            )
+        } else {
+            (
+                fight.opposing.clone(),
+                fight.setup.opposing,
+                fight.snapshot.as_ref().map(|c| c.opposing.clone()),
+                fight
+                    .snapshot
+                    .as_ref()
+                    .map(|c| c.anomalies.clone())
+                    .unwrap_or_default(),
+                fight.snapshot.as_ref().and_then(|c| c.game.clone()),
+                fight.setup.damage_cap,
+                fight.start.is_some(),
+            )
+        };
         for (idx, m) in opp_board.iter_mut().enumerate() {
             m.position = idx as u8 + 1;
         }
@@ -1639,16 +1659,18 @@ pub fn build_live_sim_payload(
             friendly: f_side,
             opposing: o_side,
         };
-        let f_mods = if has_friendly_side {
-            extract_round_modifiers(&combined_snap, CombatSide::Friendly, cards)
-        } else {
-            let raw: Vec<String> = snapshot
-                .modifiers
-                .iter()
-                .filter(|m| m.side == CombatSide::Friendly)
-                .map(|m| m.card_id.clone())
-                .collect();
-            filter_display_modifiers(&raw, cards)
+        let f_mods = {
+            let mut merged = if has_friendly_side {
+                extract_round_modifiers(&combined_snap, CombatSide::Friendly, cards)
+            } else {
+                Vec::new()
+            };
+            for m in &snapshot.modifiers {
+                if m.side == CombatSide::Friendly && !merged.iter().any(|id| id == &m.card_id) {
+                    merged.push(m.card_id.clone());
+                }
+            }
+            filter_display_modifiers(&merged, cards)
         };
         let o_mods = extract_round_modifiers(&combined_snap, CombatSide::Opposing, cards);
 
@@ -1698,6 +1720,7 @@ pub fn build_live_sim_payload(
             o_fighter_synced,
             f_mods,
             o_mods,
+            opp_from_first_attack,
             Some(snap_arc.friendly.clone()),
             Some(snap_arc.opposing.clone()),
             Some(combat),
@@ -1708,25 +1731,27 @@ pub fn build_live_sim_payload(
             Some(DamageCap::Uncapped) => 0,
             None => default_cap,
         };
-        let f_mods = if let Some(ref f_side) = friendly_side_opt {
-            let mut tmp_side = f_side.clone();
-            tmp_side.logged_entities.clear();
-            let tmp_snap = CombatSnapshot {
-                game: friendly_game,
-                unassigned_effects: Vec::new(),
-                anomalies: friendly_anomalies,
-                friendly: tmp_side,
-                opposing: SideSnapshot::default(),
+        let f_mods = {
+            let mut merged = if let Some(ref f_side) = friendly_side_opt {
+                let mut tmp_side = f_side.clone();
+                tmp_side.logged_entities.clear();
+                let tmp_snap = CombatSnapshot {
+                    game: friendly_game,
+                    unassigned_effects: Vec::new(),
+                    anomalies: friendly_anomalies,
+                    friendly: tmp_side,
+                    opposing: SideSnapshot::default(),
+                };
+                extract_round_modifiers(&tmp_snap, CombatSide::Friendly, cards)
+            } else {
+                Vec::new()
             };
-            extract_round_modifiers(&tmp_snap, CombatSide::Friendly, cards)
-        } else {
-            let raw: Vec<String> = snapshot
-                .modifiers
-                .iter()
-                .filter(|m| m.side == CombatSide::Friendly)
-                .map(|m| m.card_id.clone())
-                .collect();
-            filter_display_modifiers(&raw, cards)
+            for m in &snapshot.modifiers {
+                if m.side == CombatSide::Friendly && !merged.iter().any(|id| id == &m.card_id) {
+                    merged.push(m.card_id.clone());
+                }
+            }
+            filter_display_modifiers(&merged, cards)
         };
         (
             None,
@@ -1742,6 +1767,7 @@ pub fn build_live_sim_payload(
             Fighter::default(),
             f_mods,
             Vec::new(),
+            false,
             friendly_side_opt,
             None,
             None,
@@ -1772,6 +1798,7 @@ pub fn build_live_sim_payload(
     for cid in &opponent_modifiers {
         fnv1a_str(&mut sig, cid);
     }
+    fnv1a_byte(&mut sig, u8::from(opponent_is_first_attack_snapshot));
     hash_board(&mut sig, &friendly_board);
     hash_board(&mut sig, &opponent_board);
     hash_fighter(&mut sig, friendly_fighter);
@@ -1803,6 +1830,7 @@ pub fn build_live_sim_payload(
         opponent_board,
         friendly_modifiers,
         opponent_modifiers,
+        opponent_is_first_attack_snapshot,
         synthetic_combat,
     })
 }
@@ -1857,6 +1885,19 @@ fn build_match_record(snapshot: &Snapshot, cards: &[Card], ov: RecordOverrides<'
             let opponent_hero_power = hp_snap
                 .and_then(|s| s.opposing.hero_powers.first())
                 .and_then(|hp| hp.card_id.clone());
+            let use_pre_combat_board = odds.map_or_else(
+                || !bg_sim_core::observed::is_partial_opening_only(fight, cards),
+                |r| r.pre_combat,
+            );
+            let (friendly_board, opponent_board) = if use_pre_combat_board
+                && let Some(start) = fight.start.as_deref()
+                && (!start.friendly.is_empty() || fight.friendly.is_empty())
+                && (!start.opposing.is_empty() || fight.opposing.is_empty())
+            {
+                (start.friendly.clone(), start.opposing.clone())
+            } else {
+                (fight.friendly.clone(), fight.opposing.clone())
+            };
             RoundEntry {
                 round: fight.round,
                 opponent_hero_id: opp_id,
@@ -1882,8 +1923,8 @@ fn build_match_record(snapshot: &Snapshot, cards: &[Card], ov: RecordOverrides<'
                 friendly_hero_power,
                 opponent_hero_power,
                 order_audit,
-                friendly_board: fight.friendly.clone(),
-                opponent_board: fight.opposing.clone(),
+                friendly_board,
+                opponent_board,
                 has_combat: true,
             }
         })
