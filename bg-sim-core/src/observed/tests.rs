@@ -3367,3 +3367,117 @@ fn timewarped_sweep_cards_decode_and_clear_partial_warnings() {
         }
     }
 }
+
+#[test]
+fn hammer_hero_and_timewarped_phalanx_decode_logged_script_data_scaling() {
+    let mk = |id: &str, name: &str, mechs: &[&str]| Card {
+        id: id.into(),
+        dbf_id: 0,
+        name: name.into(),
+        kind: "MINION".into(),
+        tier: Some(4),
+        attack: Some(4),
+        health: Some(4),
+        cost: None,
+        pool_minion: true,
+        pool_spell: false,
+        duos_exclusive: false,
+        buddy: false,
+        hero_dbf_id: None,
+        normal_dbf_id: None,
+        golden_dbf_id: None,
+        races: vec!["MECHANICAL".into()],
+        mechanics: mechs.iter().map(|s| (*s).into()).collect(),
+    };
+    let mut cards = vec![
+        mk(
+            "BG37_019",
+            "Hammer Hero",
+            &["DIVINE_SHIELD", "TRIGGER_VISUAL"],
+        ),
+        mk("BG37_Giant_894", "Timewarped Phalanx", &["DEATHRATTLE"]),
+    ];
+    cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let hammer_board = [bg_state_engine::Minion {
+        entity_id: 7311,
+        card_id: Some("BG37_019".into()),
+        position: 1,
+        attack: Some(62),
+        health: Some(65),
+        tavern_tier: Some(4),
+        keywords: vec!["TAUNT".into(), "DIVINE_SHIELD".into(), "REBORN".into()],
+        golden: Some(false),
+        enchantments: Vec::new(),
+    }];
+    let hammer_snap = [bg_state_engine::EntityState {
+        entity_id: 7311,
+        card_id: Some("BG37_019".into()),
+        tags: [
+            ("TAG_SCRIPT_DATA_NUM_1".into(), "13".into()),
+            ("TAG_SCRIPT_DATA_NUM_2".into(), "13".into()),
+        ]
+        .into(),
+        ..Default::default()
+    }];
+    let mut decoded_hammer = super::effects::board_minions_with_mode(
+        &hammer_board,
+        &cards,
+        bg_state_engine::Fighter::default(),
+        None,
+        Some(&hammer_snap),
+        StartMode::PreCombat,
+    )
+    .unwrap();
+    decoded_hammer[0].apply_season_15_card_rules();
+    assert_eq!(
+        decoded_hammer[0].stats.on_lose_shield,
+        Some(crate::OnLoseShieldEffect::BuffWarband {
+            attack: 13,
+            health: 13,
+        })
+    );
+
+    let phalanx_board = [bg_state_engine::Minion {
+        entity_id: 8001,
+        card_id: Some("BG37_Giant_894".into()),
+        position: 1,
+        attack: Some(12),
+        health: Some(12),
+        tavern_tier: Some(5),
+        keywords: vec!["DEATHRATTLE".into()],
+        golden: Some(false),
+        enchantments: Vec::new(),
+    }];
+    let phalanx_snap = [bg_state_engine::EntityState {
+        entity_id: 8001,
+        card_id: Some("BG37_Giant_894".into()),
+        tags: [
+            ("TAG_SCRIPT_DATA_NUM_1".into(), "10".into()),
+            ("TAG_SCRIPT_DATA_NUM_2".into(), "10".into()),
+        ]
+        .into(),
+        ..Default::default()
+    }];
+    let mut decoded_phalanx = super::effects::board_minions_with_mode(
+        &phalanx_board,
+        &cards,
+        bg_state_engine::Fighter::default(),
+        None,
+        Some(&phalanx_snap),
+        StartMode::PreCombat,
+    )
+    .unwrap();
+    decoded_phalanx[0].apply_season_15_card_rules();
+    assert_eq!(
+        decoded_phalanx[0]
+            .stats
+            .deathrattle
+            .as_ref()
+            .and_then(|dr| dr.friendly_effect),
+        Some(crate::FriendlyDeathrattle::BuffEachTribe {
+            attack: 10,
+            health: 10,
+        })
+    );
+}

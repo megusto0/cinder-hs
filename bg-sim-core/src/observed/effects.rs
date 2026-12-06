@@ -10,7 +10,8 @@ pub struct ObservedMinion<'a> {
     pub stats: Minion,
     pub tier: Option<u8>,
     pub(super) card_known: bool,
-    leviathan_logged_bonus: Option<i32>,
+    script_num_1: Option<i64>,
+    script_num_2: Option<i64>,
     pub(super) unmodeled_effects: Vec<String>,
 }
 
@@ -20,10 +21,56 @@ impl ObservedMinion<'_> {
             return;
         };
         crate::apply_season_15_card_rules(id, &mut self.stats);
-        if let (Some(logged), Some(crate::OnSummonEffect::LurkingLeviathan { bonus, .. })) =
-            (self.leviathan_logged_bonus, &mut self.stats.on_summon)
+        if matches!(id, "BG35_602" | "BG35_602_G")
+            && let (Some(logged), Some(crate::OnSummonEffect::LurkingLeviathan { bonus, .. })) = (
+                self.script_num_2
+                    .and_then(|v| i32::try_from(v).ok())
+                    .filter(|&v| v > 0),
+                &mut self.stats.on_summon,
+            )
         {
             *bonus = logged;
+        }
+        if matches!(id, "BG37_019" | "BG37_019_G")
+            && let Some(crate::OnLoseShieldEffect::BuffWarband { attack, health }) =
+                &mut self.stats.on_lose_shield
+        {
+            if let Some(a) = self
+                .script_num_1
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&v| v > 0)
+            {
+                *attack = a;
+            }
+            if let Some(h) = self
+                .script_num_2
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&v| v > 0)
+            {
+                *health = h;
+            }
+        }
+        if matches!(id, "BG37_Giant_894" | "BG37_Giant_894_G")
+            && let Some(crate::FriendlyDeathrattle::BuffEachTribe { attack, health }) = self
+                .stats
+                .deathrattle
+                .as_mut()
+                .and_then(|dr| dr.friendly_effect.as_mut())
+        {
+            if let Some(a) = self
+                .script_num_1
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&v| v > 0)
+            {
+                *attack = a;
+            }
+            if let Some(h) = self
+                .script_num_2
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&v| v > 0)
+            {
+                *health = h;
+            }
         }
         if crate::has_season_15_combat_rule(id) {
             let has_dr = self.stats.deathrattle.is_some();
@@ -1378,14 +1425,8 @@ pub(super) fn board_minions_with_mode<'a>(
             unmodeled_effects.dedup();
             Ok(ObservedMinion {
                 card_id: id,
-                leviathan_logged_bonus: if matches!(id, Some("BG35_602" | "BG35_602_G")) {
-                    snap_entity
-                        .and_then(|entity| entity.script_num(2))
-                        .and_then(|bonus| i32::try_from(bonus).ok())
-                        .filter(|&bonus| bonus > 0)
-                } else {
-                    None
-                },
+                script_num_1: snap_entity.and_then(|entity| entity.script_num(1)),
+                script_num_2: snap_entity.and_then(|entity| entity.script_num(2)),
                 name: card
                     .map(|card| card.name.as_str())
                     .or(id)
