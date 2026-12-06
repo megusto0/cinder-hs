@@ -32,5 +32,16 @@ generated-plugins/
 Thumbs.db
 .DS_Store
 
-# Local agent instructions (private)
+# Local agent instructions & internal specs/audits (private)
 AGENTS.md
+/BOBS_BUDDY_CINDER_SIMULATOR_AUDIT.md
+/CINDER_UI_UX_PERFORMANCE_AUDIT.md
+/GAME_FPS_IMPACT_SPEC.md
+/IMPLEMENTATION_PLAN.md
+/MATCH_HISTORY_SCALE_SPEC.md
+/MATCH_OVERVIEW_SPEC.md
+/PATCH_37_2_SEASON_15_SPEC.md
+/RELEASE_NOTES.md
+/SIMULATOR_MODES_SPEC.md
+/SIMULATOR_SUMMARY.md
+/sim_coverage.md
