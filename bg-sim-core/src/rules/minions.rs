@@ -728,6 +728,18 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         "BGFYM_011_G" => Some(SummonDeadAberrations {
             count: NonZeroU8::new(4).unwrap(),
         }),
+        "BGS_012" => Some(SummonFirstDeadMechs {
+            count: NonZeroU8::new(2).unwrap(),
+        }),
+        "TB_BaconUps_087" => Some(SummonFirstDeadMechs {
+            count: NonZeroU8::new(4).unwrap(),
+        }),
+        "BG34_Giant_331" => Some(TriggerAdjacentDeathrattles {
+            both_neighbors: false,
+        }),
+        "BG34_Giant_331_G" => Some(TriggerAdjacentDeathrattles {
+            both_neighbors: true,
+        }),
         "BG36_360t9" => Some(SummonGolemWithOwnStats),
         "BG36_360_Gt9" => Some(SummonGolemWithDoubleOwnStats),
         _ => None,
@@ -1153,6 +1165,10 @@ pub(crate) fn on_lose_shield(card_id: &str) -> Option<OnLoseShieldEffect> {
         "BG34_Giant_656" => OnLoseShieldEffect::BuffWarband {
             attack: 3 * scale,
             health: 3 * scale,
+        },
+        "BG37_019" => OnLoseShieldEffect::BuffWarband {
+            attack: scale,
+            health: scale,
         },
         _ => return None,
     })

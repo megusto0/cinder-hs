@@ -462,6 +462,10 @@ pub fn has_season_15_combat_rule(card_id: &str) -> bool {
             | "BG37_324_G"
             | "BG37_018"
             | "BG37_018_G"
+            | "BG37_019"
+            | "BG37_019_G"
+            | "BG37_Giant_894"
+            | "BG37_Giant_894_G"
             | "BG37_Giant_172"
             | "BG37_Giant_172_G"
             | "BG37_176"
@@ -1910,6 +1914,14 @@ pub enum FriendlyDeathrattle {
     /// Awakened Y'Shaarj: summon the first `count` Aberrations that died this combat at max stats.
     SummonDeadAberrations {
         count: NonZeroU8,
+    },
+    /// Kangor's Apprentice: summon plain copies of the first `count` friendly Mechs that died this combat.
+    SummonFirstDeadMechs {
+        count: NonZeroU8,
+    },
+    /// Timewarped Warghoul: trigger an adjacent minion's Deathrattle (or both adjacent), except Timewarped Warghoul.
+    TriggerAdjacentDeathrattles {
+        both_neighbors: bool,
     },
     /// Rylak Metalhead / Timewarped Rylak: trigger Battlecry of an adjacent minion (or both adjacent).
     TriggerAdjacentBattlecry {

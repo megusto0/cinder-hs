@@ -2961,6 +2961,46 @@ impl Board {
         unit
     }
 
+    fn plain_copy_of(source: Unit, templates: &[UnitTemplate]) -> Unit {
+        if source.template == 0 {
+            return Self::clean_revivable_copy(source);
+        }
+        let tpl = source.tpl(templates);
+        let base_flags = tpl.base_flags;
+        let base_dr = tpl.base_dr;
+        let mut copy = Unit {
+            attack: tpl.base_attack,
+            reborn_attack: tpl.base_attack,
+            health: tpl.base_health.max(1),
+            drs: [base_dr, 0],
+            template: source.template,
+            tribes: source.tribes,
+            tier_and_dr_len: (u8::from(base_dr != 0) << 3) | source.tier(),
+            dr_overflow_slot: 0xFF,
+            salvage_slots: [NO_SLOT; 2],
+            ..Unit::default()
+        };
+        copy.set_flags(base_flags);
+        copy.set_initial_flags(base_flags);
+        copy.set_shield_hits(u8::from(base_flags & Keyword::DivineShield.bit() != 0));
+        copy.set_bit(ubits::GOLDEN, source.bit(ubits::GOLDEN));
+        copy.set_bit(ubits::SOC_CONSUMED, true);
+        copy.set_deity(source.deity());
+        Unit::init_mut_fields(&mut copy, tpl);
+        copy
+    }
+
+    fn is_warghoul(&self, unit: &Unit, spawns: &[Spawn]) -> bool {
+        (0..usize::from(unit.dr_len())).any(|i| {
+            self.unit_dr_at(unit, i).is_some_and(|slot| {
+                matches!(
+                    spawns[slot.get() - 1].friendly_effect,
+                    Some(FriendlyDeathrattle::TriggerAdjacentDeathrattles { .. })
+                )
+            })
+        })
+    }
+
     fn share_stats_targets(
         &mut self,
         attack: i32,
@@ -3059,20 +3099,25 @@ impl Board {
             }
             if unit.is_tribe(Tribe::Mech) {
                 self.mechs_died_this_combat = self.mechs_died_this_combat.saturating_add(1);
-                if !self.bbit(bbits::HAS_FIRST_DEAD_MECH) {
+                if self.dead_mech_count == 0
+                    && static_effects.boom_controller
+                    && !self.bbit(bbits::BOOM_CONTROLLER_FIRED)
+                {
                     let mut clean = Self::clean_revivable_copy(unit);
                     if ritual_dagger_bonus > 0 {
                         clean.add_stats(ritual_dagger_bonus, ritual_dagger_bonus);
                     }
-                    if let Some(pool_idx) = self.alloc_side_unit(clean) {
-                        self.first_dead_mech_slot = pool_idx;
-                        self.set_bbit(bbits::HAS_FIRST_DEAD_MECH, true);
+                    self.set_bbit(bbits::BOOM_CONTROLLER_FIRED, true);
+                    if let Some(saved_idx) = self.save_unit(clean) {
+                        self.push_space_summon(SpaceSummon::SavedExactCopy { saved_idx });
                     }
-                    if static_effects.boom_controller && !self.bbit(bbits::BOOM_CONTROLLER_FIRED) {
-                        self.set_bbit(bbits::BOOM_CONTROLLER_FIRED, true);
-                        if let Some(saved_idx) = self.save_unit(clean) {
-                            self.push_space_summon(SpaceSummon::SavedExactCopy { saved_idx });
-                        }
+                }
+                let idx = usize::from(self.dead_mech_count);
+                if idx < self.dead_mech_slots.len() {
+                    let plain = Self::plain_copy_of(unit, templates);
+                    if let Some(pool_idx) = self.alloc_side_unit(plain) {
+                        self.dead_mech_slots[idx] = pool_idx;
+                        self.dead_mech_count += 1;
                     }
                 }
             }
@@ -3581,6 +3626,20 @@ impl Board {
                 )
             } else if tpl.is_whelp {
                 (unit.reborn_attack.saturating_add(self.whelp_bonus.0), 1)
+            } else if tpl.is_automaton {
+                let (step_a, step_h) = if unit.bit(ubits::GOLDEN) {
+                    (6_u32, 4_u32)
+                } else {
+                    (3_u32, 2_u32)
+                };
+                let bonus_a =
+                    i32::try_from(step_a.saturating_mul(self.automaton_count)).unwrap_or(i32::MAX);
+                let bonus_h =
+                    i32::try_from(step_h.saturating_mul(self.automaton_count)).unwrap_or(i32::MAX);
+                (
+                    unit.reborn_attack.saturating_add(bonus_a),
+                    1_i32.saturating_add(bonus_h),
+                )
             } else {
                 (unit.reborn_attack, 1)
             };
@@ -4029,6 +4088,33 @@ impl Board {
                         break;
                     }
                     let copy = self.side_pool[usize::from(self.dead_aberration_slots[idx])];
+                    if self
+                        .insert((insert_pos + spawned).min(self.len()), copy, pools)
+                        .is_some()
+                    {
+                        spawned += 1;
+                    }
+                }
+            }
+            FriendlyDeathrattle::SummonFirstDeadMechs { count } => {
+                let n = usize::from(self.dead_mech_count).min(usize::from(count.get()));
+                for idx in 0..n {
+                    if self.len() >= MAX_BOARD_SIZE {
+                        break;
+                    }
+                    let mut copy = self.side_pool[usize::from(self.dead_mech_slots[idx])];
+                    if copy.tpl(templates).is_automaton {
+                        let (step_a, step_h) = if copy.bit(ubits::GOLDEN) {
+                            (6_u32, 4_u32)
+                        } else {
+                            (3_u32, 2_u32)
+                        };
+                        let bonus_a = i32::try_from(step_a.saturating_mul(self.automaton_count))
+                            .unwrap_or(i32::MAX);
+                        let bonus_h = i32::try_from(step_h.saturating_mul(self.automaton_count))
+                            .unwrap_or(i32::MAX);
+                        copy.add_stats(bonus_a, bonus_h);
+                    }
                     if self
                         .insert((insert_pos + spawned).min(self.len()), copy, pools)
                         .is_some()
@@ -4499,6 +4585,56 @@ impl Board {
                     .is_some()
                 {
                     spawned += 1;
+                }
+            }
+            FriendlyDeathrattle::TriggerAdjacentDeathrattles { both_neighbors } => {
+                let (adj, adj_count) = self.adjacent_living_slots(source.serial, insert_pos);
+                let mut target_serials = [0_u16; 2];
+                let mut count = 0_usize;
+                for &pos in &adj[..adj_count] {
+                    let candidate = self.slots[pos];
+                    if candidate.has_any_deathrattle()
+                        && !self.is_warghoul(&candidate, pools.spawns)
+                    {
+                        target_serials[count] = candidate.serial;
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    let static_effects = pools.static_effects[usize::from(self.side_index)];
+                    let adj_repeats = self.deathrattle_repeats(static_effects, templates);
+                    let trigger_serial =
+                        |board: &mut Board,
+                         serial: u16,
+                         opposing: &mut Board,
+                         random: &mut TrialRandom,
+                         issued: &mut u16| {
+                            if let Some((pos, carrier)) = board.slots[..board.len()]
+                                .iter()
+                                .enumerate()
+                                .find(|(_, u)| !u.is_dead() && u.serial == serial)
+                                .map(|(pos, &u)| (pos, u))
+                            {
+                                board.trigger_unit_deathrattles(
+                                    carrier,
+                                    pos + 1,
+                                    opposing,
+                                    opposing_wave,
+                                    pools,
+                                    adj_repeats,
+                                    random,
+                                    issued,
+                                );
+                            }
+                        };
+                    if both_neighbors {
+                        for &serial in &target_serials[..count] {
+                            trigger_serial(self, serial, opposing, random, issued);
+                        }
+                    } else {
+                        let chosen = target_serials[usize::from(random.choose(count as u8))];
+                        trigger_serial(self, chosen, opposing, random, issued);
+                    }
                 }
             }
             FriendlyDeathrattle::TriggerAdjacentBattlecry { both_neighbors } => {

@@ -3430,6 +3430,11 @@ fn hammer_hero_and_timewarped_phalanx_decode_logged_script_data_scaling() {
     )
     .unwrap();
     decoded_hammer[0].apply_season_15_card_rules();
+    assert!(
+        decoded_hammer[0].unmodeled_effects.is_empty(),
+        "Hammer Hero should have no unmodeled effects: {:?}",
+        decoded_hammer[0].unmodeled_effects
+    );
     assert_eq!(
         decoded_hammer[0].stats.on_lose_shield,
         Some(crate::OnLoseShieldEffect::BuffWarband {
@@ -3469,6 +3474,11 @@ fn hammer_hero_and_timewarped_phalanx_decode_logged_script_data_scaling() {
     )
     .unwrap();
     decoded_phalanx[0].apply_season_15_card_rules();
+    assert!(
+        decoded_phalanx[0].unmodeled_effects.is_empty(),
+        "Timewarped Phalanx should have no unmodeled effects: {:?}",
+        decoded_phalanx[0].unmodeled_effects
+    );
     assert_eq!(
         decoded_phalanx[0]
             .stats
@@ -3479,5 +3489,168 @@ fn hammer_hero_and_timewarped_phalanx_decode_logged_script_data_scaling() {
             attack: 10,
             health: 10,
         })
+    );
+}
+
+#[test]
+fn rapid_reanimation_stored_minion_in_other_is_queued_and_not_flagged_as_active_effect() {
+    let mut cards = vec![
+        Card {
+            id: "BG19_010".into(),
+            dbf_id: 70790,
+            name: "Sewer Rat".into(),
+            kind: "MINION".into(),
+            tier: Some(2),
+            attack: Some(3),
+            health: Some(2),
+            cost: None,
+            pool_minion: true,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: vec!["BEAST".into()],
+            mechanics: vec!["DEATHRATTLE".into()],
+        },
+        Card {
+            id: "BG19_010t".into(),
+            dbf_id: 70791,
+            name: "Half-Shell".into(),
+            kind: "MINION".into(),
+            tier: Some(1),
+            attack: Some(2),
+            health: Some(3),
+            cost: None,
+            pool_minion: false,
+            pool_spell: false,
+            duos_exclusive: false,
+            buddy: false,
+            hero_dbf_id: None,
+            normal_dbf_id: None,
+            golden_dbf_id: None,
+            races: vec!["BEAST".into()],
+            mechanics: vec!["TAUNT".into()],
+        },
+    ];
+    cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let turtles: Vec<bg_state_engine::Minion> = (1..=7_u8)
+        .map(|pos| bg_state_engine::Minion {
+            entity_id: 100 + u32::from(pos),
+            card_id: Some("BG19_010t".into()),
+            position: pos,
+            attack: Some(2),
+            health: Some(3),
+            tavern_tier: Some(1),
+            keywords: vec!["TAUNT".into()],
+            golden: Some(false),
+            enchantments: Vec::new(),
+        })
+        .collect();
+    let turtle_entities: Vec<bg_state_engine::EntityState> = turtles
+        .iter()
+        .map(|m| bg_state_engine::EntityState {
+            entity_id: m.entity_id,
+            card_id: m.card_id.clone(),
+            card_type: Some("MINION".into()),
+            zone: Some("PLAY".into()),
+            tags: [
+                ("ATK".into(), "2".into()),
+                ("HEALTH".into(), "3".into()),
+                ("TECH_LEVEL".into(), "1".into()),
+                ("TAUNT".into(), "1".into()),
+            ]
+            .into(),
+            ..Default::default()
+        })
+        .collect();
+
+    let mut snap = bg_state_engine::CombatSnapshot::default();
+    snap.friendly.seat = 1;
+    snap.friendly.minions = vec![turtle_entities[0].clone()];
+    snap.opposing.seat = 2;
+    snap.opposing.minions = turtle_entities;
+    snap.opposing.hero_powers = vec![bg_state_engine::EntityState {
+        entity_id: 9086,
+        card_id: Some("BG25_HERO_103p".into()),
+        card_type: Some("HERO_POWER".into()),
+        zone: Some("PLAY".into()),
+        tags: [("TAG_SCRIPT_DATA_ENT_1".into(), "9824".into())].into(),
+        ..Default::default()
+    }];
+    // Even if a legacy snapshot carries zone="PLAY" on the backfilled script target in `other`,
+    // it must be recognized as Rapid Reanimation's stored minion rather than an active effect.
+    snap.opposing.other = vec![bg_state_engine::EntityState {
+        entity_id: 9824,
+        card_id: Some("BG19_010".into()),
+        card_type: Some("MINION".into()),
+        zone: Some("PLAY".into()),
+        tags: [
+            ("ATK".into(), "3".into()),
+            ("HEALTH".into(), "2".into()),
+            ("TECH_LEVEL".into(), "2".into()),
+            ("DEATHRATTLE".into(), "1".into()),
+            ("CREATOR".into(), "9086".into()),
+        ]
+        .into(),
+        ..Default::default()
+    }];
+
+    let combat = bg_state_engine::Combat {
+        round: 9,
+        clock: String::new(),
+        expected_opponent_seat: None,
+        observed_opponent_seat: Some(2),
+        observed_opponent_hero: None,
+        observed_ghost: Some(false),
+        friendly: vec![turtles[0].clone()],
+        opposing: turtles,
+        setup: bg_state_engine::CombatSetup {
+            friendly: bg_state_engine::Fighter {
+                tavern_tier: Some(3),
+                effective_health: Some(20),
+                ..Default::default()
+            },
+            opposing: bg_state_engine::Fighter {
+                tavern_tier: Some(3),
+                effective_health: Some(20),
+                ..Default::default()
+            },
+            damage_cap: Some(bg_state_engine::DamageCap::Capped(15)),
+            ..Default::default()
+        },
+        observed_damage: None,
+        combat_resolved: false,
+        lookahead_revision: 0,
+        estimated_combat_secs: None,
+        snapshot: Some(std::sync::Arc::new(snap)),
+        start: None,
+    };
+
+    let scenario = scenario_from_combat(&combat, &cards, StartMode::FirstAttackSnapshot).unwrap();
+    assert_eq!(scenario.opponent.saved_units.len(), 1);
+    assert_eq!(
+        scenario.opponent.space_queue,
+        vec![crate::SpaceSummon::SavedExactCopy { saved_idx: 0 }]
+    );
+
+    let est = super::estimate(
+        &combat,
+        &cards,
+        Settings {
+            iterations: 16,
+            seed: 7,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        est.unsupported_effects
+            .iter()
+            .all(|e| e.card_id.as_deref() != Some("BG19_010")),
+        "BG19_010 stored by Rapid Reanimation should not be reported as unsupported: {:?}",
+        est.unsupported_effects
     );
 }

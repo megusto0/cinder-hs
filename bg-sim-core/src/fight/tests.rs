@@ -7826,7 +7826,6 @@ fn timewarped_sweep_mechanics_execute_accurately() {
     use crate::{
         Deathrattle, FriendlyDeathrattle, Keyword, Minion, OnHandAddEffect, OnRebornEffect,
         OnSummonEffect, OnTakeDamageEffect, RallyEffect, Scenario, StartOfCombatRule, Tribe,
-        Warband,
     };
 
     // 1. Start-of-Combat: Timewarped Ultralisk (GainDistinctTribeStats), Timewarped Caretaker
@@ -7834,7 +7833,7 @@ fn timewarped_sweep_mechanics_execute_accurately() {
     //    Timewarped Deadstomper (BuffWarband on summon), Timewarped Sea Glass (MultiplyOwnStats
     //    with 1-charge limit), and Timewarped Busker (SummonRandomTribeAndGet with shop_pool).
     let scenario = Scenario {
-        friendly: Warband {
+        friendly: crate::Warband {
             tavern_tier: 5,
             hero_health: 30,
             minions: vec![
@@ -7907,7 +7906,7 @@ fn timewarped_sweep_mechanics_execute_accurately() {
             ],
             ..Default::default()
         },
-        opponent: Warband {
+        opponent: crate::Warband {
             tavern_tier: 5,
             hero_health: 30,
             minions: vec![Minion {
@@ -7984,7 +7983,7 @@ fn timewarped_sweep_mechanics_execute_accurately() {
     // 2. Timewarped Jungle King (BuffSummonedTribe) + Timewarped Deadstomper (BuffWarband on summon)
     //    + Timewarped Swabbie / Embalmer / Piper damage-taken 3-charge Blood Gem cap + OnReborn BuffWarband.
     let scenario2 = Scenario {
-        friendly: Warband {
+        friendly: crate::Warband {
             tavern_tier: 4,
             hero_health: 30,
             blood_gem: crate::BloodGem {
@@ -8042,7 +8041,7 @@ fn timewarped_sweep_mechanics_execute_accurately() {
             ],
             ..Default::default()
         },
-        opponent: Warband {
+        opponent: crate::Warband {
             tavern_tier: 4,
             hero_health: 30,
             minions: vec![Minion {
@@ -8069,4 +8068,285 @@ fn timewarped_sweep_mechanics_execute_accurately() {
     }
     b2.resolve_damage_taken(compiled2.pools(), &mut random);
     assert_eq!((b2.blood_gem.attack, b2.blood_gem.health), (4, 1));
+}
+
+#[test]
+fn kangors_apprentice_summons_plain_copies_of_first_dead_mechs() {
+    let mut random = test_random();
+    let mut issued = 0;
+
+    // 1. Buffed + magnetized Mech (innate Divine Shield + base 3/2, buffed to 50/50 + temp Taunt + magnetized DR)
+    //    and a Golden Mech (base 8/8, buffed to 40/40) die before Kangor's Apprentice.
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 50,
+                    health: 50,
+                    base_attack: Some(3),
+                    base_health: Some(2),
+                    tier: 3,
+                    tribes: vec![Tribe::Mech],
+                    keywords: vec![Keyword::DivineShield],
+                    temporary_keywords: vec![Keyword::Taunt],
+                    deathrattle: Some(Deathrattle {
+                        attack: 1,
+                        health: 1,
+                        count: 1,
+                        tier: 1,
+                        tribes: vec![Tribe::Mech],
+                        ..Default::default()
+                    }),
+                    extra_deathrattles: vec![Deathrattle {
+                        attack: 2,
+                        health: 2,
+                        count: 1,
+                        tier: 1,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 40,
+                    health: 40,
+                    base_attack: Some(8),
+                    base_health: Some(8),
+                    tier: 4,
+                    golden: true,
+                    tribes: vec![Tribe::Mech],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 30,
+                    health: 30,
+                    base_attack: Some(5),
+                    base_health: Some(5),
+                    tier: 4,
+                    tribes: vec![Tribe::Mech],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 6,
+                    tier: 5,
+                    deathrattle: crate::rules::deathrattle("BGS_012"),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 50,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut opposing] = compiled.boards;
+    // Kill Mech 0 (spawns 1/1 Mech + 2/2 non-Mech token), then clear both tokens so board has Mech 1, Mech 2, Kangor.
+    friendly.slots[0].health = 0;
+    friendly.resolve_deaths(&mut opposing, compiled.pools(), &mut random, &mut issued);
+    while friendly.len() > 3 {
+        friendly.slots[0].health = 0;
+        friendly.resolve_deaths(&mut opposing, compiled.pools(), &mut random, &mut issued);
+    }
+    // Kill Mech 1 and Mech 2 so only Kangor remains.
+    while friendly.len() > 1 {
+        friendly.slots[0].health = 0;
+        friendly.resolve_deaths(&mut opposing, compiled.pools(), &mut random, &mut issued);
+    }
+    // Now kill Kangor's Apprentice (slot 0).
+    assert_eq!(friendly.len(), 1);
+    friendly.slots[0].health = 0;
+    friendly.resolve_deaths(&mut opposing, compiled.pools(), &mut random, &mut issued);
+
+    // Must summon plain copies of ONLY the first 2 dead Mechs:
+    // Slot 0: plain 3/2 with innate Divine Shield, NO temp Taunt, only base DR (dr_len == 1).
+    // Slot 1: plain 1/1 Microbot token (or 8/8 golden if Microbot didn't die; Microbot WAS killed second!).
+    assert_eq!(friendly.len(), 2);
+    assert_eq!((friendly.slots[0].attack, friendly.slots[0].health), (3, 2));
+    assert!(friendly.slots[0].has(Keyword::DivineShield, &compiled.templates));
+    assert!(!friendly.slots[0].has(Keyword::Taunt, &compiled.templates));
+    assert_eq!(friendly.slots[0].dr_len(), 1);
+    // Second Mech that died was the 1/1 Microbot token (template == 0 -> clean 1/1 preserved!).
+    assert_eq!((friendly.slots[1].attack, friendly.slots[1].health), (1, 1));
+
+    // Golden Kangor's Apprentice (TB_BaconUps_087) summons up to 4 plain Mechs, preserving golden flag.
+    let mut golden_scenario = scenario.clone();
+    golden_scenario.friendly.minions[0].deathrattle = None;
+    golden_scenario.friendly.minions[0]
+        .extra_deathrattles
+        .clear();
+    golden_scenario.friendly.minions[3].deathrattle = crate::rules::deathrattle("TB_BaconUps_087");
+    let compiled_g = Combat::from_scenario(&golden_scenario).unwrap();
+    let [mut fg, mut og] = compiled_g.boards;
+    for _ in 0..3 {
+        fg.slots[0].health = 0;
+        fg.resolve_deaths(&mut og, compiled_g.pools(), &mut random, &mut issued);
+    }
+    fg.slots[0].health = 0;
+    fg.resolve_deaths(&mut og, compiled_g.pools(), &mut random, &mut issued);
+    assert_eq!(fg.len(), 3);
+    assert_eq!((fg.slots[0].attack, fg.slots[0].health), (3, 2));
+    assert_eq!((fg.slots[1].attack, fg.slots[1].health), (8, 8));
+    assert!(fg.slots[1].bit(ubits::GOLDEN));
+    assert_eq!((fg.slots[2].attack, fg.slots[2].health), (5, 5));
+
+    // Reborn Ancestral Automaton must apply its prior automaton_count aura (+3/+2 per prior summon).
+    let auto_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            automaton_count: 2,
+            minions: vec![Minion {
+                attack: 9,
+                health: 8,
+                base_attack: Some(3),
+                base_health: Some(4),
+                reborn_attack: Some(3),
+                tier: 2,
+                tribes: vec![Tribe::Mech],
+                keywords: vec![Keyword::Reborn],
+                is_automaton: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        opponent: scenario.opponent,
+        damage_cap: None,
+    };
+    let compiled_a = Combat::from_scenario(&auto_scenario).unwrap();
+    let [mut fa, mut oa] = compiled_a.boards;
+    fa.slots[0].health = 0;
+    fa.resolve_deaths(&mut oa, compiled_a.pools(), &mut random, &mut issued);
+    assert_eq!(fa.len(), 1);
+    // Base 3/1 reborn + 2 prior automatons (+6/+4) = 9/5, and automaton_count incremented to 3.
+    assert_eq!((fa.slots[0].attack, fa.slots[0].health), (9, 5));
+    assert_eq!(fa.automaton_count, 3);
+}
+
+#[test]
+fn timewarped_warghoul_triggers_adjacent_deathrattles_without_recursing_into_warghoul() {
+    let mut random = test_random();
+    let mut issued = 0;
+
+    // 1. Normal Timewarped Warghoul adjacent to another Warghoul (left) and a Sewer Rat (right):
+    //    must ONLY trigger Sewer Rat (never recurse into the other Warghoul!).
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 9,
+                    health: 3,
+                    tier: 5,
+                    keywords: vec![Keyword::Taunt],
+                    deathrattle: crate::rules::deathrattle("BG34_Giant_331"),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 9,
+                    health: 3,
+                    tier: 5,
+                    keywords: vec![Keyword::Taunt],
+                    deathrattle: crate::rules::deathrattle("BG34_Giant_331"),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 2,
+                    tier: 2,
+                    tribes: vec![Tribe::Beast],
+                    deathrattle: crate::rules::deathrattle("BG19_010"),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 50,
+                tier: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut opposing] = compiled.boards;
+    // Kill middle Warghoul (slot 1) -> must trigger right Sewer Rat (spawning 2/3 Taunt Turtle) and ignore left Warghoul.
+    friendly.slots[1].health = 0;
+    friendly.resolve_deaths(&mut opposing, compiled.pools(), &mut random, &mut issued);
+    assert_eq!(friendly.len(), 3);
+    assert_eq!((friendly.slots[2].attack, friendly.slots[2].health), (2, 3));
+
+    // 2. Golden Timewarped Warghoul between two Sewer Rats triggers BOTH neighbors
+    //    even after the left neighbor spawns a 2/3 Turtle shifting board indices!
+    let golden_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 3,
+                    health: 2,
+                    tier: 2,
+                    tribes: vec![Tribe::Beast],
+                    deathrattle: crate::rules::deathrattle("BG19_010"),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 18,
+                    health: 6,
+                    tier: 5,
+                    golden: true,
+                    keywords: vec![Keyword::Taunt],
+                    deathrattle: crate::rules::deathrattle("BG34_Giant_331_G"),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 2,
+                    tier: 2,
+                    tribes: vec![Tribe::Beast],
+                    deathrattle: crate::rules::deathrattle("BG19_010"),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: scenario.opponent.clone(),
+        damage_cap: None,
+    };
+    let compiled_g = Combat::from_scenario(&golden_scenario).unwrap();
+    let [mut fg, mut og] = compiled_g.boards;
+    fg.slots[1].health = 0;
+    fg.resolve_deaths(&mut og, compiled_g.pools(), &mut random, &mut issued);
+    // 2 surviving Sewer Rats + 2 spawned 2/3 Turtles = 4 minions.
+    assert_eq!(fg.len(), 4);
+    assert_eq!((fg.slots[1].attack, fg.slots[1].health), (2, 3));
+    assert_eq!((fg.slots[3].attack, fg.slots[3].health), (2, 3));
+
+    // Zero heap allocations per trial invariant.
+    let mut trial_rng = test_random();
+    TRIAL_ALLOCATIONS.with(|counter| counter.set(Some(0)));
+    black_box(compiled_g.run(&mut trial_rng, Some(1)));
+    assert_eq!(
+        TRIAL_ALLOCATIONS.with(|counter| counter.replace(None)),
+        Some(0)
+    );
 }

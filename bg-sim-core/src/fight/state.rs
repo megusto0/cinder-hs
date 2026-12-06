@@ -65,6 +65,8 @@ pub(super) mod hooks {
 pub(super) struct UnitTemplate {
     pub(super) base_attack: i32,
     pub(super) base_health: i32,
+    pub(super) base_flags: u16,
+    pub(super) base_dr: u16,
     pub(super) golden_slot: Option<NonZeroU16>,
     pub(super) avenge: Option<Avenge>,
     pub(super) rally: Option<RallyEffect>,
@@ -929,6 +931,12 @@ impl Unit {
         let mut tpl = UnitTemplate {
             base_attack: minion.base_attack.unwrap_or(minion.attack),
             base_health: minion.base_health.unwrap_or(minion.health),
+            base_flags: initial_flags,
+            base_dr: if minion.deathrattle.is_some() {
+                dr_ids[0]
+            } else {
+                0
+            },
             golden_slot,
             avenge: minion.avenge,
             rally: minion.rally,
@@ -1111,7 +1119,6 @@ pub(super) mod bbits {
     pub(crate) const FIRST_DEATH_SHARED: u16 = 1 << 7;
     pub(crate) const FIRST_SUMMON_CAPTURED: u16 = 1 << 8;
     pub(crate) const FIRST_SOC_CONSUMED: u16 = 1 << 9;
-    pub(crate) const HAS_FIRST_DEAD_MECH: u16 = 1 << 10;
     pub(crate) const HAS_FIRST_DEAD_DEMON: u16 = 1 << 11;
     pub(crate) const DEFER_SPACE_SUMMONS: u16 = 1 << 12;
     pub(crate) const DEITY_EVER_AWAKENED: u16 = 1 << 13;
@@ -1129,6 +1136,7 @@ pub(crate) struct Board {
     pub(super) saved_slots: [u8; 8],
     pub(super) resummon_slots: [u8; 3],
     pub(super) dead_aberration_slots: [u8; 4],
+    pub(super) dead_mech_slots: [u8; 4],
     pub(super) secrets: [Option<CombatSecret>; 5],
     pub(super) side_avenge_deaths: [u8; 6],
     pub(super) side_avenge_atk_step: [u16; 6],
@@ -1175,7 +1183,7 @@ pub(crate) struct Board {
     pub(super) saved_len: u8,
     pub(super) resummon_len: u8,
     pub(super) dead_aberration_count: u8,
-    pub(super) first_dead_mech_slot: u8,
+    pub(super) dead_mech_count: u8,
     pub(super) first_dead_demon_slot: u8,
     pub(super) space_queue_len: u8,
     pub(super) secrets_len: u8,

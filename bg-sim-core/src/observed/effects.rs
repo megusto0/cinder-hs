@@ -1932,19 +1932,24 @@ pub(super) fn snapshot_unsupported_effects_for_mode(
         ] {
             for entity in entities {
                 if source == EffectSource::Other
-                    && entity
-                        .zone
-                        .as_deref()
-                        .is_some_and(|zone| !matches!(zone, "PLAY" | "SECRET"))
-                    && (script_targets.contains(&entity.entity_id)
-                        || state.hero_powers.iter().any(|power| {
-                            power.card_id.as_deref() == Some(super::LOCK_AND_LOAD)
-                                && power.entity_id != 0
-                                && entity.tag_i64("CREATOR") == Some(i64::from(power.entity_id))
-                        }))
+                    && ((script_targets.contains(&entity.entity_id)
+                        && (entity
+                            .zone
+                            .as_deref()
+                            .is_some_and(|zone| !matches!(zone, "PLAY" | "SECRET"))
+                            || entity.card_type.as_deref() == Some("MINION")))
+                        || (entity
+                            .zone
+                            .as_deref()
+                            .is_some_and(|zone| !matches!(zone, "PLAY" | "SECRET"))
+                            && state.hero_powers.iter().any(|power| {
+                                power.card_id.as_deref() == Some(super::LOCK_AND_LOAD)
+                                    && power.entity_id != 0
+                                    && entity.tag_i64("CREATOR") == Some(i64::from(power.entity_id))
+                            })))
                 {
-                    // Stored script targets preserved in `side.other` (e.g. Lock and Load)
-                    // are not independent active side effects.
+                    // Stored script targets preserved in `side.other` (e.g. Lock and Load,
+                    // Rapid Reanimation) are not independent active side effects.
                     continue;
                 }
                 let source = if entity.zone.as_deref() == Some("SECRET") {

@@ -1148,6 +1148,8 @@ impl CombatLookahead {
                         changed = true;
                     }
                 } else {
+                    backfilled.zone = Some("SETASIDE".into());
+                    backfilled.tags.insert("ZONE".into(), "SETASIDE".into());
                     side.other.push(backfilled);
                     changed = true;
                 }

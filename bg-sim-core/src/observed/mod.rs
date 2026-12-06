@@ -624,6 +624,28 @@ fn apply_logged_lock_and_load(
             && effect.card_id.as_deref() == Some(LOCK_AND_LOAD)
     };
     for power in &state.hero_powers {
+        if power.card_id.as_deref() == Some(crate::rules::hero_powers::RAPID_REANIMATION) {
+            if start_mode == StartMode::FirstAttackSnapshot
+                && warband.minions.len() == crate::MAX_BOARD_SIZE
+                && let Some(target_id) = power.script_entity(1)
+                && !state.minions.iter().any(|minion| {
+                    minion.entity_id == target_id
+                        || minion.copied_from_entity_id() == Some(target_id)
+                })
+                && let Some(entity) = state.entity_by_id(target_id)
+                && power.entity_id != 0
+                && entity.tag_i64("CREATOR") == Some(i64::from(power.entity_id))
+                && let Some(minion) =
+                    entity_to_minion(entity, cards, side_fighter, warband.effects.season_15)
+            {
+                let saved_idx = warband.saved_units.len() as u8;
+                warband.saved_units.push(minion);
+                warband
+                    .space_queue
+                    .push(SpaceSummon::SavedExactCopy { saved_idx });
+            }
+            continue;
+        }
         if power.card_id.as_deref() != Some(LOCK_AND_LOAD) {
             continue;
         }
