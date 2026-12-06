@@ -4443,6 +4443,10 @@ impl SimulatorView {
             SwingKind::ScamIntoEnemy {
                 friendly_slot,
                 enemy_slot,
+            }
+            | SwingKind::CarryFreeKill {
+                friendly_slot,
+                enemy_slot,
             } => (
                 Some(usize::from(friendly_slot)),
                 Some(usize::from(enemy_slot)),
@@ -4467,6 +4471,9 @@ impl SimulatorView {
                 None,
             ),
             SwingKind::ValueTrade { friendly_slot }
+            | SwingKind::OpeningKill { friendly_slot }
+            | SwingKind::KeptDivineShield { friendly_slot }
+            | SwingKind::CarryMultiKill { friendly_slot, .. }
             | SwingKind::BacklineSurvived { friendly_slot }
             | SwingKind::CleaveThreeTargets { friendly_slot } => {
                 (Some(usize::from(friendly_slot)), None, None, false, None)
@@ -5072,9 +5079,79 @@ impl SimulatorView {
                     "Value trade".to_owned()
                 },
                 if ru {
-                    format!("{} выживает в 1-й атаке", f_stats(friendly_slot))
+                    format!("{} убивает цель и выживает", f_stats(friendly_slot))
                 } else {
-                    format!("{} survives first attack", f_stats(friendly_slot))
+                    format!("{} kills target & survives", f_stats(friendly_slot))
+                },
+                f_minion(friendly_slot),
+                None,
+            ),
+            SwingKind::OpeningKill { friendly_slot } => (
+                if ru {
+                    "Добивание в 1-й атаке".to_owned()
+                } else {
+                    "Opening kill".to_owned()
+                },
+                if ru {
+                    format!("{} добивает цель со щитом", f_stats(friendly_slot))
+                } else {
+                    format!("{} finishes target with shield", f_stats(friendly_slot))
+                },
+                f_minion(friendly_slot),
+                None,
+            ),
+            SwingKind::KeptDivineShield { friendly_slot } => (
+                if ru {
+                    "Сохраняет Бож. щит".to_owned()
+                } else {
+                    "Keeps Divine Shield".to_owned()
+                },
+                if ru {
+                    format!("{} бьёт с целым щитом", f_stats(friendly_slot))
+                } else {
+                    format!("{} attacks with shield intact", f_stats(friendly_slot))
+                },
+                f_minion(friendly_slot),
+                None,
+            ),
+            SwingKind::CarryFreeKill {
+                friendly_slot,
+                enemy_slot,
+            } => (
+                if ru {
+                    "Керри забирает со щитом".to_owned()
+                } else {
+                    "Free kill on big enemy".to_owned()
+                },
+                if ru {
+                    format!(
+                        "{} убивает {} без урона",
+                        f_stats(friendly_slot),
+                        e_stats(enemy_slot)
+                    )
+                } else {
+                    format!(
+                        "{} kills {} with shield",
+                        f_stats(friendly_slot),
+                        e_stats(enemy_slot)
+                    )
+                },
+                f_minion(friendly_slot),
+                e_minion(enemy_slot),
+            ),
+            SwingKind::CarryMultiKill {
+                friendly_slot,
+                min_kills,
+            } => (
+                if ru {
+                    format!("Керри: {min_kills}+ убийств")
+                } else {
+                    format!("Carry gets {min_kills}+ kills")
+                },
+                if ru {
+                    format!("{} забирает {min_kills}+ врагов", f_stats(friendly_slot))
+                } else {
+                    format!("{} clears {min_kills}+ enemies", f_stats(friendly_slot))
                 },
                 f_minion(friendly_slot),
                 None,

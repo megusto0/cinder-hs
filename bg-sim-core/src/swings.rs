@@ -2,8 +2,9 @@
 //!
 //! Runs a lightweight, zero-allocation telemetry pass over Monte Carlo trials
 //! to identify the 3–4 RNG forks (opening coin flip, scam trading with a big
-//! carry, value-trading vs. bumping into a carry, backline engine survival,
-//! cleave positioning) that explain the largest share of outcome variance.
+//! carry, Divine Shield preservation, carry free kills / multi-kills, true
+//! value trades vs. bumping into a carry, backline engine survival, cleave
+//! positioning) that explain the largest share of outcome variance.
 
 use anyhow::Result;
 
@@ -22,8 +23,16 @@ pub enum SwingKind {
     EnemyIntoScam { enemy_slot: u8, friendly_slot: u8 },
     /// Your scam unit attacked into and killed/neutralized an opponent carry.
     ScamIntoEnemy { friendly_slot: u8, enemy_slot: u8 },
-    /// Your unit survived its opening attack while killing or popping shield on its target.
+    /// Your non-Divine-Shield unit killed its target and survived its opening attack.
     ValueTrade { friendly_slot: u8 },
+    /// Your Divine-Shield unit finished off a target on its opening attack and survived.
+    OpeningKill { friendly_slot: u8 },
+    /// Your Divine-Shield unit kept its shield intact until it got to attack.
+    KeptDivineShield { friendly_slot: u8 },
+    /// Your carry killed a top opponent carry for free with Divine Shield (0 HP lost).
+    CarryFreeKill { friendly_slot: u8, enemy_slot: u8 },
+    /// Your top carry cleared at least `min_kills` enemy minions before dying.
+    CarryMultiKill { friendly_slot: u8, min_kills: u8 },
     /// Your unit avoided hitting a top opponent carry on its opening attack.
     AvoidedBigEnemy { friendly_slot: u8, enemy_slot: u8 },
     /// Your fragile backline engine survived the opponent's opening 2 attacks.
@@ -79,9 +88,12 @@ pub(crate) struct SwingTrial {
     pub(crate) friendly_first: bool,
     side_attacks: [u8; 2],
     friendly_first_atk_seen: u8,
-    friendly_value_trade: u8,
+    friendly_opening_kill: u8,
+    friendly_kept_ds_to_attack: u8,
     friendly_first_target: [u8; MAX_BOARD_SIZE],
     friendly_died_first_atk: u8,
+    friendly_kills: [u8; MAX_BOARD_SIZE],
+    friendly_shielded_kill_enemy: [u8; MAX_BOARD_SIZE],
     enemy_attacked_into_scam: [u8; MAX_BOARD_SIZE],
     friendly_scam_hit_enemy: [u8; MAX_BOARD_SIZE],
     died_early: [u8; 2],
@@ -98,9 +110,12 @@ impl SwingTrial {
             friendly_first: true,
             side_attacks: [0, 0],
             friendly_first_atk_seen: 0,
-            friendly_value_trade: 0,
+            friendly_opening_kill: 0,
+            friendly_kept_ds_to_attack: 0,
             friendly_first_target: [0xFF; MAX_BOARD_SIZE],
             friendly_died_first_atk: 0,
+            friendly_kills: [0; MAX_BOARD_SIZE],
+            friendly_shielded_kill_enemy: [0; MAX_BOARD_SIZE],
             enemy_attacked_into_scam: [0; MAX_BOARD_SIZE],
             friendly_scam_hit_enemy: [0; MAX_BOARD_SIZE],
             died_early: [0, 0],
@@ -131,7 +146,8 @@ impl SwingTrial {
         def_serial: u16,
         att_dead: bool,
         def_dead: bool,
-        def_shield_popped: bool,
+        att_had_shield: bool,
+        def_had_shield: bool,
         def_neutered: bool,
         att_neutered: bool,
         att_had_cleave: bool,
@@ -148,22 +164,40 @@ impl SwingTrial {
             if (self.friendly_first_atk_seen & bit) == 0 {
                 self.friendly_first_atk_seen |= bit;
                 self.friendly_first_target[f] = def_slot.map_or(0xFF, |e| e as u8);
+                if att_had_shield {
+                    self.friendly_kept_ds_to_attack |= bit;
+                }
                 if att_dead {
                     self.friendly_died_first_atk |= bit;
-                } else if def_dead || def_shield_popped || def_neutered {
-                    self.friendly_value_trade |= bit;
+                } else if def_dead {
+                    self.friendly_opening_kill |= bit;
                 }
             }
-            if let Some(e) = def_slot
-                && (def_dead || def_neutered)
-            {
-                self.friendly_scam_hit_enemy[f] |= 1_u8 << e;
+            if def_dead {
+                self.friendly_kills[f] = self.friendly_kills[f].saturating_add(1);
+            }
+            if let Some(e) = def_slot {
+                if def_dead || def_neutered {
+                    self.friendly_scam_hit_enemy[f] |= 1_u8 << e;
+                }
+                if def_dead && att_had_shield && !att_dead {
+                    self.friendly_shielded_kill_enemy[f] |= 1_u8 << e;
+                }
             }
         } else if att_side == 1
-            && let (Some(e), Some(f)) = (att_slot, def_slot)
-            && (att_dead || att_neutered)
+            && let Some(f) = def_slot
         {
-            self.enemy_attacked_into_scam[e] |= 1_u8 << f;
+            if att_dead {
+                self.friendly_kills[f] = self.friendly_kills[f].saturating_add(1);
+            }
+            if let Some(e) = att_slot {
+                if att_dead || att_neutered {
+                    self.enemy_attacked_into_scam[e] |= 1_u8 << f;
+                }
+                if att_dead && def_had_shield && !def_dead {
+                    self.friendly_shielded_kill_enemy[f] |= 1_u8 << e;
+                }
+            }
         }
 
         if att_had_cleave && let Some(s) = att_slot {
@@ -249,15 +283,15 @@ fn is_backline_engine(m: &Minion, max_board_stat: i32) -> bool {
     i64::from(stat) <= fragile_cap
 }
 
-fn select_top_enemy_carries(opponents: &[Minion]) -> Vec<usize> {
-    if opponents.len() < 2 {
-        return opponents
+fn select_top_carries(minions: &[Minion]) -> Vec<usize> {
+    if minions.len() < 2 {
+        return minions
             .first()
             .filter(|m| minion_stat_total(m) >= 16)
             .map(|_| vec![0])
             .unwrap_or_default();
     }
-    let mut ranked: Vec<(usize, i32)> = opponents
+    let mut ranked: Vec<(usize, i32)> = minions
         .iter()
         .enumerate()
         .map(|(i, m)| (i, minion_stat_total(m)))
@@ -283,6 +317,10 @@ enum CandidateSpec {
     EnemyIntoScam { enemy: usize, friendly: usize },
     ScamIntoEnemy { friendly: usize, enemy: usize },
     ValueTrade { friendly: usize },
+    OpeningKill { friendly: usize },
+    KeptDivineShield { friendly: usize },
+    CarryFreeKill { friendly: usize, enemy: usize },
+    CarryMultiKill { friendly: usize, min_kills: u8 },
     AvoidedBigEnemy { friendly: usize, enemy: usize },
     BacklineSurvived { friendly: usize },
     EnemyBacklineSniped { enemy: usize },
@@ -301,11 +339,22 @@ impl CandidateSpec {
             Self::ScamIntoEnemy { friendly, enemy } => {
                 Some((t.friendly_scam_hit_enemy[friendly] & (1_u8 << enemy)) != 0)
             }
-            Self::ValueTrade { friendly } => {
+            Self::ValueTrade { friendly } | Self::OpeningKill { friendly } => {
                 let bit = 1_u8 << friendly;
                 ((t.friendly_first_atk_seen & bit) != 0)
-                    .then_some((t.friendly_value_trade & bit) != 0)
+                    .then_some((t.friendly_opening_kill & bit) != 0)
             }
+            Self::KeptDivineShield { friendly } => {
+                let bit = 1_u8 << friendly;
+                Some((t.friendly_kept_ds_to_attack & bit) != 0)
+            }
+            Self::CarryFreeKill { friendly, enemy } => {
+                Some((t.friendly_shielded_kill_enemy[friendly] & (1_u8 << enemy)) != 0)
+            }
+            Self::CarryMultiKill {
+                friendly,
+                min_kills,
+            } => Some(t.friendly_kills[friendly] >= min_kills),
             Self::AvoidedBigEnemy { friendly, enemy } => {
                 let bit = 1_u8 << friendly;
                 ((t.friendly_first_atk_seen & bit) != 0).then_some(
@@ -337,17 +386,12 @@ struct CandidateAcc {
     score_false: f64,
     wins_true: u32,
     wins_false: u32,
-    /// Preferred sample where event == true AND friendly won (falls back to any true trial).
     sample_true_win: Option<u32>,
     sample_true_any: Option<u32>,
-    /// Preferred sample where event == false AND friendly lost (falls back to any false trial).
     sample_false_loss: Option<u32>,
     sample_false_any: Option<u32>,
-    /// Preferred sample where event == true AND friendly lost (used if FirstAttacker flips).
     sample_true_loss: Option<u32>,
-    /// Preferred sample where event == false AND friendly won (used if FirstAttacker flips).
     sample_false_win: Option<u32>,
-    /// Compact trial bitset for correlation-based deduplication (first 256 trials).
     bits: [u64; 4],
 }
 
@@ -444,7 +488,7 @@ fn bitset_agreement(a: &[u64; 4], b: &[u64; 4], sample_n: u32) -> f32 {
 }
 
 fn build_candidates(scenario: &Scenario) -> Vec<CandidateAcc> {
-    let mut out = Vec::with_capacity(32);
+    let mut out = Vec::with_capacity(48);
     let friendly = &scenario.friendly.minions;
     let opponent = &scenario.opponent.minions;
 
@@ -452,11 +496,15 @@ fn build_candidates(scenario: &Scenario) -> Vec<CandidateAcc> {
         out.push(CandidateAcc::new(CandidateSpec::FirstAttacker));
     }
 
-    let enemy_carries = select_top_enemy_carries(opponent);
+    let friendly_carries = select_top_carries(friendly);
+    let enemy_carries = select_top_carries(opponent);
     let friendly_max = friendly.iter().map(minion_stat_total).max().unwrap_or(0);
     let enemy_max = opponent.iter().map(minion_stat_total).max().unwrap_or(0);
 
     for (f_idx, fm) in friendly.iter().enumerate().take(MAX_BOARD_SIZE) {
+        let has_ds = has_keyword(fm, Keyword::DivineShield);
+        let is_carry = friendly_carries.contains(&f_idx);
+
         if is_scam_minion(fm) {
             for &e_idx in &enemy_carries {
                 out.push(CandidateAcc::new(CandidateSpec::EnemyIntoScam {
@@ -469,17 +517,46 @@ fn build_candidates(scenario: &Scenario) -> Vec<CandidateAcc> {
                 }));
             }
         } else {
-            // Track value-trade vs. bumping into a top enemy carry for opening attackers.
             if f_idx < 4 && fm.attack > 0 {
-                out.push(CandidateAcc::new(CandidateSpec::ValueTrade {
-                    friendly: f_idx,
-                }));
+                if has_ds {
+                    out.push(CandidateAcc::new(CandidateSpec::OpeningKill {
+                        friendly: f_idx,
+                    }));
+                } else {
+                    out.push(CandidateAcc::new(CandidateSpec::ValueTrade {
+                        friendly: f_idx,
+                    }));
+                }
                 for &e_idx in &enemy_carries {
-                    // Only relevant if this minion is smaller than the enemy carry (can die into it).
-                    if opponent[e_idx].attack >= fm.health.max(1) {
+                    if !has_ds && opponent[e_idx].attack >= fm.health.max(1) {
                         out.push(CandidateAcc::new(CandidateSpec::AvoidedBigEnemy {
                             friendly: f_idx,
                             enemy: e_idx,
+                        }));
+                    }
+                }
+            }
+            if has_ds && fm.attack > 0 && (is_carry || !has_keyword(fm, Keyword::Taunt)) {
+                out.push(CandidateAcc::new(CandidateSpec::KeptDivineShield {
+                    friendly: f_idx,
+                }));
+            }
+            if has_ds && is_carry {
+                for &e_idx in &enemy_carries {
+                    if fm.attack >= opponent[e_idx].health.max(1) {
+                        out.push(CandidateAcc::new(CandidateSpec::CarryFreeKill {
+                            friendly: f_idx,
+                            enemy: e_idx,
+                        }));
+                    }
+                }
+            }
+            if is_carry && opponent.len() >= 2 {
+                for min_kills in [2_u8, 3, 4] {
+                    if usize::from(min_kills) <= opponent.len() {
+                        out.push(CandidateAcc::new(CandidateSpec::CarryMultiKill {
+                            friendly: f_idx,
+                            min_kills,
                         }));
                     }
                 }
@@ -633,6 +710,27 @@ pub fn analyze_key_swings(
                         CandidateSpec::ValueTrade { friendly } => SwingKind::ValueTrade {
                             friendly_slot: friendly as u8,
                         },
+                        CandidateSpec::OpeningKill { friendly } => SwingKind::OpeningKill {
+                            friendly_slot: friendly as u8,
+                        },
+                        CandidateSpec::KeptDivineShield { friendly } => {
+                            SwingKind::KeptDivineShield {
+                                friendly_slot: friendly as u8,
+                            }
+                        }
+                        CandidateSpec::CarryFreeKill { friendly, enemy } => {
+                            SwingKind::CarryFreeKill {
+                                friendly_slot: friendly as u8,
+                                enemy_slot: enemy as u8,
+                            }
+                        }
+                        CandidateSpec::CarryMultiKill {
+                            friendly,
+                            min_kills,
+                        } => SwingKind::CarryMultiKill {
+                            friendly_slot: friendly as u8,
+                            min_kills,
+                        },
                         CandidateSpec::AvoidedBigEnemy { friendly, enemy } => {
                             SwingKind::AvoidedBigEnemy {
                                 friendly_slot: friendly as u8,
@@ -709,7 +807,8 @@ pub fn analyze_key_swings(
             })
     });
 
-    // Deduplicate overlapping minion pairs & highly correlated bitsets; keep top 4.
+    // Deduplicate overlapping minion pairs, duplicate MultiKill thresholds on the same carry,
+    // and highly correlated bitsets; keep top 4.
     let mut selected: Vec<(KeySwingFactor, [u64; 4], u32)> = Vec::with_capacity(4);
     for (factor, bits, obs) in scored {
         if selected.len() >= 4 {
@@ -725,6 +824,10 @@ pub fn analyze_key_swings(
                     friendly_slot,
                     enemy_slot,
                 }
+                | SwingKind::CarryFreeKill {
+                    friendly_slot,
+                    enemy_slot,
+                }
                 | SwingKind::AvoidedBigEnemy {
                     friendly_slot,
                     enemy_slot,
@@ -737,6 +840,10 @@ pub fn analyze_key_swings(
                 SwingKind::EnemyIntoScam { friendly_slot, .. }
                 | SwingKind::ScamIntoEnemy { friendly_slot, .. }
                 | SwingKind::ValueTrade { friendly_slot }
+                | SwingKind::OpeningKill { friendly_slot }
+                | SwingKind::KeptDivineShield { friendly_slot }
+                | SwingKind::CarryFreeKill { friendly_slot, .. }
+                | SwingKind::CarryMultiKill { friendly_slot, .. }
                 | SwingKind::AvoidedBigEnemy { friendly_slot, .. }
                 | SwingKind::BacklineSurvived { friendly_slot }
                 | SwingKind::CleaveThreeTargets { friendly_slot } => Some(friendly_slot),
@@ -749,6 +856,14 @@ pub fn analyze_key_swings(
                 .any(|(s, _, _)| pair_key(s.kind) == Some(pk))
         });
         if dup_pair {
+            continue;
+        }
+        // Only keep the single highest-variance CarryMultiKill threshold per friendly carry.
+        if let SwingKind::CarryMultiKill { friendly_slot, .. } = factor.kind
+            && selected.iter().any(|(s, _, _)| {
+                matches!(s.kind, SwingKind::CarryMultiKill { friendly_slot: fs, .. } if fs == friendly_slot)
+            })
+        {
             continue;
         }
         let same_friendly_count = friendly_slot_of(factor.kind).map_or(0, |fs| {
@@ -794,7 +909,6 @@ mod tests {
 
     #[test]
     fn equal_board_coin_flip_surfaces_first_attacker_swing() {
-        // Two identical Immune-While-Attacking minions: whoever attacks first wins 100% of the time.
         let mut cannon = plain(20, 10);
         cannon.keywords.push(Keyword::ImmuneWhileAttacking);
         let scenario = Scenario {
@@ -826,7 +940,6 @@ mod tests {
         );
         let first = &report.factors[0];
         assert!(first.delta_pct > 90.0);
-        // Sample trial must replay cleanly with the exact same seed.
         let sample = first.sample_true_trial.expect("sample true trial");
         let steps = replay_combat_steps(
             &scenario,
@@ -842,9 +955,6 @@ mod tests {
 
     #[test]
     fn big_enemy_into_scam_is_attributed_with_positive_swing() {
-        // Opponent has 100/100 carry + 6/6 fillers; friendly has 1/1 Venomous + 15/15s.
-        // If enemy 100/100 hits the 1/1 Venomous (or Venomous hits 100/100), friendly wins;
-        // otherwise enemy 100/100 sweeps.
         let mut venom = plain(1, 1);
         venom.keywords.push(Keyword::Venomous);
         let scenario = Scenario {
@@ -882,9 +992,6 @@ mod tests {
 
     #[test]
     fn backline_titus_survival_is_attributed() {
-        // Friendly has untaunted deathrattle summoner + fragile Titus (1/7); opponent has 3x 14/14.
-        // If opponent snipes Titus early before the deathrattle pops, friendly loses; if Titus survives,
-        // double summons crush the enemy board.
         let mut dr = plain(10, 10);
         dr.deathrattle = Some(Deathrattle {
             attack: 12,
@@ -923,16 +1030,11 @@ mod tests {
 
     #[test]
     fn value_trade_avoiding_big_enemy_is_attributed() {
-        // Friendly 20/20 DS + 10/10 vs Opponent 50/50 + 15/15 + 15/15.
-        // If friendly slot 0 (20/20 DS) value-trades into a 15/15 (kills it & survives with 20/20)
-        // instead of bumping into the 50/50, winrate jumps sharply.
-        let mut carry = plain(20, 20);
-        carry.keywords.push(Keyword::DivineShield);
         let scenario = Scenario {
             friendly: Warband {
                 tavern_tier: 5,
                 hero_health: 30,
-                minions: vec![carry, plain(35, 35)],
+                minions: vec![plain(20, 20), plain(35, 35)],
                 ..Warband::default()
             },
             opponent: Warband {
@@ -948,13 +1050,84 @@ mod tests {
         assert!(
             report.factors.iter().any(|f| matches!(
                 f.kind,
-                SwingKind::ValueTrade { friendly_slot: 0 }
-                    | SwingKind::AvoidedBigEnemy {
-                        friendly_slot: 0,
-                        enemy_slot: 0
-                    }
+                SwingKind::ValueTrade {
+                    friendly_slot: 0 | 1
+                } | SwingKind::AvoidedBigEnemy {
+                    friendly_slot: 0 | 1,
+                    enemy_slot: 0
+                }
             )),
             "expected value trade / avoid big enemy swing, got {:?}",
+            report.factors
+        );
+    }
+
+    #[test]
+    fn carry_shield_and_free_kill_attributed_on_elemental_vs_dragons_board() {
+        // Mirrors Buttons (1.7k/1.8k DS WF + 325/341 DS WF + 2 DS Taunts) vs Marin (six 583-884 Dragons).
+        let with_kw = |atk: i32, hp: i32, kws: &[Keyword]| -> Minion {
+            let mut m = plain(atk, hp);
+            m.keywords.extend_from_slice(kws);
+            m
+        };
+        let scenario = Scenario {
+            friendly: Warband {
+                tavern_tier: 6,
+                hero_health: 13,
+                minions: vec![
+                    with_kw(192, 265, &[Keyword::Taunt, Keyword::DivineShield]),
+                    with_kw(250, 312, &[Keyword::Taunt, Keyword::DivineShield]),
+                    with_kw(325, 341, &[Keyword::DivineShield, Keyword::Windfury]),
+                    with_kw(1700, 1800, &[Keyword::DivineShield, Keyword::Windfury]),
+                    plain(126, 163),
+                    plain(56, 96),
+                    plain(14, 14),
+                ],
+                ..Warband::default()
+            },
+            opponent: Warband {
+                tavern_tier: 6,
+                hero_health: 16,
+                minions: vec![
+                    plain(636, 558),
+                    plain(884, 811),
+                    plain(640, 560),
+                    plain(610, 518),
+                    plain(583, 478),
+                    with_kw(638, 379, &[Keyword::Taunt]),
+                ],
+                ..Warband::default()
+            },
+            damage_cap: Some(15),
+        };
+        let report =
+            analyze_key_swings(&scenario, StartMode::PreCombat, 1000, 555).expect("key swings");
+        // Must NEVER mislabel a Divine Shield minion as a raw-stat ValueTrade.
+        assert!(
+            !report.factors.iter().any(|f| matches!(
+                f.kind,
+                SwingKind::ValueTrade {
+                    friendly_slot: 2 | 3
+                }
+            )),
+            "DS minions must not be mislabeled as ValueTrade: {:?}",
+            report.factors
+        );
+        // Must surface the 1.7k/1.8k carry's real decisive factors (multi-kill, free kill, or kept DS).
+        assert!(
+            report.factors.iter().any(|f| matches!(
+                f.kind,
+                SwingKind::CarryFreeKill {
+                    friendly_slot: 3,
+                    ..
+                } | SwingKind::CarryMultiKill {
+                    friendly_slot: 3,
+                    ..
+                } | SwingKind::KeptDivineShield {
+                    friendly_slot: 3 | 2
+                }
+            )),
+            "expected carry/shield factor on 1.7k/1.8k vs dragons board, got {:?}",
             report.factors
         );
     }

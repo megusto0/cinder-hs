@@ -8618,6 +8618,7 @@ fn attack_impl<const TRACE: bool>(
                 usize::from(defenders.side_index),
                 att_unit.serial,
                 def_unit.serial,
+                att_unit.has(Keyword::DivineShield, templates),
                 def_unit.has(Keyword::DivineShield, templates),
                 att_unit
                     .attack
@@ -9049,6 +9050,7 @@ fn attack_impl<const TRACE: bool>(
             def_s,
             att_serial,
             def_serial,
+            att_had_shield,
             def_had_shield,
             att_stats_before,
             def_stats_before,
@@ -9058,7 +9060,6 @@ fn attack_impl<const TRACE: bool>(
     {
         let att_u = &attackers.slots[attacker];
         let def_u = &defenders.slots[defender];
-        let def_shield_popped = def_had_shield && !def_u.has(Keyword::DivineShield, templates);
         let att_stats_after = att_u.attack.max(0).saturating_add(att_u.health.max(0));
         let def_stats_after = def_u.attack.max(0).saturating_add(def_u.health.max(0));
         let att_neutered = att_stats_before >= 30 && att_stats_after <= 10;
@@ -9070,7 +9071,8 @@ fn attack_impl<const TRACE: bool>(
             def_serial,
             att_u.is_dead(),
             def_u.is_dead(),
-            def_shield_popped,
+            att_had_shield,
+            def_had_shield,
             def_neutered,
             att_neutered,
             att_had_cleave,
