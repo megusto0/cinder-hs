@@ -1,10 +1,11 @@
 use super::assets::{SharedAssets, attach_card_link_context_menu, classify_trinket_tint};
 use super::models::{
-    CombatSide, CombatSnapshot, DamageBucket, DamageCap, Fighter, HeroPowerChange, LiveSimPayload,
-    Minion, OpenSimRequest, OptimizeOutcome, ReplayStep, ReplayUnit, ReviewAction,
-    RoundOrderAuditRow, SimJob, SimOutput, SimSummary, SlotDelta, TechSuggestion,
-    compile_single_ui_minion, extract_round_modifiers, filter_display_modifiers, find_card,
-    is_hero_power_card_id, recompute_effects_from_snapshot, resolve_card_name,
+    CombatSide, CombatSnapshot, DamageBucket, DamageCap, Fighter, HeroPowerChange, KeySwingFactor,
+    KeySwingsReport, LiveSimPayload, Minion, OpenSimRequest, OptimizeOutcome, ReplayStep,
+    ReplayUnit, ReviewAction, RoundOrderAuditRow, SimJob, SimOutput, SimSummary, SlotDelta,
+    SwingKind, TechSuggestion, compile_single_ui_minion, extract_round_modifiers,
+    filter_display_modifiers, find_card, is_hero_power_card_id, recompute_effects_from_snapshot,
+    resolve_card_name,
 };
 use super::theme::{
     Palette, TYPE_BODY, TYPE_EYEBROW, hairline_action, mono, sans, sans_bold, text_action,
@@ -1003,6 +1004,14 @@ pub struct SimulatorView {
     tech_popout_open: bool,
     pre_tech_friendly: Option<Vec<SimMinion>>,
     applied_tech_idx: Option<usize>,
+    key_swings_report: Option<KeySwingsReport>,
+    key_swings_cache_gen: Option<u64>,
+    pending_key_swings_req: Option<(u64, u64)>,
+    key_swings_popout_open: bool,
+    hovered_swing: Option<SwingKind>,
+    last_opponent_slot_rects: Vec<Rect>,
+    last_friendly_slot_rects: Vec<Rect>,
+    last_vs_center: Option<Pos2>,
     review_hydrated: bool,
     pre_opt_friendly: Option<Vec<SimMinion>>,
     is_order_optimal: bool,
@@ -1090,6 +1099,14 @@ impl Default for SimulatorView {
             tech_popout_open: false,
             pre_tech_friendly: None,
             applied_tech_idx: None,
+            key_swings_report: None,
+            key_swings_cache_gen: None,
+            pending_key_swings_req: None,
+            key_swings_popout_open: false,
+            hovered_swing: None,
+            last_opponent_slot_rects: Vec::new(),
+            last_friendly_slot_rects: Vec::new(),
+            last_vs_center: None,
             review_hydrated: false,
             pre_opt_friendly: None,
             is_order_optimal: false,
@@ -1130,12 +1147,21 @@ pub(crate) enum TechButtonState {
 }
 
 impl SimulatorView {
+    fn clear_key_swings_state(&mut self) {
+        self.key_swings_report = None;
+        self.key_swings_cache_gen = None;
+        self.pending_key_swings_req = None;
+        self.key_swings_popout_open = false;
+        self.hovered_swing = None;
+    }
+
     fn clear_tech_state(&mut self, keep_pre_tech: bool) {
         self.tech_suggestions = None;
         self.tech_cache_key = None;
         self.pending_tech_gen = None;
         self.pending_tech_target = None;
         self.tech_popout_open = false;
+        self.clear_key_swings_state();
         if !keep_pre_tech {
             self.pre_tech_friendly = None;
             self.applied_tech_idx = None;
@@ -1477,6 +1503,8 @@ impl SimulatorView {
         sim_tx: &Sender<SimJob>,
         sim_gen: &AtomicU64,
     ) {
+        self.key_swings_popout_open = false;
+        self.hovered_swing = None;
         self.tech_popout_open = true;
         if self.friendly.is_empty() || self.opponent.is_empty() {
             return;
@@ -1579,6 +1607,96 @@ impl SimulatorView {
         self.tech_popout_open = false;
     }
 
+    pub(crate) fn is_key_swings_popout_open(&self) -> bool {
+        self.key_swings_popout_open
+    }
+
+    pub(crate) fn is_key_swings_scanning(&self) -> bool {
+        self.pending_key_swings_req.is_some()
+    }
+
+    pub(crate) fn close_key_swings_popout(&mut self) {
+        self.key_swings_popout_open = false;
+        self.hovered_swing = None;
+    }
+
+    pub(crate) fn trigger_key_swings(
+        &mut self,
+        cards: &[Card],
+        sim_tx: &Sender<SimJob>,
+        sim_gen: &AtomicU64,
+    ) {
+        if self.friendly.is_empty() || self.opponent.is_empty() {
+            return;
+        }
+        self.tech_popout_open = false;
+        self.key_swings_popout_open = true;
+        self.hovered_swing = None;
+        let cur_gen = sim_gen.load(Ordering::Acquire);
+        if self.key_swings_report.is_some() && self.key_swings_cache_gen == Some(cur_gen) {
+            return;
+        }
+        if self
+            .pending_key_swings_req
+            .is_some_and(|(pending_gen, _)| pending_gen == cur_gen)
+        {
+            return;
+        }
+        let (scenario, start_mode) = self.build_scenario_and_mode(cards);
+        let request_id = self.alloc_request_id();
+        let seed = self.summary.as_ref().filter(|s| s.seed != 0).map_or_else(
+            || {
+                self.seed_counter = self.seed_counter.wrapping_add(1);
+                0xC1AD_E400_u64 ^ self.seed_counter.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            },
+            |s| s.seed,
+        );
+        self.last_active_at = Some(Instant::now());
+        self.pending_key_swings_req = Some((cur_gen, request_id));
+        let _ = sim_tx.send(SimJob::AnalyzeKeySwings {
+            generation: cur_gen,
+            request_id,
+            scenario,
+            start_mode,
+            iterations: 1_000,
+            seed,
+        });
+    }
+
+    pub(crate) fn trigger_replay_trial(
+        &mut self,
+        seed: u64,
+        trial_index: u32,
+        is_best_win: bool,
+        cards: &[Card],
+        sim_tx: &Sender<SimJob>,
+    ) {
+        if self.friendly.is_empty() || self.opponent.is_empty() {
+            return;
+        }
+        self.pending_replay_on_summary = false;
+        self.key_swings_popout_open = false;
+        self.hovered_swing = None;
+        self.order_anim = None;
+        let (scenario, start_mode) = self.build_scenario_and_mode(cards);
+        let request_id = self.alloc_request_id();
+        let friendly_names = Self::board_names(&self.friendly, cards);
+        let opponent_names = Self::board_names(&self.opponent, cards);
+        self.last_active_at = Some(Instant::now());
+        self.pending_replay_req = Some(request_id);
+        self.dock_show_replay = true;
+        let _ = sim_tx.send(SimJob::ReplaySteps {
+            request_id,
+            scenario,
+            start_mode,
+            seed,
+            trial_index,
+            is_best_win,
+            friendly_names,
+            opponent_names,
+        });
+    }
+
     pub(crate) fn revert_tech(
         &mut self,
         ctx: Option<&egui::Context>,
@@ -1614,24 +1732,7 @@ impl SimulatorView {
         };
         self.pending_replay_on_summary = false;
         let seed = summary.seed;
-        self.order_anim = None;
-        let (scenario, start_mode) = self.build_scenario_and_mode(cards);
-        let request_id = self.alloc_request_id();
-        let friendly_names = Self::board_names(&self.friendly, cards);
-        let opponent_names = Self::board_names(&self.opponent, cards);
-        self.last_active_at = Some(Instant::now());
-        self.pending_replay_req = Some(request_id);
-        self.dock_show_replay = true;
-        let _ = sim_tx.send(SimJob::ReplaySteps {
-            request_id,
-            scenario,
-            start_mode,
-            seed,
-            trial_index,
-            is_best_win: false,
-            friendly_names,
-            opponent_names,
-        });
+        self.trigger_replay_trial(seed, trial_index, false, cards, sim_tx);
     }
 
     pub(crate) fn ensure_replay_worst_loss(
@@ -1668,6 +1769,7 @@ impl SimulatorView {
             || self.pending_sim_req.is_some()
             || self.pending_opt_req.is_some()
             || (self.pending_tech_gen.is_some() && self.tech_popout_open)
+            || self.pending_key_swings_req.is_some()
             || self.pending_replay_req.is_some()
             || self.pending_refine_at.is_some()
             || self
@@ -2991,6 +3093,20 @@ impl SimulatorView {
                     self.error_message = None;
                 }
             }
+            SimOutput::KeySwingsResult {
+                generation,
+                request_id,
+                report,
+            } => {
+                if self.pending_key_swings_req == Some((generation, request_id))
+                    && generation == sim_gen.load(Ordering::Acquire)
+                {
+                    self.pending_key_swings_req = None;
+                    self.key_swings_cache_gen = Some(generation);
+                    self.key_swings_report = Some(report);
+                    self.error_message = None;
+                }
+            }
             SimOutput::Error {
                 request_id,
                 message,
@@ -3003,6 +3119,12 @@ impl SimulatorView {
                     self.error_message = Some(message);
                 } else if self.pending_replay_req == Some(request_id) {
                     self.pending_replay_req = None;
+                    self.error_message = Some(message);
+                } else if self
+                    .pending_key_swings_req
+                    .is_some_and(|(_, id)| id == request_id)
+                {
+                    self.pending_key_swings_req = None;
                     self.error_message = Some(message);
                 }
             }
@@ -4284,6 +4406,757 @@ impl SimulatorView {
         }
 
         Some(pop_rect)
+    }
+
+    pub(crate) fn paint_hovered_swing_spotlight(&self, ui: &egui::Ui, pal: Palette) {
+        if !self.key_swings_popout_open || self.replay_steps.is_some() {
+            return;
+        }
+        let Some(kind) = self.hovered_swing else {
+            return;
+        };
+        let p = ui.painter();
+        let dark = ui.ctx().style().visuals.dark_mode;
+        let scrim = if dark {
+            Color32::from_black_alpha(120)
+        } else {
+            Color32::from_rgba_unmultiplied(246, 244, 239, 135)
+        };
+
+        let (hl_friendly, hl_enemy, arrow_pair, avoid_style, highlight_vs) = match kind {
+            SwingKind::FirstAttacker { friendly_first } => {
+                (None, None, None, false, Some(friendly_first))
+            }
+            SwingKind::EnemyIntoScam {
+                enemy_slot,
+                friendly_slot,
+            } => (
+                Some(usize::from(friendly_slot)),
+                Some(usize::from(enemy_slot)),
+                Some((
+                    (Side::Opponent, usize::from(enemy_slot)),
+                    (Side::Friendly, usize::from(friendly_slot)),
+                )),
+                false,
+                None,
+            ),
+            SwingKind::ScamIntoEnemy {
+                friendly_slot,
+                enemy_slot,
+            } => (
+                Some(usize::from(friendly_slot)),
+                Some(usize::from(enemy_slot)),
+                Some((
+                    (Side::Friendly, usize::from(friendly_slot)),
+                    (Side::Opponent, usize::from(enemy_slot)),
+                )),
+                false,
+                None,
+            ),
+            SwingKind::AvoidedBigEnemy {
+                friendly_slot,
+                enemy_slot,
+            } => (
+                Some(usize::from(friendly_slot)),
+                Some(usize::from(enemy_slot)),
+                Some((
+                    (Side::Friendly, usize::from(friendly_slot)),
+                    (Side::Opponent, usize::from(enemy_slot)),
+                )),
+                true,
+                None,
+            ),
+            SwingKind::ValueTrade { friendly_slot }
+            | SwingKind::BacklineSurvived { friendly_slot }
+            | SwingKind::CleaveThreeTargets { friendly_slot } => {
+                (Some(usize::from(friendly_slot)), None, None, false, None)
+            }
+            SwingKind::EnemyBacklineSniped { enemy_slot }
+            | SwingKind::EnemyCleaveEdge { enemy_slot } => {
+                (None, Some(usize::from(enemy_slot)), None, false, None)
+            }
+        };
+
+        // Dim unrelated tokens on both boards when focusing specific minion(s).
+        if hl_friendly.is_some() || hl_enemy.is_some() {
+            for (idx, &r) in self.last_opponent_slot_rects.iter().enumerate() {
+                if hl_enemy != Some(idx) {
+                    p.circle_filled(r.center(), r.width().min(r.height()) * 0.48, scrim);
+                }
+            }
+            for (idx, &r) in self.last_friendly_slot_rects.iter().enumerate() {
+                if hl_friendly != Some(idx) {
+                    p.circle_filled(r.center(), r.width().min(r.height()) * 0.48, scrim);
+                }
+            }
+        }
+
+        if let Some(f_idx) = hl_friendly
+            && let Some(&r) = self.last_friendly_slot_rects.get(f_idx)
+        {
+            SharedAssets::paint_token_highlight_ring(p, r, pal.semantic_win);
+        }
+        if let Some(e_idx) = hl_enemy
+            && let Some(&r) = self.last_opponent_slot_rects.get(e_idx)
+        {
+            let ring_col = if avoid_style {
+                pal.semantic_loss
+            } else {
+                pal.accent_coral
+            };
+            SharedAssets::paint_token_highlight_ring(p, r, ring_col);
+        }
+
+        if let Some(((src_side, src_idx), (dst_side, dst_idx))) = arrow_pair {
+            let src_rect = match src_side {
+                Side::Opponent => self.last_opponent_slot_rects.get(src_idx).copied(),
+                Side::Friendly => self.last_friendly_slot_rects.get(src_idx).copied(),
+            };
+            let dst_rect = match dst_side {
+                Side::Opponent => self.last_opponent_slot_rects.get(dst_idx).copied(),
+                Side::Friendly => self.last_friendly_slot_rects.get(dst_idx).copied(),
+            };
+            if let (Some(sr), Some(dr)) = (src_rect, dst_rect) {
+                let col = if avoid_style {
+                    pal.semantic_loss
+                } else {
+                    pal.semantic_win
+                };
+                paint_curved_swing_arrow(p, sr, dr, col, avoid_style, pal.dock_bg);
+            }
+        }
+
+        if let Some(friendly_first) = highlight_vs
+            && let Some(vc) = self.last_vs_center
+        {
+            p.circle_stroke(vc, 16.0, Stroke::new(1.5, pal.semantic_win));
+            // Directional arrow above/below crossed swords showing which side going first helps.
+            let dir_y = if friendly_first { -1.0_f32 } else { 1.0_f32 };
+            let tip = Pos2::new(vc.x, vc.y + dir_y * 25.0);
+            let wing_y = tip.y - dir_y * 5.0;
+            p.line_segment(
+                [tip, Pos2::new(tip.x - 5.0, wing_y)],
+                Stroke::new(1.5, pal.semantic_win),
+            );
+            p.line_segment(
+                [tip, Pos2::new(tip.x + 5.0, wing_y)],
+                Stroke::new(1.5, pal.semantic_win),
+            );
+        }
+    }
+
+    pub(crate) fn show_key_swings_popout(
+        &mut self,
+        ui: &mut egui::Ui,
+        anchor_rect: Rect,
+        assets: &mut SharedAssets,
+        sim_tx: &Sender<SimJob>,
+        sim_gen: &AtomicU64,
+        pal: Palette,
+    ) -> Option<Rect> {
+        if !self.key_swings_popout_open {
+            self.hovered_swing = None;
+            return None;
+        }
+
+        const POP_W: f32 = 436.0;
+        const PAD_X: f32 = 10.0;
+        const PAD_Y: f32 = 8.0;
+        const HEADER_H: f32 = 18.0;
+        const ROW_H: f32 = 48.0;
+
+        let cur_gen = sim_gen.load(Ordering::Acquire);
+        let is_scanning = self.pending_key_swings_req.is_some();
+        let report_opt = self
+            .key_swings_report
+            .as_ref()
+            .filter(|_| self.key_swings_cache_gen == Some(cur_gen))
+            .cloned();
+
+        let content_size = if is_scanning {
+            Vec2::new(260.0, 36.0)
+        } else if let Some(ref rep) = report_opt {
+            if rep.factors.is_empty() {
+                Vec2::new(316.0, 48.0)
+            } else {
+                let n = rep.factors.len();
+                let total_h = PAD_Y * 2.0 + HEADER_H + 6.0 + (n as f32) * ROW_H;
+                Vec2::new(POP_W, total_h)
+            }
+        } else {
+            Vec2::new(260.0, 36.0)
+        };
+
+        let pop_rect = compute_tech_popout_rect(anchor_rect, content_size, ui.ctx().content_rect());
+        let mut clicked_close = false;
+        let mut clicked_replay: Option<(u64, u32, bool)> = None;
+        let mut next_hovered: Option<SwingKind> = None;
+        let ru = current_lang() == Language::Ru;
+
+        egui::Area::new(Id::new("cinder_key_swings_popout"))
+            .order(Order::Foreground)
+            .fixed_pos(pop_rect.min)
+            .show(ui.ctx(), |ui| {
+                let (r, _) = ui.allocate_exact_size(pop_rect.size(), Sense::hover());
+                ui.painter().rect(
+                    r,
+                    CornerRadius::ZERO,
+                    pal.surface,
+                    Stroke::new(1.0, pal.hairline),
+                    StrokeKind::Inside,
+                );
+
+                if is_scanning {
+                    let inner = r.shrink2(Vec2::new(PAD_X, 4.0));
+                    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(t(
+                                    "Analyzing key swings…",
+                                    "Анализ ключевых факторов…",
+                                ))
+                                .font(mono(TYPE_EYEBROW))
+                                .color(pal.text_secondary),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if text_action(ui, "×", pal.text_muted, mono(TYPE_BODY))
+                                        .clicked()
+                                    {
+                                        clicked_close = true;
+                                    }
+                                },
+                            );
+                        });
+                    });
+                } else if let Some(ref rep) = report_opt {
+                    if rep.factors.is_empty() {
+                        let inner = r.shrink2(Vec2::new(PAD_X, 6.0));
+                        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                            ui.horizontal_centered(|ui| {
+                                let msg = if (rep.baseline_win_pct >= 99.0
+                                    || (rep.baseline_win_pct <= 1.0 && rep.baseline_tie_pct <= 1.0))
+                                    && rep.iterations > 0
+                                {
+                                    t(
+                                        "Deterministic outcome — RNG doesn't swing this fight",
+                                        "Исход детерминирован — рандом не влияет на бой",
+                                    )
+                                } else {
+                                    t(
+                                        "No single RNG fork dominates this fight",
+                                        "Нет одного решающего фактора в этом бою",
+                                    )
+                                };
+                                ui.label(
+                                    egui::RichText::new(msg)
+                                        .font(mono(TYPE_EYEBROW))
+                                        .color(pal.text_muted),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if text_action(ui, "×", pal.text_muted, mono(TYPE_BODY))
+                                            .clicked()
+                                        {
+                                            clicked_close = true;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    } else {
+                        let header_rect = Rect::from_min_size(
+                            Pos2::new(r.left() + PAD_X, r.top() + PAD_Y),
+                            Vec2::new(r.width() - PAD_X * 2.0, HEADER_H),
+                        );
+                        ui.scope_builder(UiBuilder::new().max_rect(header_rect), |ui| {
+                            ui.horizontal_centered(|ui| {
+                                let hdr = if ru {
+                                    format!(
+                                        "ФАКТОРЫ БОЯ · {:.1}% ПОБ. ({} боёв)",
+                                        rep.baseline_win_pct, rep.iterations
+                                    )
+                                } else {
+                                    format!(
+                                        "KEY SWINGS · {:.1}% WIN ({} fights)",
+                                        rep.baseline_win_pct, rep.iterations
+                                    )
+                                };
+                                ui.label(
+                                    egui::RichText::new(hdr)
+                                        .font(mono(9.5))
+                                        .color(pal.text_muted),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if text_action(ui, "×", pal.text_muted, mono(TYPE_BODY))
+                                            .clicked()
+                                        {
+                                            clicked_close = true;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+
+                        let list_top = header_rect.bottom() + 6.0;
+                        let max_delta = rep
+                            .factors
+                            .iter()
+                            .map(|f| f.delta_pct)
+                            .fold(15.0_f32, f32::max);
+
+                        for (idx, factor) in rep.factors.iter().enumerate() {
+                            let row_rect = Rect::from_min_size(
+                                Pos2::new(r.left() + 1.0, list_top + (idx as f32) * ROW_H),
+                                Vec2::new(r.width() - 2.0, ROW_H),
+                            );
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(row_rect.left() + PAD_X, row_rect.top()),
+                                    Pos2::new(row_rect.right() - PAD_X, row_rect.top()),
+                                ],
+                                Stroke::new(1.0, pal.hairline),
+                            );
+
+                            let row_hovered = ui.rect_contains_pointer(row_rect);
+                            if row_hovered {
+                                ui.painter().rect_filled(
+                                    row_rect.shrink2(Vec2::new(0.0, 1.0)),
+                                    CornerRadius::ZERO,
+                                    pal.tonal_fill,
+                                );
+                                next_hovered = Some(factor.kind);
+                            }
+
+                            let (title, subtitle, left_icon, right_icon) =
+                                self.describe_swing_factor(factor, ru);
+
+                            // Left portrait cluster (58px wide)
+                            let thumb_sz = 24.0_f32;
+                            let thumb_y = row_rect.center().y - thumb_sz * 0.5;
+                            let left_x = row_rect.left() + PAD_X;
+                            match (left_icon, right_icon) {
+                                (Some(m1), Some(m2)) => {
+                                    let r1 = Rect::from_min_size(
+                                        Pos2::new(left_x, thumb_y),
+                                        Vec2::splat(thumb_sz),
+                                    );
+                                    assets.paint_minion_portrait_thumb(ui, r1, m1, pal);
+                                    ui.painter().text(
+                                        Pos2::new(r1.right() + 5.0, row_rect.center().y),
+                                        Align2::CENTER_CENTER,
+                                        "→",
+                                        mono(9.5),
+                                        pal.text_muted,
+                                    );
+                                    let r2 = Rect::from_min_size(
+                                        Pos2::new(r1.right() + 10.0, thumb_y),
+                                        Vec2::splat(thumb_sz),
+                                    );
+                                    assets.paint_minion_portrait_thumb(ui, r2, m2, pal);
+                                }
+                                (Some(m1), None) => {
+                                    let r1 = Rect::from_min_size(
+                                        Pos2::new(left_x + 16.0, thumb_y),
+                                        Vec2::splat(thumb_sz),
+                                    );
+                                    assets.paint_minion_portrait_thumb(ui, r1, m1, pal);
+                                }
+                                _ => {
+                                    let box_r = Rect::from_min_size(
+                                        Pos2::new(left_x + 16.0, thumb_y),
+                                        Vec2::splat(thumb_sz),
+                                    );
+                                    ui.painter().rect(
+                                        box_r,
+                                        CornerRadius::ZERO,
+                                        pal.dock_bg,
+                                        Stroke::new(1.0, pal.hairline),
+                                        StrokeKind::Inside,
+                                    );
+                                    paint_crossed_swords(
+                                        ui.painter(),
+                                        box_r.center(),
+                                        12.0,
+                                        pal.semantic_win,
+                                    );
+                                }
+                            }
+
+                            // Center label + subtitle
+                            let text_x = left_x + 64.0;
+                            let title_y = row_rect.top() + 15.0;
+                            let sub_y = row_rect.top() + 32.0;
+                            ui.painter().text(
+                                Pos2::new(text_x, title_y),
+                                Align2::LEFT_CENTER,
+                                title,
+                                sans_bold(11.0),
+                                pal.text_primary,
+                            );
+                            ui.painter().text(
+                                Pos2::new(text_x, sub_y),
+                                Align2::LEFT_CENTER,
+                                subtitle,
+                                mono(9.5),
+                                pal.text_muted,
+                            );
+
+                            // Right stats column (tabular swing + conditional rates + impact bar)
+                            let replay_zone_w = 50.0_f32;
+                            let stats_right = row_rect.right() - PAD_X - replay_zone_w - 8.0;
+                            let stats_w = 112.0_f32;
+                            let stats_left = stats_right - stats_w;
+
+                            ui.painter().text(
+                                Pos2::new(stats_left, title_y),
+                                Align2::LEFT_CENTER,
+                                format!("+{:.0}%", factor.delta_pct.round()),
+                                mono(11.0),
+                                pal.semantic_win,
+                            );
+                            ui.painter().text(
+                                Pos2::new(stats_right, title_y),
+                                Align2::RIGHT_CENTER,
+                                format!(
+                                    "{:.0}% vs {:.0}%",
+                                    factor.win_pct_when_true.round(),
+                                    factor.win_pct_when_false.round()
+                                ),
+                                mono(9.5),
+                                pal.text_secondary,
+                            );
+
+                            // Proportional bar + frequency
+                            let freq_txt = format!("({:.0}%)", factor.frequency_pct.round());
+                            ui.painter().text(
+                                Pos2::new(stats_right, sub_y),
+                                Align2::RIGHT_CENTER,
+                                freq_txt,
+                                mono(9.0),
+                                pal.text_muted,
+                            );
+                            let bar_w = (stats_w - 36.0).max(24.0);
+                            let bar_rect = Rect::from_min_size(
+                                Pos2::new(stats_left, sub_y - 2.0),
+                                Vec2::new(bar_w, 4.0),
+                            );
+                            ui.painter()
+                                .rect_filled(bar_rect, CornerRadius::ZERO, pal.hairline);
+                            let fill_frac = (factor.delta_pct / max_delta).clamp(0.1, 1.0);
+                            let fill_rect = Rect::from_min_size(
+                                bar_rect.min,
+                                Vec2::new(bar_rect.width() * fill_frac, bar_rect.height()),
+                            );
+                            ui.painter().rect_filled(
+                                fill_rect,
+                                CornerRadius::ZERO,
+                                pal.semantic_win,
+                            );
+
+                            // Replay buttons: ▶ (happened) & ✕ (missed)
+                            let btn_y = row_rect.center().y - 10.0;
+                            let btn_true_r = Rect::from_min_size(
+                                Pos2::new(row_rect.right() - PAD_X - replay_zone_w, btn_y),
+                                Vec2::new(22.0, 20.0),
+                            );
+                            let btn_false_r = Rect::from_min_size(
+                                Pos2::new(btn_true_r.right() + 4.0, btn_y),
+                                Vec2::new(22.0, 20.0),
+                            );
+
+                            if let Some(trial_t) = factor.sample_true_trial {
+                                let resp = ui
+                                    .interact(
+                                        btn_true_r,
+                                        Id::new(("cinder_swing_replay_t", idx)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_text(t(
+                                        "Replay a fight where this happened",
+                                        "Повтор боя, где это сработало",
+                                    ));
+                                let hov = resp.hovered();
+                                if hov {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    next_hovered = Some(factor.kind);
+                                }
+                                ui.painter().rect(
+                                    btn_true_r,
+                                    CornerRadius::ZERO,
+                                    if hov { pal.dock_bg } else { pal.surface },
+                                    Stroke::new(
+                                        1.0,
+                                        if hov { pal.semantic_win } else { pal.hairline },
+                                    ),
+                                    StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    btn_true_r.center(),
+                                    Align2::CENTER_CENTER,
+                                    "▶",
+                                    mono(9.0),
+                                    if hov {
+                                        pal.semantic_win
+                                    } else {
+                                        pal.text_secondary
+                                    },
+                                );
+                                if resp.clicked() {
+                                    clicked_replay = Some((rep.seed, trial_t, true));
+                                }
+                            }
+
+                            if let Some(trial_f) = factor.sample_false_trial {
+                                let resp = ui
+                                    .interact(
+                                        btn_false_r,
+                                        Id::new(("cinder_swing_replay_f", idx)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_text(t(
+                                        "Replay a fight where this missed",
+                                        "Повтор боя, где это не сработало",
+                                    ));
+                                let hov = resp.hovered();
+                                if hov {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    next_hovered = Some(factor.kind);
+                                }
+                                ui.painter().rect(
+                                    btn_false_r,
+                                    CornerRadius::ZERO,
+                                    if hov { pal.dock_bg } else { pal.surface },
+                                    Stroke::new(
+                                        1.0,
+                                        if hov { pal.semantic_loss } else { pal.hairline },
+                                    ),
+                                    StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    btn_false_r.center(),
+                                    Align2::CENTER_CENTER,
+                                    "×",
+                                    mono(11.0),
+                                    if hov {
+                                        pal.semantic_loss
+                                    } else {
+                                        pal.text_muted
+                                    },
+                                );
+                                if resp.clicked() {
+                                    clicked_replay = Some((rep.seed, trial_f, false));
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+        self.hovered_swing = next_hovered;
+
+        let esc_dismiss =
+            self.drag.is_none() && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+        let outside_dismiss = self.drag.is_none()
+            && !clicked_close
+            && clicked_replay.is_none()
+            && ui.ctx().input(|i| i.pointer.primary_clicked())
+            && ui
+                .ctx()
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|pos| !pop_rect.contains(pos) && !anchor_rect.contains(pos));
+
+        if let Some((seed, trial_idx, is_win_sample)) = clicked_replay {
+            self.trigger_replay_trial(seed, trial_idx, is_win_sample, assets.cards(), sim_tx);
+        } else if clicked_close || esc_dismiss || outside_dismiss {
+            self.close_key_swings_popout();
+        }
+
+        Some(pop_rect)
+    }
+
+    fn describe_swing_factor<'a>(
+        &'a self,
+        factor: &KeySwingFactor,
+        ru: bool,
+    ) -> (String, String, Option<&'a Minion>, Option<&'a Minion>) {
+        let f_minion = |slot: u8| -> Option<&'a Minion> {
+            self.friendly.get(usize::from(slot)).map(|s| &s.minion)
+        };
+        let e_minion = |slot: u8| -> Option<&'a Minion> {
+            self.opponent.get(usize::from(slot)).map(|s| &s.minion)
+        };
+        let f_stats = |slot: u8| -> String {
+            f_minion(slot).map_or_else(|| format!("#{}", slot + 1), fmt_minion_compact_stats)
+        };
+        let e_stats = |slot: u8| -> String {
+            e_minion(slot).map_or_else(|| format!("#{}", slot + 1), fmt_minion_compact_stats)
+        };
+
+        match factor.kind {
+            SwingKind::FirstAttacker { friendly_first } => {
+                if friendly_first {
+                    (
+                        if ru {
+                            "Вы атакуете первым".to_owned()
+                        } else {
+                            "You attack first".to_owned()
+                        },
+                        if ru {
+                            "Монетка первого удара".to_owned()
+                        } else {
+                            "Opening coin flip".to_owned()
+                        },
+                        None,
+                        None,
+                    )
+                } else {
+                    (
+                        if ru {
+                            "Второй удар выгоднее".to_owned()
+                        } else {
+                            "Opponent attacks first".to_owned()
+                        },
+                        if ru {
+                            "Монетка первого удара".to_owned()
+                        } else {
+                            "Going second wins more".to_owned()
+                        },
+                        None,
+                        None,
+                    )
+                }
+            }
+            SwingKind::EnemyIntoScam {
+                enemy_slot,
+                friendly_slot,
+            } => (
+                if ru {
+                    "Крупный враг → ваш скам".to_owned()
+                } else {
+                    "Big enemy hits scam".to_owned()
+                },
+                if ru {
+                    format!("{} бьёт в {}", e_stats(enemy_slot), f_stats(friendly_slot))
+                } else {
+                    format!("{} hits {}", e_stats(enemy_slot), f_stats(friendly_slot))
+                },
+                e_minion(enemy_slot),
+                f_minion(friendly_slot),
+            ),
+            SwingKind::ScamIntoEnemy {
+                friendly_slot,
+                enemy_slot,
+            } => (
+                if ru {
+                    "Ваш скам → крупный враг".to_owned()
+                } else {
+                    "Scam hits big enemy".to_owned()
+                },
+                if ru {
+                    format!("{} бьёт в {}", f_stats(friendly_slot), e_stats(enemy_slot))
+                } else {
+                    format!("{} hits {}", f_stats(friendly_slot), e_stats(enemy_slot))
+                },
+                f_minion(friendly_slot),
+                e_minion(enemy_slot),
+            ),
+            SwingKind::ValueTrade { friendly_slot } => (
+                if ru {
+                    "Выгодный размен".to_owned()
+                } else {
+                    "Value trade".to_owned()
+                },
+                if ru {
+                    format!("{} выживает в 1-й атаке", f_stats(friendly_slot))
+                } else {
+                    format!("{} survives first attack", f_stats(friendly_slot))
+                },
+                f_minion(friendly_slot),
+                None,
+            ),
+            SwingKind::AvoidedBigEnemy {
+                friendly_slot,
+                enemy_slot,
+            } => (
+                if ru {
+                    "Обходит крупного врага".to_owned()
+                } else {
+                    "Avoids big enemy".to_owned()
+                },
+                if ru {
+                    format!(
+                        "{} не бьёт в {}",
+                        f_stats(friendly_slot),
+                        e_stats(enemy_slot)
+                    )
+                } else {
+                    format!("{} dodges {}", f_stats(friendly_slot), e_stats(enemy_slot))
+                },
+                f_minion(friendly_slot),
+                e_minion(enemy_slot),
+            ),
+            SwingKind::BacklineSurvived { friendly_slot } => (
+                if ru {
+                    "Ключевой юнит живёт".to_owned()
+                } else {
+                    "Engine survives early".to_owned()
+                },
+                if ru {
+                    format!("{} избегает раннего снайпа", f_stats(friendly_slot))
+                } else {
+                    format!("{} dodges early snipe", f_stats(friendly_slot))
+                },
+                f_minion(friendly_slot),
+                None,
+            ),
+            SwingKind::EnemyBacklineSniped { enemy_slot } => (
+                if ru {
+                    "Ранний снайп движка".to_owned()
+                } else {
+                    "Snipe enemy engine".to_owned()
+                },
+                if ru {
+                    format!("{} умирает в начале боя", e_stats(enemy_slot))
+                } else {
+                    format!("{} dies early", e_stats(enemy_slot))
+                },
+                e_minion(enemy_slot),
+                None,
+            ),
+            SwingKind::CleaveThreeTargets { friendly_slot } => (
+                if ru {
+                    "Клив по 3 целям".to_owned()
+                } else {
+                    "3-target cleave".to_owned()
+                },
+                if ru {
+                    format!("{} бьёт не в край", f_stats(friendly_slot))
+                } else {
+                    format!("{} hits interior target", f_stats(friendly_slot))
+                },
+                f_minion(friendly_slot),
+                None,
+            ),
+            SwingKind::EnemyCleaveEdge { enemy_slot } => (
+                if ru {
+                    "Вражеский клив в край".to_owned()
+                } else {
+                    "Enemy cleave hits edge".to_owned()
+                },
+                if ru {
+                    format!("{} задевает ≤2 цели", e_stats(enemy_slot))
+                } else {
+                    format!("{} avoids 3-target hit", e_stats(enemy_slot))
+                },
+                e_minion(enemy_slot),
+                None,
+            ),
+        }
     }
 
     fn paint_lifted_drag_token(
@@ -5744,6 +6617,7 @@ impl SimulatorView {
             Stroke::new(1.0, pal.hairline),
         );
 
+        self.last_vs_center = Some(Pos2::new(cx, vy));
         paint_crossed_swords(p, Pos2::new(cx, vy), 13.0, pal.text_secondary);
 
         // Anomaly circular medallion
@@ -6253,6 +7127,7 @@ impl SimulatorView {
         let mut started_drag: Option<BoardDragState> = None;
         let mut hovered_preview: Option<(Rect, Minion)> = None;
         let mut lifted_draw: Option<(Minion, Rect, bool)> = None;
+        let mut recorded_slot_rects = vec![Rect::NOTHING; board_len];
 
         let board = match side {
             Side::Opponent => &self.opponent,
@@ -6322,6 +7197,9 @@ impl SimulatorView {
                 Pos2::new(anim_x, slot_center_y),
                 Vec2::new(token_w, token_h),
             );
+            if idx < recorded_slot_rects.len() {
+                recorded_slot_rects[idx] = token_rect;
+            }
             let is_selected = self.selected == Some((side, item.id));
 
             let resp = ui.interact(
@@ -6381,6 +7259,11 @@ impl SimulatorView {
                     });
                 }
             }
+        }
+
+        match side {
+            Side::Opponent => self.last_opponent_slot_rects = recorded_slot_rects,
+            Side::Friendly => self.last_friendly_slot_rects = recorded_slot_rects,
         }
 
         // Slot-Delta badges beneath Friendly slots while dragging
@@ -7602,7 +8485,7 @@ impl SimulatorView {
     fn show_inspector_optimizer_tech_section(
         &mut self,
         ui: &mut egui::Ui,
-        assets: &SharedAssets,
+        assets: &mut SharedAssets,
         sim_tx: &Sender<SimJob>,
         sim_gen: &AtomicU64,
         pal: Palette,
@@ -7626,7 +8509,13 @@ impl SimulatorView {
             && !opt_animating
             && self.replay_steps.is_none();
 
-        let btn_w = ((ui.available_width() - 8.0) * 0.5).max(80.0);
+        let can_swings = !self.friendly.is_empty()
+            && !self.opponent.is_empty()
+            && !opt_animating
+            && self.replay_steps.is_none();
+
+        let btn_w = ((ui.available_width() - 16.0) / 3.0).max(74.0);
+        let mut swings_anchor_rect: Option<Rect> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let opt_label = if opt_running {
@@ -7665,7 +8554,32 @@ impl SimulatorView {
                     self.trigger_tech_scan(assets.cards(), sim_tx, sim_gen);
                 }
             }
+            let swings_label = if self.is_key_swings_scanning() {
+                t("Analyzing...", "Анализ...")
+            } else {
+                t("Key Swings", "Факторы боя")
+            };
+            let swings_resp = tonal_action_sized(
+                ui,
+                swings_label,
+                self.is_key_swings_popout_open(),
+                can_swings,
+                Some(btn_w),
+                pal,
+            );
+            swings_anchor_rect = Some(swings_resp.rect);
+            if swings_resp.clicked() {
+                if self.is_key_swings_popout_open() {
+                    self.close_key_swings_popout();
+                } else {
+                    self.trigger_key_swings(assets.cards(), sim_tx, sim_gen);
+                }
+            }
         });
+        if let Some(anchor) = swings_anchor_rect {
+            self.paint_hovered_swing_spotlight(ui, pal);
+            self.show_key_swings_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
+        }
 
         if let Some(err) = &self.error_message {
             ui.add_space(6.0);
@@ -7985,6 +8899,100 @@ fn avg_dealt_taken_from_buckets(buckets: &[DamageBucket]) -> (f32, f32) {
         }
     }
     (dealt, taken)
+}
+
+fn fmt_compact_stat(val: i32) -> String {
+    if val >= 10_000 {
+        format!("{}k", val / 1_000)
+    } else if val >= 1_000 {
+        format!("{:.1}k", val as f32 / 1_000.0)
+    } else {
+        val.to_string()
+    }
+}
+
+fn fmt_minion_compact_stats(m: &Minion) -> String {
+    format!(
+        "{}/{}",
+        fmt_compact_stat(m.attack.unwrap_or(0)),
+        fmt_compact_stat(m.health.unwrap_or(0))
+    )
+}
+
+fn paint_curved_swing_arrow(
+    painter: &egui::Painter,
+    src_rect: Rect,
+    dst_rect: Rect,
+    color: Color32,
+    avoid_style: bool,
+    badge_bg: Color32,
+) {
+    let from = if dst_rect.center().y > src_rect.center().y {
+        Pos2::new(src_rect.center().x, src_rect.bottom() - 4.0)
+    } else {
+        Pos2::new(src_rect.center().x, src_rect.top() + 4.0)
+    };
+    let to = if dst_rect.center().y > src_rect.center().y {
+        Pos2::new(dst_rect.center().x, dst_rect.top() + 4.0)
+    } else {
+        Pos2::new(dst_rect.center().x, dst_rect.bottom() - 4.0)
+    };
+    let mid = Pos2::new((from.x + to.x) * 0.5, (from.y + to.y) * 0.5);
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+    // Gentle lateral bow so the curve reads cleanly over dense boards.
+    let bow = (len * 0.14).clamp(10.0, 26.0);
+    let ctrl = Pos2::new(mid.x + (-dy / len) * bow, mid.y + (dx / len) * bow);
+
+    const STEPS: usize = 20;
+    let mut pts = Vec::with_capacity(STEPS + 1);
+    for i in 0..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let inv = 1.0 - t;
+        let x = inv * inv * from.x + 2.0 * inv * t * ctrl.x + t * t * to.x;
+        let y = inv * inv * from.y + 2.0 * inv * t * ctrl.y + t * t * to.y;
+        pts.push(Pos2::new(x, y));
+    }
+
+    let stroke = Stroke::new(1.75, color);
+    if avoid_style {
+        for seg in pts.chunks(2) {
+            if seg.len() == 2 {
+                painter.line_segment([seg[0], seg[1]], stroke);
+            }
+        }
+    } else {
+        painter.add(egui::Shape::line(pts.clone(), stroke));
+    }
+
+    // Arrowhead at destination using tangent from last segment.
+    let prev = pts[STEPS - 1];
+    let tip = pts[STEPS];
+    let tdx = tip.x - prev.x;
+    let tdy = tip.y - prev.y;
+    let tlen = (tdx * tdx + tdy * tdy).sqrt().max(1.0);
+    let ux = tdx / tlen;
+    let uy = tdy / tlen;
+    let head_len = 8.0_f32;
+    let head_w = 4.5_f32;
+    let left_wing = Pos2::new(
+        tip.x - ux * head_len - uy * head_w,
+        tip.y - uy * head_len + ux * head_w,
+    );
+    let right_wing = Pos2::new(
+        tip.x - ux * head_len + uy * head_w,
+        tip.y - uy * head_len - ux * head_w,
+    );
+    painter.line_segment([tip, left_wing], stroke);
+    painter.line_segment([tip, right_wing], stroke);
+
+    if avoid_style {
+        let mpt = pts[STEPS / 2];
+        painter.circle_filled(mpt, 7.0, badge_bg);
+        painter.circle_stroke(mpt, 7.0, Stroke::new(1.0, color));
+        painter.text(mpt, Align2::CENTER_CENTER, "×", mono(10.0), color);
+    }
 }
 
 pub(crate) fn paint_crossed_swords(
@@ -11624,5 +12632,138 @@ mod tests {
             partial_count, 0,
             "Opponent BeforeFirstAttack partial must not warn when already resolved; got: {partial_details:?}"
         );
+    }
+
+    #[test]
+    fn key_swings_popout_anchors_above_button_and_caches_within_generation() {
+        let mut sim = SimulatorView::default();
+        sim.friendly = sim.wrap_board(vec![
+            Minion {
+                entity_id: 1,
+                card_id: Some("BGS_071".to_owned()),
+                position: 1,
+                attack: Some(15),
+                health: Some(15),
+                keywords: Vec::new(),
+                golden: Some(false),
+                tavern_tier: Some(3),
+                enchantments: Vec::new(),
+            },
+            Minion {
+                entity_id: 2,
+                card_id: Some("BGS_071".to_owned()),
+                position: 2,
+                attack: Some(1),
+                health: Some(1),
+                keywords: vec!["VENOMOUS".to_owned()],
+                golden: Some(false),
+                tavern_tier: Some(4),
+                enchantments: Vec::new(),
+            },
+        ]);
+        sim.opponent = sim.wrap_board(vec![Minion {
+            entity_id: 3,
+            card_id: Some("BGS_071".to_owned()),
+            position: 1,
+            attack: Some(100),
+            health: Some(100),
+            keywords: Vec::new(),
+            golden: Some(false),
+            tavern_tier: Some(6),
+            enchantments: Vec::new(),
+        }]);
+
+        let (sim_tx, sim_rx) = channel();
+        let sim_gen = AtomicU64::new(7);
+        sim.trigger_key_swings(&[], &sim_tx, &sim_gen);
+        assert!(sim.is_key_swings_popout_open());
+        assert!(sim.is_key_swings_scanning());
+        let (job_gen, req_id, job_seed) = match sim_rx.try_recv().expect("AnalyzeKeySwings job") {
+            SimJob::AnalyzeKeySwings {
+                generation,
+                request_id,
+                seed,
+                ..
+            } => (generation, request_id, seed),
+            _ => panic!("expected SimJob::AnalyzeKeySwings"),
+        };
+        assert_eq!(job_gen, 7);
+
+        let report = KeySwingsReport {
+            seed: job_seed,
+            iterations: 1000,
+            baseline_win_pct: 41.2,
+            baseline_tie_pct: 5.0,
+            factors: vec![KeySwingFactor {
+                kind: SwingKind::EnemyIntoScam {
+                    enemy_slot: 0,
+                    friendly_slot: 1,
+                },
+                win_score_when_true: 82.0,
+                win_score_when_false: 14.0,
+                win_pct_when_true: 80.0,
+                win_pct_when_false: 12.0,
+                delta_pct: 68.0,
+                frequency_pct: 33.0,
+                importance: 32.0,
+                sample_true_trial: Some(11),
+                sample_false_trial: Some(29),
+            }],
+        };
+        sim.handle_sim_output(
+            SimOutput::KeySwingsResult {
+                generation: job_gen,
+                request_id: req_id,
+                report,
+            },
+            &sim_gen,
+        );
+        assert!(!sim.is_key_swings_scanning());
+
+        // Re-triggering within the same generation reuses the cache with zero new jobs.
+        sim.close_key_swings_popout();
+        assert!(!sim.is_key_swings_popout_open());
+        sim.trigger_key_swings(&[], &sim_tx, &sim_gen);
+        assert!(sim.is_key_swings_popout_open());
+        assert!(sim_rx.try_recv().is_err());
+
+        // Popout anchors cleanly above the Key Swings button.
+        let ctx = egui::Context::default();
+        super::super::theme::setup_fonts(&ctx);
+        let mut assets =
+            SharedAssets::new(ctx.clone(), Arc::new(Vec::new()), Arc::new(HashMap::new()));
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let anchor = Rect::from_min_size(Pos2::new(340.0, 680.0), Vec2::new(104.0, 22.0));
+        let mut pop_rect = None;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pop_rect = sim.show_key_swings_popout(
+                        ui,
+                        anchor,
+                        &mut assets,
+                        &sim_tx,
+                        &sim_gen,
+                        Palette::of(ctx),
+                    );
+                });
+            },
+        );
+        let pop_rect = pop_rect.expect("key swings popout rect");
+        assert!(
+            pop_rect.bottom() <= anchor.top(),
+            "key swings popout bottom ({}) must stay above button top ({})",
+            pop_rect.bottom(),
+            anchor.top()
+        );
+
+        // Board edit invalidates cached Key Swings and closes the popout.
+        sim.mark_manual_edit(None, &[], &sim_tx, &sim_gen, true);
+        assert!(!sim.is_key_swings_popout_open());
+        assert!(sim.key_swings_report.is_none());
     }
 }

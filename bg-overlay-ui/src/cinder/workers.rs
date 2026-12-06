@@ -25,9 +25,9 @@ pub use crate::windows::ClientRect;
 use bg_card_db::Card;
 use bg_log_watcher::{LatestUpdate, MatchSpan};
 use bg_sim_core::{
-    Keyword, PermEval, Settings, Simulation, StartMode, compile_scenario_with_mode,
-    eval_scenarios_low_priority_cancellable, eval_scenarios_par, observed, replay_combat_steps,
-    simulate_with_mode,
+    Keyword, PermEval, Settings, Simulation, StartMode, analyze_key_swings,
+    compile_scenario_with_mode, eval_scenarios_low_priority_cancellable, eval_scenarios_par,
+    observed, replay_combat_steps, simulate_with_mode,
 };
 use bg_state_engine::{
     Change, Combat, LiveBgCounterState, Phase, Snapshot, Tracker, parse_build_info,
@@ -699,6 +699,36 @@ pub fn spawn_sim_worker(
                                 is_best_win,
                                 steps,
                             });
+                        }
+                        Err(err) => {
+                            let _ = tx.send(SimOutput::Error {
+                                request_id,
+                                message: format!("{err:#}"),
+                            });
+                        }
+                    }
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
+                SimJob::AnalyzeKeySwings {
+                    generation,
+                    request_id,
+                    scenario,
+                    start_mode,
+                    iterations,
+                    seed,
+                } => {
+                    if shared.sim_gen.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    match analyze_key_swings(&scenario, start_mode, iterations, seed) {
+                        Ok(report) => {
+                            if shared.sim_gen.load(Ordering::Acquire) == generation {
+                                let _ = tx.send(SimOutput::KeySwingsResult {
+                                    generation,
+                                    request_id,
+                                    report,
+                                });
+                            }
                         }
                         Err(err) => {
                             let _ = tx.send(SimOutput::Error {

@@ -5959,7 +5959,7 @@ impl Combat {
             random,
             first_attacker,
             pools,
-            Some(&mut tracer),
+            Some(FightObserver::Full(&mut tracer)),
             None,
         );
         tracer.finish(
@@ -5995,6 +5995,45 @@ impl Combat {
     ) -> Vec<ReplayStep> {
         self.run_traced_impl(random, first_attacker, hero_health, prevents_lethal, names)
             .steps
+    }
+
+    pub(crate) fn run_with_swings(
+        &self,
+        random: &mut TrialRandom,
+        first_attacker: Option<usize>,
+    ) -> (Option<i16>, crate::swings::SwingTrial) {
+        let mut boards = self.boards;
+        let pools = self.pools();
+        let mut init_serials = [[0_u16; MAX_BOARD_SIZE]; 2];
+        let mut init_lens = [0_u8; 2];
+        for (side, board) in boards.iter().enumerate() {
+            let len = board.len().min(MAX_BOARD_SIZE);
+            init_lens[side] = len as u8;
+            for (slot_idx, unit) in board.slots[..len].iter().enumerate() {
+                init_serials[side][slot_idx] = unit.serial;
+            }
+        }
+        let mut swing = crate::swings::SwingTrial::new(init_serials, init_lens);
+        let dmg = match fight_impl::<true>(
+            &mut boards,
+            random,
+            first_attacker,
+            pools,
+            Some(FightObserver::Swings(&mut swing)),
+            None,
+        ) {
+            Some(FightResult::Winner(side)) => {
+                let board = &boards[side];
+                Some(signed_damage(
+                    i16::from(board.tier) + board.minion_damage(),
+                    side,
+                    self.cap,
+                ))
+            }
+            Some(FightResult::MutualElimination) => Some(0),
+            Some(FightResult::Stalled) | None => None,
+        };
+        (dmg, swing)
     }
 }
 
@@ -6214,6 +6253,21 @@ enum FightResult {
     Winner(usize),
     MutualElimination,
     Stalled,
+}
+
+enum FightObserver<'a> {
+    Full(&'a mut CombatTracer),
+    Swings(&'a mut crate::swings::SwingTrial),
+}
+
+impl FightObserver<'_> {
+    #[inline]
+    fn reborrow(&mut self) -> FightObserver<'_> {
+        match self {
+            Self::Full(t) => FightObserver::Full(t),
+            Self::Swings(s) => FightObserver::Swings(s),
+        }
+    }
 }
 
 struct CombatTracer {
@@ -6561,7 +6615,7 @@ impl Reactions {
         defender: usize,
         pools: CombatPools<'_>,
         random: &mut TrialRandom,
-        mut trace: Option<&mut CombatTracer>,
+        mut trace: Option<FightObserver<'_>>,
     ) -> Option<()> {
         let issued = self.issued;
         self.exchange_impl::<TRACE>(
@@ -6571,7 +6625,7 @@ impl Reactions {
             defender,
             pools,
             random,
-            trace.as_deref_mut(),
+            trace.as_mut().map(FightObserver::reborrow),
             false,
         )?;
         if self.issued != issued {
@@ -6585,7 +6639,7 @@ impl Reactions {
         boards: &mut [Board; 2],
         pools: CombatPools<'_>,
         random: &mut TrialRandom,
-        mut trace: Option<&mut CombatTracer>,
+        mut trace: Option<FightObserver<'_>>,
     ) -> Option<()> {
         while let Some((side, index)) = Self::next_attack(boards) {
             let unit = &mut boards[side].slots[index];
@@ -6600,7 +6654,7 @@ impl Reactions {
                     target,
                     pools,
                     random,
-                    trace.as_deref_mut(),
+                    trace.as_mut().map(FightObserver::reborrow),
                     true,
                 )?;
             }
@@ -6632,7 +6686,7 @@ impl Reactions {
         defender: usize,
         pools: CombatPools<'_>,
         random: &mut TrialRandom,
-        trace: Option<&mut CombatTracer>,
+        trace: Option<FightObserver<'_>>,
         is_reaction: bool,
     ) -> Option<()> {
         self.remaining_strikes = self.remaining_strikes.checked_sub(1)?;
@@ -8107,7 +8161,7 @@ fn fight_impl<const TRACE: bool>(
     random: &mut TrialRandom,
     first_attacker: Option<usize>,
     pools: CombatPools<'_>,
-    mut trace: Option<&mut CombatTracer>,
+    mut trace: Option<FightObserver<'_>>,
     mut friendly_first: Option<&mut bool>,
 ) -> Option<FightResult> {
     if boards.iter().all(|board| {
@@ -8130,20 +8184,31 @@ fn fight_impl<const TRACE: bool>(
     if let Some(slot) = friendly_first.as_deref_mut() {
         *slot = side == 0;
     }
-    if TRACE && let Some(t) = trace.as_deref_mut() {
-        let reason = if first_attacker.is_some() {
-            "logged opener"
-        } else if boards[0].len == boards[1].len {
-            "coin flip"
-        } else {
-            "more minions"
-        };
-        t.lines.push(format!(
-            "First attacker: {} ({}v{}, {reason})",
-            CombatTracer::side_tag(side as u8),
-            boards[0].len(),
-            boards[1].len()
-        ));
+    if TRACE {
+        match trace.as_mut() {
+            Some(FightObserver::Full(t)) => {
+                let reason = if first_attacker.is_some() {
+                    "logged opener"
+                } else if boards[0].len == boards[1].len {
+                    "coin flip"
+                } else {
+                    "more minions"
+                };
+                t.lines.push(format!(
+                    "First attacker: {} ({}v{}, {reason})",
+                    CombatTracer::side_tag(side as u8),
+                    boards[0].len(),
+                    boards[1].len()
+                ));
+            }
+            Some(FightObserver::Swings(s)) => {
+                s.record_first_attacker(
+                    side,
+                    first_attacker.is_none() && boards[0].len == boards[1].len,
+                );
+            }
+            None => {}
+        }
     }
     let mut passes = 0;
     let mut reactions = Reactions {
@@ -8270,7 +8335,7 @@ fn fight_impl<const TRACE: bool>(
                                     boards,
                                     pools,
                                     random,
-                                    trace.as_deref_mut(),
+                                    trace.as_mut().map(FightObserver::reborrow),
                                 )?;
                                 if let Some(result) = outcome(boards) {
                                     return Some(result);
@@ -8283,7 +8348,12 @@ fn fight_impl<const TRACE: bool>(
                         boards[index].summon_space_effects(pools, random, &mut reactions.issued);
                 }
                 if reactions.issued > 0 {
-                    reactions.drain_impl::<TRACE>(boards, pools, random, trace.as_deref_mut())?;
+                    reactions.drain_impl::<TRACE>(
+                        boards,
+                        pools,
+                        random,
+                        trace.as_mut().map(FightObserver::reborrow),
+                    )?;
                 }
                 if let Some(result) = outcome(boards) {
                     return Some(result);
@@ -8311,7 +8381,12 @@ fn fight_impl<const TRACE: bool>(
                     board.grant_stats(position, 2, 1, pools.templates);
                     board.slots[position].queue_attacks(1, &mut reactions.issued);
                 }
-                reactions.drain_impl::<TRACE>(boards, pools, random, trace.as_deref_mut())?;
+                reactions.drain_impl::<TRACE>(
+                    boards,
+                    pools,
+                    random,
+                    trace.as_mut().map(FightObserver::reborrow),
+                )?;
                 if let Some(result) = outcome(boards) {
                     return Some(result);
                 }
@@ -8319,7 +8394,12 @@ fn fight_impl<const TRACE: bool>(
         }
     }
     if reactions.issued > 0 {
-        reactions.drain_impl::<TRACE>(boards, pools, random, trace.as_deref_mut())?;
+        reactions.drain_impl::<TRACE>(
+            boards,
+            pools,
+            random,
+            trace.as_mut().map(FightObserver::reborrow),
+        )?;
         if let Some(result) = outcome(boards) {
             return Some(result);
         }
@@ -8340,7 +8420,12 @@ fn fight_impl<const TRACE: bool>(
             .any(|board| board.bbit(bbits::DEFER_SPACE_SUMMONS))
             && reactions.issued > 0
         {
-            reactions.drain_impl::<TRACE>(boards, pools, random, trace.as_deref_mut())?;
+            reactions.drain_impl::<TRACE>(
+                boards,
+                pools,
+                random,
+                trace.as_mut().map(FightObserver::reborrow),
+            )?;
         }
         for board in &mut *boards {
             board.set_bbit(bbits::DEFER_SPACE_SUMMONS, false);
@@ -8352,9 +8437,14 @@ fn fight_impl<const TRACE: bool>(
             }
         }
         if reactions.issued > 0 {
-            reactions.drain_impl::<TRACE>(boards, pools, random, trace.as_deref_mut())?;
+            reactions.drain_impl::<TRACE>(
+                boards,
+                pools,
+                random,
+                trace.as_mut().map(FightObserver::reborrow),
+            )?;
         }
-        if TRACE && let Some(t) = trace.as_deref_mut() {
+        if TRACE && let Some(FightObserver::Full(t)) = trace.as_mut() {
             t.lines.push(format!(
                 "After Start of Combat — Friendly: {} | Opponent: {}",
                 t.format_board(&boards[0], pools.templates),
@@ -8379,13 +8469,21 @@ fn fight_impl<const TRACE: bool>(
         if let Some(slot) = friendly_first {
             *slot = side == 0;
         }
-        if TRACE && let Some(t) = trace.as_deref_mut() {
-            t.lines.push(format!(
-                "Post-Start first attacker: {} ({}v{})",
-                CombatTracer::side_tag(side as u8),
-                boards[0].len(),
-                boards[1].len()
-            ));
+        if TRACE {
+            match trace.as_mut() {
+                Some(FightObserver::Full(t)) => {
+                    t.lines.push(format!(
+                        "Post-Start first attacker: {} ({}v{})",
+                        CombatTracer::side_tag(side as u8),
+                        boards[0].len(),
+                        boards[1].len()
+                    ));
+                }
+                Some(FightObserver::Swings(s)) => {
+                    s.record_first_attacker(side, boards[0].len == boards[1].len);
+                }
+                None => {}
+            }
         }
     }
     for _ in 0..MAX_ATTACKS {
@@ -8402,7 +8500,7 @@ fn fight_impl<const TRACE: bool>(
                 defender,
                 pools,
                 random,
-                trace.as_deref_mut(),
+                trace.as_mut().map(FightObserver::reborrow),
             )?;
             if first.has(Keyword::Windfury, pools.templates)
                 && let Some(attacker) = boards[side].slots[..boards[side].len()]
@@ -8417,7 +8515,7 @@ fn fight_impl<const TRACE: bool>(
                     defender,
                     pools,
                     random,
-                    trace.as_deref_mut(),
+                    trace.as_mut().map(FightObserver::reborrow),
                 )?;
             }
         } else {
@@ -8472,12 +8570,12 @@ fn attack_impl<const TRACE: bool>(
     pools: CombatPools<'_>,
     random: &mut TrialRandom,
     issued: &mut u16,
-    mut trace: Option<&mut CombatTracer>,
+    mut trace: Option<FightObserver<'_>>,
     is_reaction: bool,
 ) {
     let templates = pools.templates;
     let trace_open = if TRACE {
-        trace.as_deref().map(|t| {
+        if let Some(FightObserver::Full(t)) = trace.as_ref() {
             let att_s = attackers.side_index;
             let def_s = defenders.side_index;
             let att_name = t.unit_name(att_s, &attackers.slots[attacker]);
@@ -8491,7 +8589,7 @@ fn attack_impl<const TRACE: bool>(
                 .then(|| t.unit_name(def_s, &defenders.slots[defender - 1]));
             let cleave_right = (cleave && defender + 1 < defenders.len())
                 .then(|| t.unit_name(def_s, &defenders.slots[defender + 1]));
-            (
+            Some((
                 att_s,
                 def_s,
                 att_name,
@@ -8502,8 +8600,39 @@ fn attack_impl<const TRACE: bool>(
                 def_shield,
                 cleave_left,
                 cleave_right,
-            )
-        })
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let swing_open = if TRACE {
+        if matches!(trace, Some(FightObserver::Swings(_))) {
+            let att_unit = &attackers.slots[attacker];
+            let def_unit = &defenders.slots[defender];
+            let cleave = att_unit.has(Keyword::Cleave, templates)
+                || att_unit.tpl(templates).excess_damage_cleave > 0;
+            Some((
+                usize::from(attackers.side_index),
+                usize::from(defenders.side_index),
+                att_unit.serial,
+                def_unit.serial,
+                def_unit.has(Keyword::DivineShield, templates),
+                att_unit
+                    .attack
+                    .max(0)
+                    .saturating_add(att_unit.health.max(0)),
+                def_unit
+                    .attack
+                    .max(0)
+                    .saturating_add(def_unit.health.max(0)),
+                cleave,
+                cleave && defender > 0 && defender + 1 < defenders.len(),
+            ))
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -8914,7 +9043,42 @@ fn attack_impl<const TRACE: bool>(
         false
     };
     if TRACE
-        && let Some(t) = trace.as_deref_mut()
+        && let Some(FightObserver::Swings(s)) = trace.as_mut()
+        && let Some((
+            att_s,
+            def_s,
+            att_serial,
+            def_serial,
+            def_had_shield,
+            att_stats_before,
+            def_stats_before,
+            att_had_cleave,
+            cleave_hit_three,
+        )) = swing_open
+    {
+        let att_u = &attackers.slots[attacker];
+        let def_u = &defenders.slots[defender];
+        let def_shield_popped = def_had_shield && !def_u.has(Keyword::DivineShield, templates);
+        let att_stats_after = att_u.attack.max(0).saturating_add(att_u.health.max(0));
+        let def_stats_after = def_u.attack.max(0).saturating_add(def_u.health.max(0));
+        let att_neutered = att_stats_before >= 30 && att_stats_after <= 10;
+        let def_neutered = def_stats_before >= 30 && def_stats_after <= 10;
+        s.record_attack_outcome(
+            att_s,
+            def_s,
+            att_serial,
+            def_serial,
+            att_u.is_dead(),
+            def_u.is_dead(),
+            def_shield_popped,
+            def_neutered,
+            att_neutered,
+            att_had_cleave,
+            cleave_hit_three,
+        );
+    }
+    if TRACE
+        && let Some(FightObserver::Full(t)) = trace.as_mut()
         && let Some((
             att_s,
             def_s,
@@ -9014,28 +9178,49 @@ fn attack_impl<const TRACE: bool>(
         );
     }
     settle_deaths(attackers, defenders, pools, random, issued);
-    if TRACE
-        && any_dead_before_settle
-        && let Some(t) = trace
-    {
+    if TRACE && let Some(obs) = trace {
         let (friendly, opposing) = if attackers.side_index == 0 {
             (attackers, defenders)
         } else {
             (defenders, attackers)
         };
-        t.lines.push(format!(
-            "   Boards after wave — Friendly: {} | Opponent: {}",
-            t.format_board(friendly, templates),
-            t.format_board(opposing, templates),
-        ));
-        t.push_step(
-            "After deaths / summons",
-            [friendly, opposing],
-            templates,
-            None,
-            None,
-            None,
-        );
+        match obs {
+            FightObserver::Full(t) if any_dead_before_settle => {
+                t.lines.push(format!(
+                    "   Boards after wave — Friendly: {} | Opponent: {}",
+                    t.format_board(friendly, templates),
+                    t.format_board(opposing, templates),
+                ));
+                t.push_step(
+                    "After deaths / summons",
+                    [friendly, opposing],
+                    templates,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            FightObserver::Swings(s) => {
+                let mut f_serials = [0_u16; MAX_BOARD_SIZE];
+                let mut f_len = 0_usize;
+                for u in &friendly.slots[..friendly.len()] {
+                    if !u.is_dead() && f_len < MAX_BOARD_SIZE {
+                        f_serials[f_len] = u.serial;
+                        f_len += 1;
+                    }
+                }
+                let mut o_serials = [0_u16; MAX_BOARD_SIZE];
+                let mut o_len = 0_usize;
+                for u in &opposing.slots[..opposing.len()] {
+                    if !u.is_dead() && o_len < MAX_BOARD_SIZE {
+                        o_serials[o_len] = u.serial;
+                        o_len += 1;
+                    }
+                }
+                s.record_post_deaths(&f_serials[..f_len], &o_serials[..o_len]);
+            }
+            FightObserver::Full(_) => {}
+        }
     }
 }
 

@@ -5,6 +5,9 @@ pub mod relevance;
 mod rules;
 pub mod season_15;
 pub mod support;
+pub mod swings;
+
+pub use swings::{KeySwingFactor, KeySwingsReport, SwingKind, analyze_key_swings};
 
 use anyhow::{Result, ensure};
 pub use bg_state_engine::BloodGem;

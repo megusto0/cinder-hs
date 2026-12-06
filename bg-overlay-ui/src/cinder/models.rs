@@ -7,7 +7,7 @@ use bg_card_db::Card;
 use bg_sim_core::{
     CombatEffects, DamageBin, Keyword, Scenario, Simulation, StartMode, Warband, observed,
 };
-pub use bg_sim_core::{ReplayStep, ReplayUnit};
+pub use bg_sim_core::{KeySwingFactor, KeySwingsReport, ReplayStep, ReplayUnit, SwingKind};
 pub use bg_state_engine::{
     Combat, CombatSide, CombatSnapshot, CombatStart, DamageCap, EntityState, Fighter,
     LiveBgCounterState, LiveFriendlyState, MatchDecision, MatchModifier, Minion, ModifierKind,
@@ -999,6 +999,14 @@ pub enum SimJob {
         friendly_names: Vec<String>,
         opponent_names: Vec<String>,
     },
+    AnalyzeKeySwings {
+        generation: u64,
+        request_id: u64,
+        scenario: Scenario,
+        start_mode: StartMode,
+        iterations: u32,
+        seed: u64,
+    },
     SimulateRoundOdds {
         db_match_id: Option<i64>,
         match_key: String,
@@ -1043,6 +1051,11 @@ pub enum SimOutput {
         request_id: u64,
         is_best_win: bool,
         steps: Vec<ReplayStep>,
+    },
+    KeySwingsResult {
+        generation: u64,
+        request_id: u64,
+        report: KeySwingsReport,
     },
     RoundOddsBackfilled {
         match_key: String,

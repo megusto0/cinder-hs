@@ -561,6 +561,7 @@ pub enum ActionIcon {
     ReplayLoss,
     Library,
     SimRounds,
+    KeySwings,
 }
 
 fn paint_action_icon(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color: Color32) {
@@ -694,6 +695,17 @@ fn paint_action_icon(painter: &egui::Painter, rect: Rect, icon: ActionIcon, colo
                 [Pos2::new(c.x - r, c.y - r), Pos2::new(c.x + r, c.y + r)],
                 stroke,
             );
+        }
+        ActionIcon::KeySwings => {
+            // Outcome fork: stem splitting into two divergent branches
+            let mid = Pos2::new(c.x - r * 0.1, c.y);
+            let top_tip = Pos2::new(c.x + r * 0.85, c.y - r * 0.7);
+            let bot_tip = Pos2::new(c.x + r * 0.85, c.y + r * 0.7);
+            painter.line_segment([Pos2::new(c.x - r * 0.9, c.y), mid], stroke);
+            painter.line_segment([mid, top_tip], stroke);
+            painter.line_segment([mid, bot_tip], stroke);
+            painter.circle_filled(top_tip, 1.3, color);
+            painter.circle_filled(bot_tip, 1.3, color);
         }
     }
 }

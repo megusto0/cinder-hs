@@ -2755,6 +2755,10 @@ fn paint_round_detail(
                 if let Some(anchor) = bars.test_tech_rect {
                     sim.show_tech_token_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
                 }
+                if let Some(anchor) = bars.key_swings_rect {
+                    sim.paint_hovered_swing_spotlight(ui, pal);
+                    sim.show_key_swings_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
+                }
 
                 let (partial_count, partial_tip) = if review_loaded
                     && let Some(sim_sum) = sim.summary().filter(|s| s.completed > 0)
@@ -3044,6 +3048,10 @@ fn paint_round_detail(
                 );
                 if let Some(anchor) = bars.test_tech_rect {
                     sim.show_tech_token_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
+                }
+                if let Some(anchor) = bars.key_swings_rect {
+                    sim.paint_hovered_swing_spotlight(ui, pal);
+                    sim.show_key_swings_popout(ui, anchor, assets, sim_tx, sim_gen, pal);
                 }
                 if let Some(lsum) = sim.summary()
                     && lsum.partial_effects > 0
@@ -3858,6 +3866,7 @@ struct ActionBarRects {
     order_rect: Option<Rect>,
     test_tech_rect: Option<Rect>,
     replay_rect: Option<Rect>,
+    key_swings_rect: Option<Rect>,
     right_zone_rect: Option<Rect>,
 }
 
@@ -4171,6 +4180,37 @@ fn show_round_action_bar(
                 left_end_x = left_end_x.max(replay_resp.rect.right());
                 if replay_resp.clicked() {
                     sim.ensure_replay_worst_loss(assets.cards(), sim_tx, sim_gen);
+                }
+
+                let swings_lbl = if sim.is_key_swings_scanning() {
+                    t("Analyzing…", "Анализ…")
+                } else {
+                    t("Key swings", "Факторы боя")
+                };
+                let swings_resp = hairline_icon_action(
+                    ui,
+                    ActionIcon::KeySwings,
+                    swings_lbl,
+                    compact_actions,
+                    sim.is_key_swings_popout_open(),
+                    true,
+                );
+                let swings_resp = if compact_actions {
+                    swings_resp
+                } else {
+                    swings_resp.on_hover_text(t(
+                        "Show the RNG forks (first attack, scam hits, value trades, snipes) that swing this fight",
+                        "Показать ключевые факторы боя (первый удар, скам, размены, снайп)",
+                    ))
+                };
+                out.key_swings_rect = Some(swings_resp.rect);
+                left_end_x = left_end_x.max(swings_resp.rect.right());
+                if swings_resp.clicked() {
+                    if sim.is_key_swings_popout_open() {
+                        sim.close_key_swings_popout();
+                    } else {
+                        sim.trigger_key_swings(assets.cards(), sim_tx, sim_gen);
+                    }
                 }
             }
         });
