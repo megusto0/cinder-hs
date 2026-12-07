@@ -695,7 +695,9 @@ impl DecisionTracker {
                 ModifierKind::TrinketLesser
             }
         } else if is_timewarp_passive_entity(entity) {
-            if !matches!(zone, Some("PLAY" | "SETASIDE")) {
+            // Discover/Timewarp choice offers are created in SETASIDE with the local player's
+            // controller; only record active modifiers that actually enter PLAY.
+            if zone != Some("PLAY") {
                 return;
             }
             ModifierKind::TimewarpPassive
@@ -851,7 +853,7 @@ fn is_greater_trinket(entity: &Entity, turn: u8) -> bool {
     turn >= 8
 }
 
-fn is_timewarp_card_id(card_id: &str) -> bool {
+pub fn is_timewarp_card_id(card_id: &str) -> bool {
     card_id.contains("_Giant_")
         || card_id.contains("_Treasure_")
         || card_id.contains("_HeroPowerSpell_")
@@ -864,7 +866,6 @@ fn is_timewarp_shop_entity(entity: &Entity) -> bool {
         || entity.card_type.as_deref() == Some("BATTLEGROUND_TIMEWARP")
         || entity.tags.contains_key("BACON_CHRONUM_COST")
         || entity.tags.contains_key("CHRONUM_COST")
-        || entity.tags.contains_key("BACON_OVERRIDE_BG_COST")
         || entity.card.as_deref().is_some_and(is_timewarp_card_id)
 }
 
@@ -1264,5 +1265,65 @@ us|1|ddd|eee|fff||tpr/hs|host|srv|Windows|hs||34.0.0.237001||hsb
         assert_eq!(snap.decisions[0].chosen, vec!["BG37_Giant_525"]);
         assert_eq!(snap.decisions[0].offered[1].cost, Some(2));
         assert_eq!(snap.active_mechanic, "timewarps");
+    }
+
+    #[test]
+    fn unchosen_timewarp_spell_in_setaside_and_override_cost_shop_minion_are_not_false_timewarps() {
+        let log_lines = [
+            "D 19:45:00.0000001 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 19:45:00.0000002 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            "D 19:45:00.0000003 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=2",
+            "D 19:45:00.0000004 GameState.DebugPrintPower() - Player EntityID=3 PlayerID=10",
+            "D 19:45:00.0000005 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS",
+            "D 19:45:00.0000006 GameState.DebugPrintGame() - PlayerID=2, PlayerName=LocalPlayer#1",
+            // Turn 1 recruit: normal 2-gold pirate Cut-rate Crewman (BG37_238) with BACON_OVERRIDE_BG_COST=2
+            // appears in Bob's shop and in a normal Discover — must NOT be classified as a Timewarp!
+            "D 19:46:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=1",
+            "D 19:46:00.1000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=100 CardID=BG37_238",
+            "D 19:46:00.1000001 GameState.DebugPrintPower() -     tag=CONTROLLER value=10",
+            "D 19:46:00.1000002 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+            "D 19:46:00.1000003 GameState.DebugPrintPower() -     tag=BACON_OVERRIDE_BG_COST value=2",
+            "D 19:46:00.1000004 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+            "D 19:46:05.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=100 tag=CONTROLLER value=2",
+            "D 19:46:05.0000001 GameState.DebugPrintPower() - TAG_CHANGE Entity=100 tag=ZONE value=HAND",
+            // Turn 6 Minor Timewarp offer: 2 cards created in SETASIDE with CONTROLLER=2,
+            // including an unchosen BATTLEGROUND_SPELL (BG34_Treasure_607) and a chosen minion (BG34_Giant_360).
+            "D 19:51:41.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=11",
+            "D 19:51:41.1000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=2853 CardID=BG34_Treasure_607",
+            "D 19:51:41.1000001 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+            "D 19:51:41.1000002 GameState.DebugPrintPower() -     tag=CARDTYPE value=BATTLEGROUND_SPELL",
+            "D 19:51:41.1000003 GameState.DebugPrintPower() -     tag=COST value=1",
+            "D 19:51:41.1000004 GameState.DebugPrintPower() -     tag=BACON_TIMEWARPED value=1",
+            "D 19:51:41.1000005 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+            "D 19:51:41.2000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=2854 CardID=BG34_Giant_360",
+            "D 19:51:41.2000001 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+            "D 19:51:41.2000002 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+            "D 19:51:41.2000003 GameState.DebugPrintPower() -     tag=COST value=1",
+            "D 19:51:41.2000004 GameState.DebugPrintPower() -     tag=BACON_TIMEWARPED value=1",
+            "D 19:51:41.2000005 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+            "D 19:51:41.3000000 GameState.DebugPrintEntityChoices() - id=5 Player=LocalPlayer#1 TaskList=100 ChoiceType=GENERAL CountMin=1 CountMax=1",
+            "D 19:51:41.3000001 GameState.DebugPrintEntityChoices() -   Source=[entityName=Timewarped Tavern System id=320 zone=PLAY zonePos=0 cardId=BG34_BlackMarket player=2]",
+            "D 19:51:41.3000002 GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Timewarped Trainee id=2853 zone=SETASIDE zonePos=0 cardId=BG34_Treasure_607 player=2]",
+            "D 19:51:41.3000003 GameState.DebugPrintEntityChoices() -   Entities[1]=[entityName=Timewarped Shadowdancer id=2854 zone=SETASIDE zonePos=0 cardId=BG34_Giant_360 player=2]",
+            "D 19:51:45.0000000 GameState.SendChoices() - id=5 ChoiceType=GENERAL",
+            "D 19:51:45.0000001 GameState.SendChoices() -   m_chosenEntities[0]=[entityName=Timewarped Shadowdancer id=2854 zone=SETASIDE zonePos=0 cardId=BG34_Giant_360 player=2]",
+        ];
+
+        let mut tracker = Tracker::default();
+        for line in log_lines {
+            tracker.ingest(line.as_bytes());
+        }
+        let snap = tracker.snapshot().expect("snapshot");
+        // Only the real Turn 6 Timewarp decision should exist (no fake Turn 1 Cut-rate Crewman decision).
+        assert_eq!(snap.decisions.len(), 1);
+        assert_eq!(snap.decisions[0].turn, 6);
+        assert_eq!(snap.decisions[0].kind, DecisionKind::TimewarpMinor);
+        assert_eq!(snap.decisions[0].chosen, vec!["BG34_Giant_360"]);
+        // Unchosen SETASIDE Timewarp spell BG34_Treasure_607 must NOT leak into modifiers.
+        assert!(
+            snap.modifiers.is_empty(),
+            "unchosen SETASIDE timewarp spell leaked into modifiers: {:?}",
+            snap.modifiers
+        );
     }
 }

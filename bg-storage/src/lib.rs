@@ -402,6 +402,7 @@ impl Store {
         }
         v7::ensure_round_hero_power_columns(&transaction)?;
         v7::ensure_game_seed_column(&transaction)?;
+        v7::repair_polluted_timewarp_rows(&transaction)?;
         transaction.commit()?;
         Ok(Self { connection })
     }
@@ -2969,6 +2970,120 @@ mod tests {
         );
 
         drop(store);
+        let _ = fs::remove_file(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn open_repairs_polluted_timewarp_decisions_and_unchosen_modifiers_idempotently() -> Result<()>
+    {
+        let path = temp_db_path("repair_timewarps");
+        let store = Store::open(&path)?;
+
+        let mut snap = make_test_v7_snapshot(1, 9);
+        snap.phase = Phase::GameOver;
+        snap.local_hero = Some("BG32_HERO_002".to_owned());
+        snap.decisions = vec![
+            // Bogus Cut-rate Crewman shop decision
+            MatchDecision {
+                turn: 1,
+                kind: DecisionKind::TimewarpMajor,
+                currency: CurrencyKind::Chronum,
+                offered: vec![
+                    DecisionOption {
+                        card_id: "BG37_238".to_owned(),
+                        cost: Some(2),
+                        is_golden: false,
+                    },
+                    DecisionOption {
+                        card_id: "BG32_236".to_owned(),
+                        cost: None,
+                        is_golden: true,
+                    },
+                ],
+                chosen: vec!["BG32_236".to_owned()],
+            },
+            // Real Turn 6 Minor Timewarp decision
+            MatchDecision {
+                turn: 6,
+                kind: DecisionKind::TimewarpMinor,
+                currency: CurrencyKind::Chronum,
+                offered: vec![
+                    DecisionOption {
+                        card_id: "BG37_HeroPowerSpell_000".to_owned(),
+                        cost: Some(1),
+                        is_golden: false,
+                    },
+                    DecisionOption {
+                        card_id: "BG37_Giant_896".to_owned(),
+                        cost: Some(1),
+                        is_golden: false,
+                    },
+                    DecisionOption {
+                        card_id: "BG34_Treasure_900".to_owned(),
+                        cost: Some(1),
+                        is_golden: false,
+                    },
+                ],
+                chosen: vec!["BG37_Giant_896".to_owned(), "BG34_Treasure_900".to_owned()],
+            },
+        ];
+        snap.modifiers = vec![
+            // Leaked unchosen SETASIDE Timewarp offer
+            MatchModifier {
+                side: CombatSide::Friendly,
+                kind: ModifierKind::TimewarpPassive,
+                card_id: "BG37_HeroPowerSpell_000".to_owned(),
+                acquired_turn: 6,
+            },
+            // Genuinely chosen Timewarp spell
+            MatchModifier {
+                side: CombatSide::Friendly,
+                kind: ModifierKind::TimewarpPassive,
+                card_id: "BG34_Treasure_900".to_owned(),
+                acquired_turn: 6,
+            },
+            // Legitimate Trinket
+            MatchModifier {
+                side: CombatSide::Friendly,
+                kind: ModifierKind::TrinketLesser,
+                card_id: "BG36_MagicItem_373".to_owned(),
+                acquired_turn: 8,
+            },
+        ];
+
+        let match_id = store.save(Path::new("Hearthstone_2026_12_06/Power.log"), &snap)?;
+        drop(store);
+
+        // Re-opening runs repair_polluted_timewarp_rows and removes the bogus decision & unchosen offer.
+        let store = Store::open(&path)?;
+        let summaries = store.load_summaries()?;
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0].friendly_mods,
+            vec!["BG34_Treasure_900", "BG36_MagicItem_373", "BG37_Giant_896"],
+            "friendly_mods must keep only chosen Timewarps and real trinkets"
+        );
+        let detail = store.load_match_detail(match_id)?.expect("detail");
+        assert_eq!(detail.decisions.len(), 1);
+        assert_eq!(detail.decisions[0].turn, 6);
+        assert_eq!(detail.modifiers.len(), 2);
+        assert!(
+            detail
+                .modifiers
+                .iter()
+                .all(|m| m.card_id != "BG37_HeroPowerSpell_000")
+        );
+
+        // Second open is a no-op.
+        drop(store);
+        let store2 = Store::open(&path)?;
+        assert_eq!(
+            store2.load_summaries()?[0].friendly_mods,
+            vec!["BG34_Treasure_900", "BG36_MagicItem_373", "BG37_Giant_896"]
+        );
+
+        drop(store2);
         let _ = fs::remove_file(&path);
         Ok(())
     }

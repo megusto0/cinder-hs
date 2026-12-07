@@ -304,6 +304,149 @@ pub(crate) fn ensure_game_seed_column(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Removes historical false-positive Timewarp rows created before two Season 15 fixes:
+/// 1. Ordinary Tavern shops/discovers misclassified as Timewarps due to `BACON_OVERRIDE_BG_COST`
+///    (e.g. 2-gold `BG37_238` Cut-rate Crewman), where no offered card is a Timewarp card.
+/// 2. Unchosen Timewarp spells in `SETASIDE` leaked into `match_modifiers` (`timewarp_passive`),
+///    identified cleanly because they appear in that match's `offered` list but not `chosen`.
+///
+/// Idempotent and read-only (<1 ms) once clean.
+pub(crate) fn repair_polluted_timewarp_rows(tx: &Transaction<'_>) -> Result<usize> {
+    let mut bad_decision_ids: Vec<i64> = Vec::new();
+    let mut dirty_matches: HashSet<i64> = HashSet::new();
+    let mut offered_by_match: HashMap<i64, HashSet<String>> = HashMap::new();
+    let mut chosen_by_match: HashMap<i64, HashSet<String>> = HashMap::new();
+
+    {
+        let mut stmt = tx.prepare(
+            "SELECT id, match_id, offered_json, chosen_json
+             FROM match_decisions
+             WHERE kind IN ('timewarp_minor', 'timewarp_major')",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (dec_id, match_id, offered_json, chosen_json) = row?;
+            let offered: Vec<bg_state_engine::DecisionOption> =
+                serde_json::from_str(&offered_json).unwrap_or_default();
+            let chosen: Vec<String> = serde_json::from_str(&chosen_json).unwrap_or_default();
+            let has_real_timewarp = offered
+                .iter()
+                .any(|opt| bg_state_engine::is_timewarp_card_id(&opt.card_id));
+            if !has_real_timewarp {
+                bad_decision_ids.push(dec_id);
+                dirty_matches.insert(match_id);
+            } else {
+                let off_set = offered_by_match.entry(match_id).or_default();
+                for opt in offered {
+                    off_set.insert(opt.card_id);
+                }
+                let ch_set = chosen_by_match.entry(match_id).or_default();
+                for cid in chosen {
+                    ch_set.insert(cid);
+                }
+            }
+        }
+    }
+
+    let mut bad_modifier_ids: Vec<i64> = Vec::new();
+    if !offered_by_match.is_empty() {
+        let mut stmt = tx.prepare(
+            "SELECT id, match_id, card_id
+             FROM match_modifiers
+             WHERE side = 'friendly' AND kind = 'timewarp_passive'",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (mod_id, match_id, card_id) = row?;
+            let was_offered = offered_by_match
+                .get(&match_id)
+                .is_some_and(|set| set.contains(&card_id));
+            let was_chosen = chosen_by_match
+                .get(&match_id)
+                .is_some_and(|set| set.contains(&card_id));
+            if was_offered && !was_chosen {
+                bad_modifier_ids.push(mod_id);
+                dirty_matches.insert(match_id);
+            }
+        }
+    }
+
+    if dirty_matches.is_empty() {
+        return Ok(0);
+    }
+
+    if !bad_decision_ids.is_empty() {
+        let mut del = tx.prepare("DELETE FROM match_decisions WHERE id = ?1")?;
+        for id in &bad_decision_ids {
+            del.execute(params![id])?;
+        }
+    }
+    if !bad_modifier_ids.is_empty() {
+        let mut del = tx.prepare("DELETE FROM match_modifiers WHERE id = ?1")?;
+        for id in &bad_modifier_ids {
+            del.execute(params![id])?;
+        }
+    }
+
+    let mut mod_stmt = tx.prepare(
+        "SELECT card_id FROM match_modifiers
+         WHERE match_id = ?1 AND side = 'friendly'
+         ORDER BY id ASC",
+    )?;
+    let mut dec_stmt = tx.prepare(
+        "SELECT chosen_json FROM match_decisions
+         WHERE match_id = ?1 AND kind IN ('timewarp_minor', 'timewarp_major')
+         ORDER BY turn ASC, id ASC",
+    )?;
+    let mut upd_stmt = tx.prepare("UPDATE matches SET friendly_mods_json = ?1 WHERE id = ?2")?;
+
+    for &match_id in &dirty_matches {
+        let mut seen = HashSet::new();
+        let mut friendly_mods: Vec<String> = Vec::new();
+        let mod_rows = mod_stmt.query_map(params![match_id], |r| r.get::<_, String>(0))?;
+        for card_id in mod_rows {
+            let card_id = card_id?;
+            if !card_id.is_empty()
+                && !is_placeholder_modifier_id(&card_id)
+                && seen.insert(card_id.clone())
+            {
+                friendly_mods.push(card_id);
+            }
+        }
+        let dec_rows = dec_stmt.query_map(params![match_id], |r| r.get::<_, String>(0))?;
+        for chosen_json in dec_rows {
+            let chosen_json = chosen_json?;
+            if let Ok(chosen) = serde_json::from_str::<Vec<String>>(&chosen_json) {
+                for card_id in chosen {
+                    if !card_id.is_empty()
+                        && !is_placeholder_modifier_id(&card_id)
+                        && seen.insert(card_id.clone())
+                    {
+                        friendly_mods.push(card_id);
+                    }
+                }
+            }
+        }
+        let json = serde_json::to_string(&friendly_mods)?;
+        upd_stmt.execute(params![json, match_id])?;
+    }
+
+    Ok(dirty_matches.len())
+}
+
 pub(crate) fn combat_hero_powers(fight: &Combat) -> (Option<String>, Option<String>) {
     let snap = fight
         .start

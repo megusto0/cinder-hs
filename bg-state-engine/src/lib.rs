@@ -9,7 +9,7 @@ pub use actions::{Action, ActionKind};
 pub use counters::{BoardCounterEntity, LiveBgCounterState};
 pub use decisions::{
     CurrencyKind, DecisionKind, DecisionOption, MatchDecision, MatchModifier, ModifierKind,
-    TimewarpTier, parse_build_info,
+    TimewarpTier, is_timewarp_card_id, parse_build_info,
 };
 use log::{Event, Reference};
 use serde::{Deserialize, Serialize};
