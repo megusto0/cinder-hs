@@ -3419,6 +3419,11 @@ impl Board {
             }
             wave.tokens_through[dead] = spawned;
         }
+        // Season 15 (Patch 37.2.1): awaken a ready Deity after Deathrattles and before Avenge so
+        // Merciless Warden deals its C'Thun-buffed Attack when both trigger on the same death wave.
+        if pools.static_effects[usize::from(self.side_index)].season_15 {
+            self.awaken_deity(pools, random);
+        }
         if has_avenge {
             for _ in 0..wave.len {
                 self.trigger_avenge(last_survivor_serial, opposing, pools, random, issued);

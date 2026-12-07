@@ -8350,3 +8350,103 @@ fn timewarped_warghoul_triggers_adjacent_deathrattles_without_recursing_into_war
         Some(0)
     );
 }
+
+#[test]
+fn patch_37_2_1_merciless_warden_deals_cthun_buffed_attack_on_same_wave() {
+    let mut random = test_random();
+    let mut issued = 0;
+
+    // Season 15: 4th Aberration dies on the same wave that triggers Merciless Warden's Avenge (4)
+    // and awakens C'Thun (40/40). C'Thun must awaken and buff Merciless Warden (+40/+40: 5 -> 45 Attack)
+    // BEFORE Merciless Warden's Avenge deals damage to the highest-Health enemy (100 HP -> 55 HP).
+    let mut warden = Minion {
+        attack: 5,
+        health: 11,
+        tier: 6,
+        tribes: vec![Tribe::Aberration],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_510", &mut warden);
+
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 6,
+            hero_health: 30,
+            effects: CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            deity: Some(Deity {
+                kind: DeityKind::CThun,
+                golden: false,
+                remaining: 4,
+                attack: 40,
+                health: 40,
+            }),
+            minions: vec![
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+                warden,
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 6,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 100,
+                tier: 6,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let [mut friendly, mut opposing] = compiled.boards;
+    for i in 0..4 {
+        friendly.slots[i].health = 0;
+    }
+    friendly.resolve_deaths(&mut opposing, compiled.pools(), &mut random, &mut issued);
+
+    // C'Thun awakens at slot 0 (40/40); Warden at slot 1 received C'Thun's full +40/+40 split
+    // (5/11 -> 45/51) AND dealt 45 damage to the 100 HP enemy -> 55 HP.
+    assert_eq!(friendly.len(), 2);
+    assert_eq!(
+        (friendly.slots[0].attack, friendly.slots[0].health),
+        (40, 40)
+    );
+    assert_eq!(
+        (friendly.slots[1].attack, friendly.slots[1].health),
+        (45, 51)
+    );
+    assert_eq!(opposing.slots[0].health, 55);
+}
