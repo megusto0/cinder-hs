@@ -10540,7 +10540,7 @@ mod tests {
                 .any(|card| card.id == "BG35_149" && card.is_spell)
         );
         let macaw = preview.iter().find(|card| card.id == "BGS_078").unwrap();
-        assert_eq!((macaw.tier, macaw.attack, macaw.health), (3, 4, 3));
+        assert_eq!((macaw.tier, macaw.attack, macaw.health), (4, 4, 3));
         assert_eq!((macaw.golden_attack, macaw.golden_health), (8, 6));
 
         let mut sim = SimulatorView {
@@ -10557,7 +10557,7 @@ mod tests {
         sim.friendly[0].minion.health = Some(15);
         let (scenario, _) = sim.build_scenario_and_mode(&cards);
         let unit = &scenario.friendly.minions[0];
-        assert_eq!((unit.tier, unit.attack, unit.health), (3, 8, 15));
+        assert_eq!((unit.tier, unit.attack, unit.health), (4, 8, 15));
         assert_eq!(unit.base_health, Some(6));
 
         let mut updated = cards;

@@ -911,8 +911,8 @@ impl Board {
             match spell {
                 CombatSpell::GoldrinnBlessing => {
                     self.improve_beasts_wherever(
-                        1_i32.saturating_add(bonus.0),
-                        1_i32.saturating_add(bonus.1),
+                        2_i32.saturating_add(bonus.0),
+                        2_i32.saturating_add(bonus.1),
                         templates,
                     );
                 }
@@ -1188,9 +1188,9 @@ impl Board {
 
     fn make_automaton(&self, golden: bool) -> Unit {
         let (base_a, base_h, step_a, step_h) = if golden {
-            (6_i32, 8_i32, 6_u32, 4_u32)
+            (6_i32, 8_i32, 8_u32, 4_u32)
         } else {
-            (3_i32, 4_i32, 3_u32, 2_u32)
+            (3_i32, 4_i32, 4_u32, 2_u32)
         };
         let prior = self.automaton_count;
         let atk =
@@ -1472,7 +1472,7 @@ impl Board {
                         && let Some(OnSummonEffect::BuffSelfOnUndeadSummon { scale }) =
                             self.slots[index].tpl(templates).on_summon
                     {
-                        let gain = 6 * i32::from(scale.get());
+                        let gain = 9 * i32::from(scale.get());
                         self.grant_stats(index, gain, gain, templates);
                     }
                 }
@@ -1550,6 +1550,9 @@ impl Board {
                 self.tumbling_disaster_bonus.1,
             );
         }
+        if self.minion_aura_attack > 0 {
+            unit.add_stats(self.minion_aura_attack, 0);
+        }
         let is_beast = unit.is_tribe(Tribe::Beast);
         if is_beast {
             if self.beast_aura_attack > 0 || self.beast_aura_health > 0 {
@@ -1626,16 +1629,16 @@ impl Board {
         if unit_is_automaton {
             self.automaton_count = self.automaton_count.saturating_add(1);
             self.automaton_bonus_gained_in_combat.0 =
-                self.automaton_bonus_gained_in_combat.0.saturating_add(3);
+                self.automaton_bonus_gained_in_combat.0.saturating_add(4);
             self.automaton_bonus_gained_in_combat.1 =
                 self.automaton_bonus_gained_in_combat.1.saturating_add(2);
             if (self.active_hooks & hooks::AUTOMATON) != 0 {
                 for pos in 0..self.len() {
                     if !self.slots[pos].is_dead() && self.slots[pos].tpl(templates).is_automaton {
                         let (ba, bh) = if self.slots[pos].bit(ubits::GOLDEN) {
-                            (6, 4)
+                            (8, 4)
                         } else {
-                            (3, 2)
+                            (4, 2)
                         };
                         self.grant_stats(pos, ba, bh, templates);
                     }
@@ -1689,7 +1692,7 @@ impl Board {
                     && let Some(OnSummonEffect::BuffSelfOnUndeadSummon { scale }) =
                         self.slots[index].tpl(templates).on_summon
                 {
-                    let gain = 2 * i32::from(scale.get());
+                    let gain = 3 * i32::from(scale.get());
                     self.grant_stats(index, gain, gain, templates);
                 }
             }
@@ -3633,9 +3636,9 @@ impl Board {
                 (unit.reborn_attack.saturating_add(self.whelp_bonus.0), 1)
             } else if tpl.is_automaton {
                 let (step_a, step_h) = if unit.bit(ubits::GOLDEN) {
-                    (6_u32, 4_u32)
+                    (8_u32, 4_u32)
                 } else {
-                    (3_u32, 2_u32)
+                    (4_u32, 2_u32)
                 };
                 let bonus_a =
                     i32::try_from(step_a.saturating_mul(self.automaton_count)).unwrap_or(i32::MAX);
@@ -4110,9 +4113,9 @@ impl Board {
                     let mut copy = self.side_pool[usize::from(self.dead_mech_slots[idx])];
                     if copy.tpl(templates).is_automaton {
                         let (step_a, step_h) = if copy.bit(ubits::GOLDEN) {
-                            (6_u32, 4_u32)
+                            (8_u32, 4_u32)
                         } else {
-                            (3_u32, 2_u32)
+                            (4_u32, 2_u32)
                         };
                         let bonus_a = i32::try_from(step_a.saturating_mul(self.automaton_count))
                             .unwrap_or(i32::MAX);
@@ -4136,14 +4139,10 @@ impl Board {
                 self.buff_deity_stat_delta(gain, gain, templates);
             }
             FriendlyDeathrattle::GiveMaxStatsToDeity { multiplier } => {
+                // Patch 37.2.2: Timewarped Spawn of N'Zoth gives its maximum Attack to your Deity.
                 let mult = i32::from(multiplier.get());
                 let max_atk = source.attack.max(0).saturating_mul(mult);
-                let max_hp = source
-                    .health
-                    .saturating_add(source.damage)
-                    .max(0)
-                    .saturating_mul(mult);
-                self.buff_deity_stat_delta(max_atk, max_hp, templates);
+                self.buff_deity_stat_delta(max_atk, 0, templates);
             }
             FriendlyDeathrattle::SummonTentaclesWithOwnAttack {
                 count,
@@ -4377,14 +4376,16 @@ impl Board {
                 }
             }
             FriendlyDeathrattle::BuffElementalsByPlayed {
-                base,
+                base_attack,
+                base_health,
                 per_elemental,
             } => {
-                let gain = scaled_stat(base, per_elemental, self.elementals_played);
+                let gain_atk = scaled_stat(base_attack, per_elemental, self.elementals_played);
+                let gain_hp = scaled_stat(base_health, per_elemental, self.elementals_played);
                 for index in 0..self.len() {
                     if !self.slots[index].is_dead() && self.slots[index].is_tribe(Tribe::Elemental)
                     {
-                        self.grant_stats(index, gain, gain, templates);
+                        self.grant_stats(index, gain_atk, gain_hp, templates);
                     }
                 }
             }
@@ -4894,8 +4895,9 @@ impl Board {
                         Some(rng) => rng,
                         None => &mut fallback,
                     };
+                    // Patch 37.2.2: Voidtouched Geopriestess casts Blood Gems on your other minions.
                     for idx in 0..self.len() {
-                        if !self.slots[idx].is_dead() {
+                        if idx != listener && !self.slots[idx].is_dead() {
                             self.play_blood_gem(
                                 idx,
                                 u32::from(count.get()),
@@ -5237,9 +5239,9 @@ impl Board {
         }
         if tpl.is_automaton {
             let (step_a, step_h) = if unit.bit(ubits::GOLDEN) {
-                (6_u32, 4_u32)
+                (8_u32, 4_u32)
             } else {
-                (3_u32, 2_u32)
+                (4_u32, 2_u32)
             };
             let atk =
                 i32::try_from(step_a.saturating_mul(self.automaton_count)).unwrap_or(i32::MAX);
@@ -5599,6 +5601,11 @@ impl Board {
                 AvengeEffect::ImproveBloodGemsAndGainCard { attack, health } => {
                     self.improve_blood_gems(attack, health);
                     self.trigger_non_minion_hand_add(templates);
+                }
+                AvengeEffect::CastGoldrinnBlessing { count } => {
+                    for _ in 0..count.get() {
+                        self.cast_combat_spell(CombatSpell::GoldrinnBlessing, pools, random, true);
+                    }
                 }
                 AvengeEffect::TeammateGainCard | AvengeEffect::NoOp => {}
             }
@@ -7733,11 +7740,24 @@ fn execute_unit_soc_rule(
             }
         }
         StartOfCombatRule::BeastCombatAttackAura { attack } => {
-            friendly.beast_aura_attack =
-                friendly.beast_aura_attack.saturating_add(i32::from(attack));
-            for pos in 0..friendly.len() {
-                if !friendly.slots[pos].is_dead() && friendly.slots[pos].is_tribe(Tribe::Beast) {
-                    friendly.grant_stats(pos, i32::from(attack), 0, templates);
+            // Patch 37.2.2: Humming Bird buffs all friendly minions in Season 15.
+            if pools.static_effects[usize::from(friendly.side_index)].season_15 {
+                friendly.minion_aura_attack = friendly
+                    .minion_aura_attack
+                    .saturating_add(i32::from(attack));
+                for pos in 0..friendly.len() {
+                    if !friendly.slots[pos].is_dead() {
+                        friendly.grant_stats(pos, i32::from(attack), 0, templates);
+                    }
+                }
+            } else {
+                friendly.beast_aura_attack =
+                    friendly.beast_aura_attack.saturating_add(i32::from(attack));
+                for pos in 0..friendly.len() {
+                    if !friendly.slots[pos].is_dead() && friendly.slots[pos].is_tribe(Tribe::Beast)
+                    {
+                        friendly.grant_stats(pos, i32::from(attack), 0, templates);
+                    }
                 }
             }
         }
@@ -9447,17 +9467,8 @@ fn trigger_rally(
             target.clear(Keyword::Taunt);
             target.clear(Keyword::Reborn);
             if attacker_static.season_15 {
-                for keyword in [
-                    Keyword::DivineShield,
-                    Keyword::TorethShield,
-                    Keyword::Windfury,
-                    Keyword::Venomous,
-                    Keyword::Poisonous,
-                    Keyword::Stealth,
-                    Keyword::Resilient,
-                ] {
-                    target.clear(keyword);
-                }
+                // Patch 37.2.2: Sin'dorei Straight Shot strips Taunt, Reborn, and Resilient only.
+                target.clear(Keyword::Resilient);
             }
             target.set_taunt_stripped(true);
         }

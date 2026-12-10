@@ -158,10 +158,10 @@ pub(crate) fn rally(card_id: &str) -> Option<RallyEffect> {
             health: copies.get().into(),
         },
         "BG34_320" => RallyEffect::BuffEachTribeAndImprove {
-            attack: 10,
-            health: 10,
-            step_attack: 10,
-            step_health: 10,
+            attack: 8,
+            health: 8,
+            step_attack: 8,
+            step_health: 8,
             repeats: copies,
         },
         "BG34_925" => RallyEffect::CastChefsChoiceOnRight { repeats: copies },
@@ -238,16 +238,16 @@ pub(crate) fn rally_with_tags(
             let attack = script_num_1
                 .and_then(|v| u16::try_from(v).ok())
                 .filter(|&v| v > 0)
-                .unwrap_or(10);
+                .unwrap_or(8);
             let health = script_num_2
                 .and_then(|v| u16::try_from(v).ok())
                 .filter(|&v| v > 0)
-                .unwrap_or(10);
+                .unwrap_or(8);
             Some(RallyEffect::BuffEachTribeAndImprove {
                 attack,
                 health,
-                step_attack: 10,
-                step_health: 10,
+                step_attack: 8,
+                step_health: 8,
                 repeats,
             })
         }
@@ -275,8 +275,8 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
     }
     use FriendlyDeathrattle::*;
     let effect = match card_id {
-        "BG34_690" => Some(ImproveUndeadAttack { attack: 2 }),
-        "BG34_690_G" => Some(ImproveUndeadAttack { attack: 4 }),
+        "BG34_690" => Some(ImproveUndeadAttack { attack: 3 }),
+        "BG34_690_G" => Some(ImproveUndeadAttack { attack: 6 }),
         "BG33_828" => Some(BuffWarband {
             attack: 8,
             health: 8,
@@ -568,11 +568,11 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         }),
         "BG34_Giant_306" => Some(ImproveBloodGems {
             attack: 0,
-            health: 2,
+            health: 3,
         }),
         "BG34_Giant_306_G" => Some(ImproveBloodGems {
             attack: 0,
-            health: 4,
+            health: 6,
         }),
         "BG34_Giant_328" => Some(SummonRandomTribeAndGet {
             tribe: Tribe::Pirate,
@@ -978,6 +978,8 @@ pub(crate) fn avenge(card_id: &str) -> Option<Avenge> {
         | "BG34_Giant_211_G"
         | "BG34_Giant_302"
         | "BG34_Giant_302_G"
+        | "BG34_Giant_605"
+        | "BG34_Giant_605_G"
         | "BG34_PreMadeChamp_031"
         | "BG34_PreMadeChamp_031_G" => (
             3,
@@ -985,7 +987,7 @@ pub(crate) fn avenge(card_id: &str) -> Option<Avenge> {
                 count: NonZeroU8::new(if card_id.ends_with("_G") { 2 } else { 1 }).unwrap(),
             },
         ),
-        "BG34_Giant_598" | "BG34_Giant_598_G" | "BG34_Giant_605" | "BG34_Giant_605_G" => (
+        "BG34_Giant_598" | "BG34_Giant_598_G" => (
             4,
             AvengeEffect::GainHandCards {
                 count: NonZeroU8::new(if card_id.ends_with("_G") { 2 } else { 1 }).unwrap(),
@@ -1098,7 +1100,7 @@ pub(crate) fn on_summon_with_tags(
             let hp = script_num_2
                 .and_then(|v| u16::try_from(v).ok())
                 .filter(|&v| v > 0)
-                .unwrap_or(3 * scale);
+                .unwrap_or(4 * scale);
             OnSummonEffect::BuffSummonedTribe {
                 tribe: Tribe::Beast,
                 attack: atk,
@@ -1139,13 +1141,13 @@ pub(crate) fn on_friendly_death(card_id: &str) -> Option<OnFriendlyDeathEffect> 
         "BG25_013_G" => OnFriendlyDeathEffect::RotHideGnoll { attack: 2 },
         "BG34_Giant_581" => OnFriendlyDeathEffect::BuffSelfOnTribeDeath {
             tribe: Tribe::Beast,
-            attack: 2,
-            health: 3,
+            attack: 3,
+            health: 4,
         },
         "BG34_Giant_581_G" => OnFriendlyDeathEffect::BuffSelfOnTribeDeath {
             tribe: Tribe::Beast,
-            attack: 4,
-            health: 6,
+            attack: 6,
+            health: 8,
         },
         _ => return None,
     })
@@ -1178,8 +1180,8 @@ pub(crate) fn deathrattle_scaling(card_id: &str) -> Option<(u16, u16)> {
     Some(match card_id {
         "BG35_342" => (4, 2),
         "BG35_342_G" => (8, 4),
-        "BG34_Giant_202" => (4, 3),
-        "BG34_Giant_202_G" => (8, 6),
+        "BG34_Giant_202" => (5, 4),
+        "BG34_Giant_202_G" => (10, 8),
         _ => return None,
     })
 }
@@ -1349,22 +1351,22 @@ pub(crate) fn on_friendly_taunt_attacked(_card_id: &str) -> Option<OnFriendlyTau
 pub(crate) fn on_card_added_to_hand(card_id: &str) -> Option<OnHandAddEffect> {
     Some(match card_id {
         "BG36_109" => OnHandAddEffect::BuffDeity {
-            attack: 4,
+            attack: 5,
             health: 5,
         },
         "BG36_109_G" => OnHandAddEffect::BuffDeity {
-            attack: 8,
+            attack: 10,
             health: 10,
         },
         "BG34_Giant_327" => OnHandAddEffect::BuffTribe {
             tribe: Tribe::Pirate,
-            attack: 1,
-            health: 1,
+            attack: 2,
+            health: 3,
         },
         "BG34_Giant_327_G" => OnHandAddEffect::BuffTribe {
             tribe: Tribe::Pirate,
-            attack: 2,
-            health: 2,
+            attack: 4,
+            health: 6,
         },
         "BG25_032" => OnHandAddEffect::BuffRandomOtherTribe {
             tribe: Tribe::Pirate,
@@ -1390,8 +1392,8 @@ pub(crate) fn on_battlecry_triggered(card_id: &str) -> Option<OnBattlecryEffect>
     };
     Some(OnBattlecryEffect::BuffTribe {
         tribe: Tribe::Dragon,
-        attack: 2 * scale,
-        health: 2 * scale,
+        attack: 3 * scale,
+        health: 3 * scale,
     })
 }
 

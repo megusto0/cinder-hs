@@ -103,7 +103,7 @@ pub(crate) fn enchantment_deathrattle(card_id: &str) -> Option<Deathrattle> {
             attack: 1,
             health: 1,
             tier: 1,
-            count: 2,
+            count: 1,
             ..Deathrattle::default()
         });
     }

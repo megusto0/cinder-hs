@@ -3059,7 +3059,7 @@ BLOCK_END";
 #[test]
 fn season_15_leviathan_uses_new_step_without_losing_logged_bonus() {
     use crate::OnSummonEffect::LurkingLeviathan;
-    for (id, logged, step) in [("BG35_602", 3, 2), ("BG35_602_G", 6, 4)] {
+    for (id, logged, step) in [("BG35_602", 5, 3), ("BG35_602_G", 10, 6)] {
         let board = [bg_state_engine::Minion {
             entity_id: 1,
             card_id: Some(id.to_owned()),
@@ -3140,11 +3140,11 @@ fn season_15_rules_change_printed_values_without_replacing_observed_stats() {
             observed.base_health,
             observed.reborn_attack
         ),
-        (Some(5), Some(5), Some(5))
+        (Some(6), Some(6), Some(6))
     );
     let golden = observed.golden_upgrade.unwrap();
-    assert_eq!((golden.attack, golden.health, golden.tier), (10, 10, 6));
-    assert_eq!(golden.reborn_attack, Some(10));
+    assert_eq!((golden.attack, golden.health, golden.tier), (12, 12, 6));
+    assert_eq!(golden.reborn_attack, Some(12));
 }
 
 #[test]
@@ -3230,9 +3230,9 @@ fn goldrinn_blessing_aura_and_patch_37_2_diremuck_extract_cleanly() {
             .any(|e| e == "Deathrattle")
     );
 
-    // Unholy Ritual enchantment (BG37_900e) decodes as 2x 1/1 Undead Skeletons.
+    // Unholy Ritual enchantment (BG37_900e) decodes as 1x 1/1 Undead Skeleton (Patch 37.2.2).
     let ritual = crate::rules::enchantment_deathrattle("BG37_900e").expect("BG37_900e supported");
-    assert_eq!((ritual.count, ritual.attack, ritual.health), (2, 1, 1));
+    assert_eq!((ritual.count, ritual.attack, ritual.health), (1, 1, 1));
     assert_eq!(ritual.tribes, vec![crate::Tribe::Undead]);
 }
 

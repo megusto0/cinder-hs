@@ -2109,7 +2109,7 @@ fn reconstruct_start_carryover(
                 Some("BG30_MagicItem_303") => {
                     let prior = warband.automaton_count.saturating_add(automaton_extra);
                     automaton_extra = automaton_extra.saturating_add(1);
-                    let atk = i32::try_from(prior.saturating_mul(3)).unwrap_or(i32::MAX);
+                    let atk = i32::try_from(prior.saturating_mul(4)).unwrap_or(i32::MAX);
                     let hp = i32::try_from(prior.saturating_mul(2)).unwrap_or(i32::MAX);
                     warband
                         .space_queue

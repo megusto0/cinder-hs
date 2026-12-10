@@ -592,9 +592,9 @@ fn plaguerunner_buffs_undead_summons_and_reborn_in_its_death_wave() {
         &mut test_random(),
         &mut 0,
     );
-    assert_eq!(board.undead_attack_bonus, 7);
+    assert_eq!(board.undead_attack_bonus, 8);
     assert_eq!(board.len(), 4);
-    assert!(board.slots[..3].iter().all(|unit| unit.attack == 8));
+    assert!(board.slots[..3].iter().all(|unit| unit.attack == 9));
     assert_eq!(board.slots[3].attack, 1);
 }
 
@@ -5814,8 +5814,17 @@ fn season_15_straight_shot_strips_keywords_and_multi_hit_shield() {
         &mut test_random(),
         &mut 0,
     );
-    assert_eq!(defenders.slots[0].shield_hits(), 0);
-    assert_eq!(defenders.slots[0].flags(), Keyword::Cleave.bit());
+    // Patch 37.2.2: Sin'dorei Straight Shot strips Taunt, Reborn, and Resilient only
+    // (preserving Divine Shield, Windfury, Venomous, Stealth, and Cleave).
+    assert_eq!(defenders.slots[0].shield_hits(), 5);
+    assert_eq!(
+        defenders.slots[0].flags(),
+        Keyword::DivineShield.bit()
+            | Keyword::Windfury.bit()
+            | Keyword::Venomous.bit()
+            | Keyword::Stealth.bit()
+            | Keyword::Cleave.bit()
+    );
 }
 
 #[test]
@@ -6156,7 +6165,7 @@ fn prototype_builder_waits_and_copies_current_bonus_keywords_once() {
     let automaton = board.slots[MAX_BOARD_SIZE - 1];
     assert!(automaton.has(Keyword::Resilient, &ctx.templates));
     assert!(!automaton.has(Keyword::Cleave, &ctx.templates));
-    assert_eq!((automaton.attack, automaton.health), (9, 8));
+    assert_eq!((automaton.attack, automaton.health), (11, 8));
     assert_eq!(automaton.shield_hits(), 1);
     assert_eq!(board.space_queue_len, 0);
 }
@@ -6408,7 +6417,7 @@ fn catacomb_crasher_buffs_warband_for_each_repeated_excess_summon() {
     assert!(
         board.slots[..board.len()]
             .iter()
-            .all(|unit| (unit.attack, unit.health) == (17, 26))
+            .all(|unit| (unit.attack, unit.health) == (25, 26))
     );
 }
 
@@ -6553,7 +6562,8 @@ fn seasonal_deathrattles_use_their_own_game_counters() {
                     deathrattle: Some(Deathrattle {
                         count: 0,
                         friendly_effect: Some(FriendlyDeathrattle::BuffElementalsByPlayed {
-                            base: 2,
+                            base_attack: 3,
+                            base_health: 2,
                             per_elemental: 1,
                         }),
                         ..Default::default()
@@ -6606,7 +6616,7 @@ fn seasonal_deathrattles_use_their_own_game_counters() {
     };
     assert!(monkey.is_tribe(Tribe::Beast));
     assert_eq!((monkey.attack, monkey.health), (12, 12));
-    assert_eq!((elemental.attack, elemental.health), (6, 15));
+    assert_eq!((elemental.attack, elemental.health), (7, 15));
     assert_eq!(untyped.attack, 1);
     assert_eq!(other.attack, 1);
 }
@@ -6790,7 +6800,7 @@ fn season_15_card_rules_cover_golden_manasaber_effusive_dancer_and_loti() {
     crate::apply_season_15_card_rules("BG37_324", &mut loti);
     let loti_mission = loti.combat_mission.expect("loti mission");
     assert_eq!(loti_mission.event, crate::CombatMissionEvent::DamageDealt);
-    assert_eq!(loti_mission.remaining, 60);
+    assert_eq!(loti_mission.remaining, 40);
     assert_eq!(
         loti_mission.reward,
         crate::CombatMissionReward::GainHandCards {
@@ -7471,8 +7481,8 @@ fn season_15_nzoth_has_taunt_returns_to_sleep_and_reawakens_and_bg37_ids_bind() 
     assert_eq!(
         colossus.on_excess_summon,
         Some(crate::OnExcessSummonEffect::BuffHighestHealthAlly {
-            attack: 10,
-            health: 10,
+            attack: 12,
+            health: 12,
         })
     );
 
@@ -7698,22 +7708,26 @@ fn season_15_nzoth_has_taunt_returns_to_sleep_and_reawakens_and_bg37_ids_bind() 
     ));
     let mut cage = Minion::default();
     crate::apply_season_15_card_rules("BG37_Giant_303", &mut cage);
+    assert!(cage.on_friendly_attack.is_none());
     assert!(matches!(
-        cage.on_friendly_attack,
-        Some(crate::OnFriendlyAttackEffect::CastGoldrinnBlessing { count }) if count.get() == 1
+        cage.avenge,
+        Some(crate::Avenge {
+            deaths,
+            effect: crate::AvengeEffect::CastGoldrinnBlessing { count },
+        }) if deaths.get() == 3 && count.get() == 1
     ));
 }
 
 #[test]
 fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
-    // 1. Timewarped Converter scales +4/+4 per discard (+8/+8 golden), Tainted Tormentor +3 (+6 golden).
+    // 1. Timewarped Converter scales +3/+3 per discard (+6/+6 golden), Tainted Tormentor +3 (+6 golden).
     let mut conv = Minion::default();
     crate::apply_season_15_card_rules("BG37_Giant_528", &mut conv);
     assert!(matches!(
         conv.deathrattle.as_ref().and_then(|d| d.friendly_effect),
         Some(FriendlyDeathrattle::BuffDeityByDiscards {
-            base: 4,
-            per_discard: 4
+            base: 3,
+            per_discard: 3
         })
     ));
     let mut conv_g = Minion::default();
@@ -7721,8 +7735,8 @@ fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
     assert!(matches!(
         conv_g.deathrattle.as_ref().and_then(|d| d.friendly_effect),
         Some(FriendlyDeathrattle::BuffDeityByDiscards {
-            base: 8,
-            per_discard: 8
+            base: 6,
+            per_discard: 6
         })
     ));
     let mut tormentor_g = Minion::default();
@@ -7765,7 +7779,7 @@ fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
         friendly: crate::Warband {
             hero_health: 30,
             tavern_tier: 6,
-            discarded_this_game: 17, // Timewarped Converter = 4 + 4*17 = +72/+72
+            discarded_this_game: 17, // Timewarped Converter = 3 + 3*17 = +54/+54
             effects: crate::CombatEffects {
                 season_15: true,
                 ..Default::default()
@@ -7798,7 +7812,7 @@ fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
     let mut random = test_random();
 
     // Slot 0 (Timewarped Converter with Reborn) dies on a 7-minion board with remaining=1:
-    // Deathrattle buffs N'Zoth by +72/+72 (290/231 -> 362/303), then N'Zoth awakens BEFORE Reborn!
+    // Deathrattle buffs N'Zoth by +54/+54 (290/231 -> 344/285), then N'Zoth awakens BEFORE Reborn!
     board.slots[0].health = 0;
     board.resolve_deaths(&mut enemy, compiled.pools(), &mut random, &mut 0);
     assert_eq!(board.len(), 7);
@@ -7808,7 +7822,7 @@ fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
         .expect("N'Zoth must awaken before Reborn fills the 7th slot");
     assert_eq!(
         (board.slots[nzoth_idx].attack, board.slots[nzoth_idx].health),
-        (362, 303)
+        (344, 285)
     );
 
     // Buffing Deity while N'Zoth is awake must update BOTH the live N'Zoth AND stored Deity stats
@@ -7816,9 +7830,9 @@ fn season_15_discard_scaling_and_nzoth_awake_buff_and_reborn_order() {
     board.buff_deity_stat_delta(72, 72, compiled.pools().templates);
     assert_eq!(
         (board.slots[nzoth_idx].attack, board.slots[nzoth_idx].health),
-        (434, 375)
+        (416, 357)
     );
-    assert_eq!((board.deity_attack, board.deity_health), (434, 375));
+    assert_eq!((board.deity_attack, board.deity_health), (416, 357));
 }
 
 #[test]
@@ -8229,8 +8243,8 @@ fn kangors_apprentice_summons_plain_copies_of_first_dead_mechs() {
     fa.slots[0].health = 0;
     fa.resolve_deaths(&mut oa, compiled_a.pools(), &mut random, &mut issued);
     assert_eq!(fa.len(), 1);
-    // Base 3/1 reborn + 2 prior automatons (+6/+4) = 9/5, and automaton_count incremented to 3.
-    assert_eq!((fa.slots[0].attack, fa.slots[0].health), (9, 5));
+    // Base 3/1 reborn + 2 prior automatons (+8/+4) = 11/5, and automaton_count incremented to 3.
+    assert_eq!((fa.slots[0].attack, fa.slots[0].health), (11, 5));
     assert_eq!(fa.automaton_count, 3);
 }
 
@@ -8449,4 +8463,251 @@ fn patch_37_2_1_merciless_warden_deals_cthun_buffed_attack_on_same_wave() {
         (45, 51)
     );
     assert_eq!(opposing.slots[0].health, 55);
+}
+
+#[test]
+fn patch_37_2_2_combat_balance_rules() {
+    let mut random = test_random();
+    let mut issued = 0;
+
+    // 1. Humming Bird buffs ALL friendly minions (including non-Beasts and tokens) in Season 15.
+    let hb_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 3,
+            hero_health: 30,
+            effects: crate::CombatEffects {
+                season_15: true,
+                ..Default::default()
+            },
+            minions: vec![
+                Minion {
+                    attack: 1,
+                    health: 3,
+                    tier: 2,
+                    tribes: vec![Tribe::Beast],
+                    start_of_combat_rule: Some(crate::StartOfCombatRule::BeastCombatAttackAura {
+                        attack: 1,
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 2,
+                    health: 2,
+                    tier: 1,
+                    tribes: vec![Tribe::Mech],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_hb = Combat::from_scenario(&hb_scenario).unwrap();
+    let mut hb_boards = compiled_hb.boards;
+    start_of_combat(
+        &mut hb_boards,
+        0,
+        compiled_hb.pools(),
+        &mut random,
+        &mut issued,
+    );
+    assert_eq!(hb_boards[0].slots[0].attack, 2);
+    assert_eq!(hb_boards[0].slots[1].attack, 3);
+    assert_eq!(hb_boards[0].minion_aura_attack, 1);
+
+    // 2. Voidtouched Geopriestess buffs OTHER minions only (not itself).
+    let mut geo = Minion {
+        attack: 6,
+        health: 7,
+        tier: 5,
+        tribes: vec![Tribe::Quilboar],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_034", &mut geo);
+    let geo_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            blood_gem: crate::BloodGem {
+                attack: 2,
+                health: 2,
+            },
+            minions: vec![
+                geo,
+                Minion {
+                    attack: 5,
+                    health: 5,
+                    tier: 2,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_geo = Combat::from_scenario(&geo_scenario).unwrap();
+    let [mut fg, _] = compiled_geo.boards;
+    fg.grant_bonus_keyword(
+        1,
+        Keyword::DivineShield,
+        compiled_geo.pools().templates,
+        &mut random,
+    );
+    // Geopriestess stays 6/7; ally receives 2 Blood Gems (+4/+4 -> 9/9).
+    assert_eq!((fg.slots[0].attack, fg.slots[0].health), (6, 7));
+    assert_eq!((fg.slots[1].attack, fg.slots[1].health), (9, 9));
+
+    // 3. Timewarped Cage Gnawer: Avenge (3) casts Goldrinn's Blessing (+2/+2 to Beasts).
+    let mut cage = Minion {
+        attack: 3,
+        health: 12,
+        tier: 5,
+        tribes: vec![Tribe::Beast],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_Giant_303", &mut cage);
+    let cage_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 1,
+                    ..Default::default()
+                },
+                cage,
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_cage = Combat::from_scenario(&cage_scenario).unwrap();
+    let [mut fc, mut oc] = compiled_cage.boards;
+    for i in 0..3 {
+        fc.slots[i].health = 0;
+    }
+    fc.resolve_deaths(&mut oc, compiled_cage.pools(), &mut random, &mut issued);
+    assert_eq!((fc.slots[0].attack, fc.slots[0].health), (5, 14));
+    assert_eq!((fc.beast_aura_attack, fc.beast_aura_health), (2, 2));
+
+    // 4. Timewarped Spawn of N'Zoth gives maximum Attack only (0 Health) to Deity,
+    //    and Timewarped Soldier does NOT trigger in combat.
+    let mut spawn = Minion {
+        attack: 12,
+        health: 20,
+        tier: 5,
+        tribes: vec![Tribe::Aberration],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_Giant_531", &mut spawn);
+    let mut tw_soldier = Minion {
+        attack: 5,
+        health: 7,
+        tier: 3,
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_Giant_521", &mut tw_soldier);
+    assert!(tw_soldier.on_ally_stat_gain.is_none());
+    let spawn_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            deity: Some(Deity {
+                kind: DeityKind::CThun,
+                golden: false,
+                remaining: 4,
+                attack: 10,
+                health: 10,
+            }),
+            minions: vec![spawn, tw_soldier],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_spawn = Combat::from_scenario(&spawn_scenario).unwrap();
+    let [mut fs, mut os] = compiled_spawn.boards;
+    fs.grant_stats(1, 5, 5, compiled_spawn.pools().templates);
+    assert_eq!((fs.deity_attack, fs.deity_health), (10, 10));
+    fs.slots[0].health = 0;
+    fs.resolve_deaths(&mut os, compiled_spawn.pools(), &mut random, &mut issued);
+    assert_eq!((fs.deity_attack, fs.deity_health), (22, 10));
+
+    // 5. Thundering Abomination: +3/+3 normal Undead summon, +9/+9 overflow summon.
+    let mut abom = Minion {
+        attack: 2,
+        health: 6,
+        tier: 5,
+        tribes: vec![Tribe::Undead],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG30_124", &mut abom);
+    let abom_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![abom],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_abom = Combat::from_scenario(&abom_scenario).unwrap();
+    let [mut fab, _] = compiled_abom.boards;
+    let skeleton = Unit {
+        attack: 1,
+        reborn_attack: 1,
+        health: 1,
+        tier_and_dr_len: 1,
+        tribes: Tribe::Undead.bit(),
+        ..Unit::default()
+    };
+    for _ in 0..6 {
+        fab.insert(fab.len(), skeleton, compiled_abom.pools());
+    }
+    // 6 normal summons -> 2/6 + 6*(+3/+3) = 20/24.
+    assert_eq!((fab.slots[0].attack, fab.slots[0].health), (20, 24));
+    // 7th summon overflows full board -> +9/+9 -> 29/33.
+    assert!(
+        fab.insert(fab.len(), skeleton, compiled_abom.pools())
+            .is_none()
+    );
+    assert_eq!((fab.slots[0].attack, fab.slots[0].health), (29, 33));
 }

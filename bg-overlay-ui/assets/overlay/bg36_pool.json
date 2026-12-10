@@ -635,8 +635,8 @@
     "health": 7,
     "golden_attack": 2,
     "golden_health": 14,
-    "rules": "Mission: End your turn with this at 7 Attack or higher to increase your maximum Gold by 1.",
-    "golden_rules": "Mission: End your turn with this at 7 Attack or higher to increase your maximum Gold by 2.",
+    "rules": "Mission: End your turn with this at 6 Attack or higher to increase your maximum Gold by 1.",
+    "golden_rules": "Mission: End your turn with this at 6 Attack or higher to increase your maximum Gold by 2.",
     "mechanics": [
       "Mission"
     ],
@@ -656,8 +656,8 @@
     "health": 4,
     "golden_attack": 6,
     "golden_health": 8,
-    "rules": "Has +3/+2 for each other Ancestral Automaton you've summoned this game (wherever this is).",
-    "golden_rules": "Has +6/+4 for each other Ancestral Automaton you've summoned this game (wherever this is).",
+    "rules": "Has +4/+2 for each other Ancestral Automaton you've summoned this game (wherever this is).",
+    "golden_rules": "Has +8/+4 for each other Ancestral Automaton you've summoned this game (wherever this is).",
     "mechanics": [],
     "golden_id": "BG_TTN_401_G"
   },
@@ -720,7 +720,9 @@
     "golden_health": 8,
     "rules": "Activate (0): Discard a card to give your Deity +2/+2.",
     "golden_rules": "Activate (0): Discard a card to give your Deity +4/+4.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG36_099_G"
   },
   {
@@ -733,10 +735,10 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 3,
-    "health": 2,
-    "golden_attack": 6,
-    "golden_health": 4,
+    "attack": 4,
+    "health": 3,
+    "golden_attack": 8,
+    "golden_health": 6,
     "rules": "Taunt Deathrattle: Get a Blood Gem that also gives a Quilboar Taunt.",
     "golden_rules": "Taunt Deathrattle: Get 2 Blood Gems that also give a Quilboar Taunt.",
     "mechanics": [
@@ -761,7 +763,9 @@
     "golden_health": 8,
     "rules": "Activate (2): Steal the highest-Attack minion in the Tavern.",
     "golden_rules": "Activate (2): Steal the 2 highest-Attack minions in the Tavern.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG36_354_G"
   },
   {
@@ -923,9 +927,9 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 1,
+    "attack": 2,
     "health": 4,
-    "golden_attack": 2,
+    "golden_attack": 4,
     "golden_health": 8,
     "rules": "Resilient",
     "golden_rules": "Resilient",
@@ -964,11 +968,11 @@
     "is_elite": false,
     "cost": 3,
     "attack": 1,
-    "health": 4,
+    "health": 3,
     "golden_attack": 2,
-    "golden_health": 8,
-    "rules": "Start of Combat: For the rest of this combat, your Beasts have +1 Attack.",
-    "golden_rules": "Start of Combat: For the rest of this combat, your Beasts have +2 Attack.",
+    "golden_health": 6,
+    "rules": "Start of Combat: For the rest of this combat, your minions have +1 Attack.",
+    "golden_rules": "Start of Combat: For the rest of this combat, your minions have +2 Attack.",
     "mechanics": [
       "Start Of Combat"
     ],
@@ -1066,10 +1070,10 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 4,
-    "health": 4,
-    "golden_attack": 8,
-    "golden_health": 8,
+    "attack": 3,
+    "health": 3,
+    "golden_attack": 6,
+    "golden_health": 6,
     "rules": "Mission: Buy 5 cards to Discover a Tier 4 minion. (5 left!)",
     "golden_rules": "Mission: Buy 5 cards to Discover two Tier 4 minions. (5 left!)",
     "mechanics": [
@@ -1130,9 +1134,9 @@
     "is_elite": false,
     "cost": 3,
     "attack": 2,
-    "health": 4,
+    "health": 5,
     "golden_attack": 4,
-    "golden_health": 8,
+    "golden_health": 10,
     "rules": "Rally: Get a Blood Gem.",
     "golden_rules": "Rally: Get 2 Blood Gems.",
     "mechanics": [
@@ -1307,9 +1311,9 @@
     "is_elite": false,
     "cost": 3,
     "attack": 2,
-    "health": 2,
+    "health": 1,
     "golden_attack": 4,
-    "golden_health": 4,
+    "golden_health": 2,
     "rules": "Deathrattle: Summon a 1/1 Tentacle. Give your minions +1 Attack.",
     "golden_rules": "Deathrattle: Summon two 1/1 Tentacles. Give your minions +2 Attack.",
     "mechanics": [
@@ -1558,7 +1562,9 @@
     "golden_health": 4,
     "rules": "Activate (0): Discard a card to get a random Tavern spell.",
     "golden_rules": "Activate (0): Discard a card to get 2 random Tavern spells.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG36_311_G"
   },
   {
@@ -1601,6 +1607,27 @@
       "Taunt"
     ],
     "golden_id": "BG24_500_G"
+  },
+  {
+    "id": "BG32_172",
+    "name": "Auto Assembler",
+    "tier": 3,
+    "races": [
+      "MECHANICAL"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 2,
+    "health": 2,
+    "golden_attack": 4,
+    "golden_health": 4,
+    "rules": "Magnetic Deathrattle: Summon an Ancestral Automaton.",
+    "golden_rules": "Magnetic Deathrattle: Summon a Golden Ancestral Automaton.",
+    "mechanics": [
+      "Deathrattle"
+    ],
+    "golden_id": "BG32_172_G"
   },
   {
     "id": "BG33_924",
@@ -1681,8 +1708,8 @@
     "health": 6,
     "golden_attack": 10,
     "golden_health": 12,
-    "rules": "Mission: Once 18 friendly minions die, your Undead have +10 Attack this game, wherever they are. (18 left!)",
-    "golden_rules": "Mission: Once 18 friendly minions die, your Undead have +20 Attack this game, wherever they are. (18 left!)",
+    "rules": "Mission: Once 15 friendly minions die, your Undead have +10 Attack this game (wherever they are). (15 left!)",
+    "golden_rules": "Mission: Once 15 friendly minions die, your Undead have +20 Attack this game (wherever they are). (15 left!)",
     "mechanics": [
       "Mission"
     ],
@@ -1910,6 +1937,29 @@
     "golden_id": "BG37_326_G"
   },
   {
+    "id": "BG32_336",
+    "name": "Gormling Gourmet",
+    "tier": 3,
+    "races": [
+      "MURLOC"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 3,
+    "health": 3,
+    "golden_attack": 6,
+    "golden_health": 6,
+    "rules": "Taunt Battlecry and Deathrattle: Get a Seafood Stew.",
+    "golden_rules": "Taunt Battlecry and Deathrattle: Get 2 Seafood Stews.",
+    "mechanics": [
+      "Battlecry",
+      "Deathrattle",
+      "Taunt"
+    ],
+    "golden_id": "BG32_336_G"
+  },
+  {
     "id": "BG37_870",
     "name": "Graveyard Skulker",
     "tier": 3,
@@ -1925,7 +1975,9 @@
     "golden_health": 10,
     "rules": "Activate (0): Destroy another friendly Undead to gain 2 Gold.",
     "golden_rules": "Activate (0): Destroy another friendly Undead to gain 4 Gold.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_870_G"
   },
   {
@@ -1948,27 +2000,6 @@
       "Battlecry"
     ],
     "golden_id": "BG37_322_G"
-  },
-  {
-    "id": "BG37_863",
-    "name": "Greymist Infiltrator",
-    "tier": 3,
-    "races": [
-      "MURLOC"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 4,
-    "health": 6,
-    "golden_attack": 8,
-    "golden_health": 12,
-    "rules": "Mission: Once this takes 20 damage, get a Big Brann Play. (20 left!)",
-    "golden_rules": "Mission: Once this takes 20 damage, get two Big Brann Plays. (20 left!)",
-    "mechanics": [
-      "Mission"
-    ],
-    "golden_id": "BG37_863_G"
   },
   {
     "id": "BG25_010",
@@ -2001,10 +2032,10 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 4,
-    "health": 6,
-    "golden_attack": 8,
-    "golden_health": 12,
+    "attack": 3,
+    "health": 5,
+    "golden_attack": 6,
+    "golden_health": 10,
     "rules": "Taunt, Resilient Mission: Once this is attacked 5 times, get a random Golden Demon. (5 left!)",
     "golden_rules": "Taunt, Resilient Mission: Once this is attacked 5 times, get two random Golden Demons. (5 left!)",
     "mechanics": [
@@ -2130,29 +2161,10 @@
     "golden_health": 6,
     "rules": "Activate (0): Discard a card to get 3 Blood Gems.",
     "golden_rules": "Activate (0): Discard a card to get 6 Blood Gems.",
-    "mechanics": [],
-    "golden_id": "BG28_582_G"
-  },
-  {
-    "id": "BGS_078",
-    "name": "Monstrous Macaw",
-    "tier": 3,
-    "races": [
-      "BEAST"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 4,
-    "health": 3,
-    "golden_attack": 8,
-    "golden_health": 6,
-    "rules": "Rally: Trigger your left-most Deathrattle (except this minion's).",
-    "golden_rules": "Rally: Trigger your left-most Deathrattle twice (except this minion's).",
     "mechanics": [
-      "Rally"
+      "Activate"
     ],
-    "golden_id": "TB_BaconUps_135"
+    "golden_id": "BG28_582_G"
   },
   {
     "id": "BG28_309",
@@ -2278,25 +2290,6 @@
     "golden_id": "BG_DEEP_015_G"
   },
   {
-    "id": "BG37_018",
-    "name": "Prototype Builder",
-    "tier": 3,
-    "races": [
-      "MECHANICAL"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 1,
-    "health": 1,
-    "golden_attack": 2,
-    "golden_health": 2,
-    "rules": "Once you have space each combat, summon an Ancestral Automaton. Give it this minion's Bonus Keywords.",
-    "golden_rules": "Once you have space each combat, summon a Golden Ancestral Automaton. Give it this minion's Bonus Keywords.",
-    "mechanics": [],
-    "golden_id": "BG37_018_G"
-  },
-  {
     "id": "BGDUO_117",
     "name": "Puddle Prancer",
     "tier": 3,
@@ -2330,8 +2323,8 @@
     "health": 2,
     "golden_attack": 4,
     "golden_health": 4,
-    "rules": "Battlecry: Cast Echoing Roar on a friendly Dragon.",
-    "golden_rules": "Battlecry: Cast Echoing Roar on a friendly Dragon twice.",
+    "rules": "Battlecry: Cast Echoing Roar on a friendly minion.",
+    "golden_rules": "Battlecry: Cast Echoing Roar on a friendly minion twice.",
     "mechanics": [
       "Battlecry"
     ],
@@ -2355,27 +2348,6 @@
     "golden_rules": "When you sell this, Refresh the Tavern with four extra Bounties that cost (1).",
     "mechanics": [],
     "golden_id": "BG37_232_G"
-  },
-  {
-    "id": "BG37_521",
-    "name": "Sickly Ooze",
-    "tier": 3,
-    "races": [
-      "ABERRATION"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 2,
-    "health": 4,
-    "golden_attack": 4,
-    "golden_health": 8,
-    "rules": "Rally: Get a Growing Ooze.",
-    "golden_rules": "Rally: Get 2 Growing Oozes.",
-    "mechanics": [
-      "Rally"
-    ],
-    "golden_id": "BG37_521_G"
   },
   {
     "id": "BG27_084",
@@ -2412,7 +2384,9 @@
     "golden_health": 6,
     "rules": "Activate (0): Choose a Tavern spell in your hand that gives stats. It gives an extra +3/+3.",
     "golden_rules": "Activate (0): Choose a Tavern spell in your hand that gives stats. It gives an extra +6/+6.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_862_G"
   },
   {
@@ -2425,10 +2399,10 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 2,
-    "health": 4,
-    "golden_attack": 4,
-    "golden_health": 8,
+    "attack": 3,
+    "health": 5,
+    "golden_attack": 6,
+    "golden_health": 10,
     "rules": "At the end of your turn, give adjacent minions +2 Attack. Repeat for each friendly Golden minion.",
     "golden_rules": "At the end of your turn, give adjacent minions +4 Attack. Repeat for each friendly Golden minion.",
     "mechanics": [
@@ -2446,12 +2420,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 3,
-    "health": 3,
-    "golden_attack": 6,
-    "golden_health": 6,
-    "rules": "Mission: Once 8 spells are cast on this, your Blood Gems give an extra +2/+3 this game. (8 left!)",
-    "golden_rules": "Mission: Once 8 spells are cast on this, your Blood Gems give an extra +4/+6 this game. (8 left!)",
+    "attack": 5,
+    "health": 6,
+    "golden_attack": 10,
+    "golden_health": 12,
+    "rules": "Mission: Once 8 spells are cast on this, your Blood Gems give an extra +2/+2 this game. (8 left!)",
+    "golden_rules": "Mission: Once 8 spells are cast on this, your Blood Gems give an extra +4/+4 this game. (8 left!)",
     "mechanics": [
       "Mission"
     ],
@@ -2513,8 +2487,8 @@
     "health": 5,
     "golden_attack": 10,
     "golden_health": 10,
-    "rules": "Mission: Once this deals 35 damage, get a Golden Touch. (35 left!)",
-    "golden_rules": "Mission: Once this deals 35 damage, get two Golden Touches. (35 left!)",
+    "rules": "Mission: Once this deals 30 damage, get a Golden Touch. (30 left!)",
+    "golden_rules": "Mission: Once this deals 30 damage, get 2 Golden Touches. (30 left!)",
     "mechanics": [
       "Mission"
     ],
@@ -2555,8 +2529,8 @@
     "health": 6,
     "golden_attack": 10,
     "golden_health": 12,
-    "rules": "After you discard a card, Pass a plain copy of it. (Once per turn.)",
-    "golden_rules": "After you discard a card, Pass a plain copy of it. (Twice per turn.)",
+    "rules": "After you discard a non-Timewarped card, Pass a plain copy of it. (Once per turn.)",
+    "golden_rules": "After you discard a non-Timewarped card, Pass 2 plain copies of it. (Once per turn.)",
     "mechanics": [],
     "golden_id": "BGDUO_700_G",
     "duos_exclusive": true
@@ -2571,12 +2545,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 5,
+    "attack": 3,
     "health": 1,
-    "golden_attack": 10,
+    "golden_attack": 6,
     "golden_health": 2,
-    "rules": "Deathrattle: After the Tavern is Refreshed this game, give a random minion in it +4/+4.",
-    "golden_rules": "Deathrattle: After the Tavern is Refreshed this game, give a random minion in it +4/+4 twice.",
+    "rules": "Deathrattle: After the Tavern is Refreshed this game, give a random minion in it +6/+6.",
+    "golden_rules": "Deathrattle: After the Tavern is Refreshed this game, give a random minion in it +12/+12.",
     "mechanics": [
       "Deathrattle"
     ],
@@ -2946,8 +2920,8 @@
     "health": 0,
     "golden_attack": 0,
     "golden_health": 0,
-    "rules": "Give an Undead \"Deathrattle: Summon two 1/1 Skeletons.\"",
-    "golden_rules": "Give an Undead \"Deathrattle: Summon two 1/1 Skeletons.\"",
+    "rules": "Give an Undead \"Deathrattle: Summon a 1/1 Skeleton.\"",
+    "golden_rules": "Give an Undead \"Deathrattle: Summon a 1/1 Skeleton.\"",
     "mechanics": []
   },
   {
@@ -2967,6 +2941,25 @@
     "rules": "Gain 2 Gold.",
     "golden_rules": "Gain 2 Gold.",
     "mechanics": []
+  },
+  {
+    "id": "BG36_181",
+    "name": "Air Baller",
+    "tier": 4,
+    "races": [
+      "ELEMENTAL"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 6,
+    "health": 6,
+    "golden_attack": 12,
+    "golden_health": 12,
+    "rules": "When you sell this, give your minions +2/+2. Improve your future Ballers.",
+    "golden_rules": "When you sell this, give your minions +4/+4. Improve your future Ballers.",
+    "mechanics": [],
+    "golden_id": "BG36_181_G"
   },
   {
     "id": "BG37_864",
@@ -3020,35 +3013,14 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 4,
+    "attack": 8,
     "health": 8,
-    "golden_attack": 8,
+    "golden_attack": 16,
     "golden_health": 16,
-    "rules": "After your hero takes damage, rewind it and give minions in the Tavern +1/+2 this turn.",
-    "golden_rules": "After your hero takes damage, rewind it and give minions in the Tavern +2/+4 this turn.",
+    "rules": "After your hero takes damage, rewind it and give minions in the Tavern +1/+1 this turn.",
+    "golden_rules": "After your hero takes damage, rewind it and give minions in the Tavern +2/+2 this turn.",
     "mechanics": [],
     "golden_id": "BG32_873_G"
-  },
-  {
-    "id": "BG32_172",
-    "name": "Auto Assembler",
-    "tier": 4,
-    "races": [
-      "MECHANICAL"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 2,
-    "health": 2,
-    "golden_attack": 4,
-    "golden_health": 4,
-    "rules": "Magnetic Deathrattle: Summon an Ancestral Automaton.",
-    "golden_rules": "Magnetic Deathrattle: Summon a Golden Ancestral Automaton.",
-    "mechanics": [
-      "Deathrattle"
-    ],
-    "golden_id": "BG32_172_G"
   },
   {
     "id": "BG26_802",
@@ -3248,7 +3220,9 @@
     "golden_health": 12,
     "rules": "Activate (1): Reduce the cost of cards in the Tavern by (1).",
     "golden_rules": "Activate (1): Reduce the cost of cards in the Tavern by (2).",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_231_G"
   },
   {
@@ -3267,7 +3241,9 @@
     "golden_health": 6,
     "rules": "Activate (2): Discover a Deathrattle minion. Copy its Deathrattle until next turn.",
     "golden_rules": "Activate (2): Discover 2 Deathrattle minions. Copy their Deathrattles until next turn.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_321_G"
   },
   {
@@ -3288,6 +3264,27 @@
     "golden_rules": "Whenever you discard a card, give this and your Deity +8/+8.",
     "mechanics": [],
     "golden_id": "BG36_106_G"
+  },
+  {
+    "id": "BG37_035",
+    "name": "Dauntless Adventurer",
+    "tier": 4,
+    "races": [
+      "QUILBOAR"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 5,
+    "health": 5,
+    "golden_attack": 10,
+    "golden_health": 10,
+    "rules": "Activate (1): This plays 2 Blood Gems on another friendly minion. (Improved by each different Bonus Keyword in your warband!)",
+    "golden_rules": "Activate (1): This plays 4 Blood Gems on another friendly minion. (Improved by each different Bonus Keyword in your warband!)",
+    "mechanics": [
+      "Activate"
+    ],
+    "golden_id": "BG37_035_G"
   },
   {
     "id": "BG35_143",
@@ -3481,29 +3478,6 @@
     "golden_id": "BG28_583_G"
   },
   {
-    "id": "BG32_336",
-    "name": "Gormling Gourmet",
-    "tier": 4,
-    "races": [
-      "MURLOC"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 4,
-    "health": 3,
-    "golden_attack": 8,
-    "golden_health": 6,
-    "rules": "Taunt Battlecry and Deathrattle: Get a Seafood Stew.",
-    "golden_rules": "Taunt Battlecry and Deathrattle: Get 2 Seafood Stews.",
-    "mechanics": [
-      "Battlecry",
-      "Deathrattle",
-      "Taunt"
-    ],
-    "golden_id": "BG32_336_G"
-  },
-  {
     "id": "BGDUO_112",
     "name": "Grave Narrator",
     "tier": 4,
@@ -3545,6 +3519,27 @@
       "Rally"
     ],
     "golden_id": "BG37_327_G"
+  },
+  {
+    "id": "BG37_863",
+    "name": "Greymist Infiltrator",
+    "tier": 4,
+    "races": [
+      "MURLOC"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 5,
+    "health": 6,
+    "golden_attack": 10,
+    "golden_health": 12,
+    "rules": "Mission: Once this deals 15 damage, get a Big Brann Play. (15 left!)",
+    "golden_rules": "Mission: Once this deals 15 damage, get 2 Big Brann Plays. (15 left!)",
+    "mechanics": [
+      "Mission"
+    ],
+    "golden_id": "BG37_863_G"
   },
   {
     "id": "BG26_810",
@@ -3669,6 +3664,28 @@
     "golden_id": "BG26_525_G"
   },
   {
+    "id": "BG35_881",
+    "name": "Leyline Surfacer",
+    "tier": 4,
+    "races": [
+      "ELEMENTAL"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 4,
+    "health": 6,
+    "golden_attack": 8,
+    "golden_health": 12,
+    "rules": "Battlecry and Deathrattle: Get an Arcane Absorption.",
+    "golden_rules": "Battlecry and Deathrattle: Get 2 Arcane Absorptions.",
+    "mechanics": [
+      "Battlecry",
+      "Deathrattle"
+    ],
+    "golden_id": "BG35_881_G"
+  },
+  {
     "id": "BG26_814",
     "name": "Lovesick Balladist",
     "tier": 4,
@@ -3746,7 +3763,9 @@
     "golden_health": 4,
     "rules": "Activate ({0}): Discard a card to get a random Aberration.",
     "golden_rules": "Activate ({0}): Discard a card to get 2 random Aberrations.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG36_312_G"
   },
   {
@@ -3768,6 +3787,27 @@
     "mechanics": [],
     "golden_id": "BGDUO_108_G",
     "duos_exclusive": true
+  },
+  {
+    "id": "BGS_078",
+    "name": "Monstrous Macaw",
+    "tier": 4,
+    "races": [
+      "BEAST"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 4,
+    "health": 3,
+    "golden_attack": 8,
+    "golden_health": 6,
+    "rules": "Rally: Trigger your left-most Deathrattle (except this minion's).",
+    "golden_rules": "Rally: Trigger your left-most Deathrattle twice (except this minion's).",
+    "mechanics": [
+      "Rally"
+    ],
+    "golden_id": "TB_BaconUps_135"
   },
   {
     "id": "BG37_110",
@@ -3838,16 +3878,35 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 4,
-    "health": 2,
-    "golden_attack": 8,
-    "golden_health": 4,
-    "rules": "Deathrattle: Your Undead have +2 Attack this game, wherever they are. (+4 if triggered outside combat!)",
-    "golden_rules": "Deathrattle: Your Undead have +4 Attack this game, wherever they are. (+8 if triggered outside combat!)",
+    "attack": 6,
+    "health": 3,
+    "golden_attack": 12,
+    "golden_health": 6,
+    "rules": "Deathrattle: Your Undead have +3 Attack this game (wherever they are). (+6 if triggered outside combat!)",
+    "golden_rules": "Deathrattle: Your Undead have +6 Attack this game (wherever they are). (+12 if triggered outside combat!)",
     "mechanics": [
       "Deathrattle"
     ],
     "golden_id": "BG34_690_G"
+  },
+  {
+    "id": "BG37_018",
+    "name": "Prototype Builder",
+    "tier": 4,
+    "races": [
+      "MECHANICAL"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 2,
+    "health": 6,
+    "golden_attack": 4,
+    "golden_health": 12,
+    "rules": "Once you have space each combat, summon an Ancestral Automaton. Give it this minion's Bonus Keywords.",
+    "golden_rules": "Once you have space each combat, summon a Golden Ancestral Automaton. Give it this minion's Bonus Keywords.",
+    "mechanics": [],
+    "golden_id": "BG37_018_G"
   },
   {
     "id": "BG35_433",
@@ -3969,8 +4028,8 @@
     "health": 6,
     "golden_attack": 8,
     "golden_health": 12,
-    "rules": "Whenever you would summon an excess minion, give your highest-Health minion +10/+10.",
-    "golden_rules": "Whenever you would summon an excess minion, give your highest-Health minion +20/+20.",
+    "rules": "Whenever you would summon an excess minion, give your highest-Health minion +12/+12.",
+    "golden_rules": "Whenever you would summon an excess minion, give your highest-Health minion +24/+24.",
     "mechanics": [],
     "golden_id": "BG37_039_G"
   },
@@ -3990,7 +4049,9 @@
     "golden_health": 8,
     "rules": "Activate (1): Cast Unholy Ritual on another Undead.",
     "golden_rules": "Activate (1): Cast Unholy Ritual on another Undead twice.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_871_G"
   },
   {
@@ -4038,6 +4099,27 @@
     "duos_exclusive": true
   },
   {
+    "id": "BG37_521",
+    "name": "Sickly Ooze",
+    "tier": 4,
+    "races": [
+      "ABERRATION"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 4,
+    "health": 6,
+    "golden_attack": 8,
+    "golden_health": 12,
+    "rules": "Rally: Get a Growing Ooze.",
+    "golden_rules": "Rally: Get 2 Growing Oozes.",
+    "mechanics": [
+      "Rally"
+    ],
+    "golden_id": "BG37_521_G"
+  },
+  {
     "id": "BG25_016",
     "name": "Sin'dorei Straight Shot",
     "tier": 4,
@@ -4051,8 +4133,8 @@
     "health": 4,
     "golden_attack": 6,
     "golden_health": 8,
-    "rules": "Divine Shield, Windfury Rally: Remove all Bonus Keywords from the target.",
-    "golden_rules": "Divine Shield, Windfury Rally: Remove all Bonus Keywords from the target.",
+    "rules": "Divine Shield. Windfury. Rally: Remove Taunt, Reborn, and Resilient from the target.",
+    "golden_rules": "Divine Shield. Windfury. Rally: Remove Taunt, Reborn, and Resilient from the target.",
     "mechanics": [
       "Rally",
       "Divine Shield"
@@ -4079,25 +4161,6 @@
       "Battlecry"
     ],
     "golden_id": "TB_BaconUps_162"
-  },
-  {
-    "id": "BG37_312",
-    "name": "Temple Keeper",
-    "tier": 4,
-    "races": [
-      "NEUTRAL"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 3,
-    "health": 5,
-    "golden_attack": 6,
-    "golden_health": 10,
-    "rules": "Activate (0): Give another minion 2 random Bonus Keywords until next turn.",
-    "golden_rules": "Activate (0): Give another minion 4 random Bonus Keywords until next turn.",
-    "mechanics": [],
-    "golden_id": "BG37_312_G"
   },
   {
     "id": "BG37_304",
@@ -4225,6 +4288,25 @@
     "golden_id": "BG37_054_G"
   },
   {
+    "id": "BG35_911",
+    "name": "Arcane Absorption",
+    "tier": 4,
+    "races": [
+      "SPELL"
+    ],
+    "is_spell": true,
+    "is_elite": false,
+    "cost": 1,
+    "attack": 0,
+    "health": 0,
+    "golden_attack": 0,
+    "golden_health": 0,
+    "rules": "Give a friendly Elemental half the stats of the highest-Health minion in the Tavern.",
+    "golden_rules": "Give a friendly Elemental half the stats of the highest-Health minion in the Tavern.",
+    "mechanics": [],
+    "golden_id": null
+  },
+  {
     "id": "BG28_601",
     "name": "Cloning Conch",
     "tier": 4,
@@ -4292,8 +4374,8 @@
     "health": 0,
     "golden_attack": 0,
     "golden_health": 0,
-    "rules": "After the Tavern is Refreshed this game, give a random minion in it +9/+9.",
-    "golden_rules": "After the Tavern is Refreshed this game, give a random minion in it +9/+9.",
+    "rules": "After the Tavern is Refreshed this game, give a random minion in it +10/+10.",
+    "golden_rules": "After the Tavern is Refreshed this game, give a random minion in it +10/+10.",
     "mechanics": []
   },
   {
@@ -4346,8 +4428,8 @@
     "health": 0,
     "golden_attack": 0,
     "golden_health": 0,
-    "rules": "Your Beasts have +1/+1 this game (wherever they are).",
-    "golden_rules": "Your Beasts have +1/+1 this game (wherever they are).",
+    "rules": "Your Beasts have +2/+2 this game (wherever they are).",
+    "golden_rules": "Your Beasts have +2/+2 this game (wherever they are).",
     "mechanics": []
   },
   {
@@ -4436,8 +4518,8 @@
     "health": 0,
     "golden_attack": 0,
     "golden_health": 0,
-    "rules": "Give your minions with Divine Shield +4 Attack.",
-    "golden_rules": "Give your minions with Divine Shield +4 Attack.",
+    "rules": "Give your minions with Divine Shield +4/+2.",
+    "golden_rules": "Give your minions with Divine Shield +4/+2.",
     "mechanics": []
   },
   {
@@ -4654,27 +4736,6 @@
     "golden_id": "BG34_142_G"
   },
   {
-    "id": "BG37_035",
-    "name": "Dauntless Adventurer",
-    "tier": 5,
-    "races": [
-      "QUILBOAR"
-    ],
-    "is_spell": false,
-    "is_elite": false,
-    "cost": 3,
-    "attack": 4,
-    "health": 4,
-    "golden_attack": 8,
-    "golden_health": 8,
-    "rules": "Battlecry: This plays 2 Blood Gems on a friendly Quilboar. (Improved by each different Bonus Keyword in your warband!)",
-    "golden_rules": "Battlecry: This plays 4 Blood Gems on a friendly Quilboar. (Improved by each different Bonus Keyword in your warband!)",
-    "mechanics": [
-      "Battlecry"
-    ],
-    "golden_id": "BG37_035_G"
-  },
-  {
     "id": "BG37_182",
     "name": "Defense Mechanism",
     "tier": 5,
@@ -4705,12 +4766,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 5,
+    "attack": 4,
     "health": 8,
-    "golden_attack": 10,
+    "golden_attack": 8,
     "golden_health": 16,
-    "rules": "Whenever you cast a spell on this, give minions in the Tavern +1/+1 this game.",
-    "golden_rules": "Whenever you cast a spell on this, give minions in the Tavern +2/+2 this game.",
+    "rules": "Whenever you cast a spell on this, give minions in the Tavern +1/+2 this game.",
+    "golden_rules": "Whenever you cast a spell on this, give minions in the Tavern +2/+4 this game.",
     "mechanics": [],
     "golden_id": "BG36_762_G"
   },
@@ -4786,12 +4847,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 6,
+    "attack": 8,
     "health": 6,
-    "golden_attack": 12,
+    "golden_attack": 16,
     "golden_health": 12,
-    "rules": "At the end of your turn, give a friendly minion of each type +3/+3 and improve this.",
-    "golden_rules": "At the end of your turn, give a friendly minion of each type +6/+6 and improve this.",
+    "rules": "At the end of your turn, give a friendly minion of each type +4/+3 and improve this.",
+    "golden_rules": "At the end of your turn, give a friendly minion of each type +8/+6 and improve this.",
     "mechanics": [
       "End Of Turn"
     ],
@@ -4814,6 +4875,7 @@
     "rules": "Activate (1): Trigger another friendly minion's end of turn effects.",
     "golden_rules": "Activate (1): Trigger another friendly minion's end of turn effects twice.",
     "mechanics": [
+      "Activate",
       "End Of Turn"
     ],
     "golden_id": "BG31_301_G"
@@ -4855,8 +4917,8 @@
     "health": 6,
     "golden_attack": 12,
     "golden_health": 12,
-    "rules": "Whenever you buy a card that costs (2) or less, give your Pirates +4/+4.",
-    "golden_rules": "Whenever you buy a card that costs (2) or less, give your Pirates +4/+4 twice.",
+    "rules": "Whenever you buy a card that costs (2) or less, give your Pirates +5/+5.",
+    "golden_rules": "Whenever you buy a card that costs (2) or less, give your Pirates +10/+10.",
     "mechanics": [],
     "golden_id": "BG37_033_G"
   },
@@ -5037,8 +5099,8 @@
     "health": 12,
     "golden_attack": 8,
     "golden_health": 24,
-    "rules": "After you trigger a Battlecry, give your Dragons +2/+2.",
-    "golden_rules": "After you trigger a Battlecry, give your Dragons +4/+4.",
+    "rules": "After you trigger a Battlecry, give your Dragons +3/+3.",
+    "golden_rules": "After you trigger a Battlecry, give your Dragons +6/+6.",
     "mechanics": [],
     "golden_id": "TB_BaconUps_109"
   },
@@ -5117,8 +5179,8 @@
     "health": 10,
     "golden_attack": 20,
     "golden_health": 20,
-    "rules": "Mission: Once this deals 60 damage, get a random Tier 7 minion. (60 left!)",
-    "golden_rules": "Mission: Once this deals 60 damage, get two random Tier 7 minions. (60 left!)",
+    "rules": "Mission: Once this deals 40 damage, get a random Tier 7 minion. (40 left!)",
+    "golden_rules": "Mission: Once this deals 40 damage, get 2 random Tier 7 minions. (40 left!)",
     "mechanics": [
       "Mission"
     ],
@@ -5135,11 +5197,11 @@
     "is_elite": false,
     "cost": 3,
     "attack": 3,
-    "health": 8,
+    "health": 9,
     "golden_attack": 6,
-    "golden_health": 16,
-    "rules": "Whenever you summon a Beast, give it +2 Attack and improve this permanently.",
-    "golden_rules": "Whenever you summon a Beast, give it +4 Attack and improve this permanently.",
+    "golden_health": 18,
+    "rules": "Whenever you summon a Beast, give it +3 Attack and improve this permanently.",
+    "golden_rules": "Whenever you summon a Beast, give it +6 Attack and improve this permanently.",
     "mechanics": [],
     "golden_id": "BG35_602_G"
   },
@@ -5198,8 +5260,8 @@
     "health": 12,
     "golden_attack": 8,
     "golden_health": 24,
-    "rules": "At the end of your turn, give your Dragons +2/+2 and improve this.",
-    "golden_rules": "At the end of your turn, give your Dragons +4/+4 and improve this.",
+    "rules": "At the end of your turn, give your Dragons +2/+1 and improve this.",
+    "golden_rules": "At the end of your turn, give your Dragons +4/+2 and improve this.",
     "mechanics": [
       "End Of Turn"
     ],
@@ -5319,12 +5381,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 4,
-    "health": 8,
-    "golden_attack": 8,
-    "golden_health": 16,
-    "rules": "Avenge (4): Your Tavern spells give an extra +1/+2 this game.",
-    "golden_rules": "Avenge (4): Your Tavern spells give an extra +2/+4 this game.",
+    "attack": 3,
+    "health": 9,
+    "golden_attack": 6,
+    "golden_health": 18,
+    "rules": "Avenge (3): Your Tavern spells give an extra +2/+1 this game.",
+    "golden_rules": "Avenge (3): Your Tavern spells give an extra +4/+2 this game.",
     "mechanics": [
       "Avenge"
     ],
@@ -5450,8 +5512,8 @@
     "health": 8,
     "golden_attack": 8,
     "golden_health": 16,
-    "rules": "Whenever a friendly Deathrattle minion dies, your Undead have +2 Attack this game (wherever they are).",
-    "golden_rules": "Whenever a friendly Deathrattle minion dies, your Undead have +4 Attack this game (wherever they are).",
+    "rules": "Whenever a friendly Deathrattle minion dies, your Undead have +3 Attack this game (wherever they are).",
+    "golden_rules": "Whenever a friendly Deathrattle minion dies, your Undead have +6 Attack this game (wherever they are).",
     "mechanics": [],
     "golden_id": "BG37_876_G"
   },
@@ -5490,7 +5552,9 @@
     "golden_health": 16,
     "rules": "Activate (0): Discard a card and its neighbors. Gain 1 Gold for each discarded.",
     "golden_rules": "Activate (0): Discard a card and its neighbors. Gain 2 Gold for each discarded.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_052_G"
   },
   {
@@ -5557,6 +5621,27 @@
     "golden_id": "BG37_049_G"
   },
   {
+    "id": "BG37_312",
+    "name": "Temple Keeper",
+    "tier": 5,
+    "races": [
+      "NEUTRAL"
+    ],
+    "is_spell": false,
+    "is_elite": false,
+    "cost": 3,
+    "attack": 6,
+    "health": 8,
+    "golden_attack": 12,
+    "golden_health": 16,
+    "rules": "Activate (0): Give another minion 2 random Bonus Keywords until next turn.",
+    "golden_rules": "Activate (0): Give another minion 4 random Bonus Keywords until next turn.",
+    "mechanics": [
+      "Activate"
+    ],
+    "golden_id": "BG37_312_G"
+  },
+  {
     "id": "BG26_867",
     "name": "Three Lil' Quilboar",
     "tier": 5,
@@ -5610,8 +5695,8 @@
     "health": 6,
     "golden_attack": 4,
     "golden_health": 12,
-    "rules": "Whenever you summon an Undead, gain +2/+2 permanently. (+6/+6 if it doesn't fit!)",
-    "golden_rules": "Whenever you summon an Undead, gain +4/+4 permanently. (+12/+12 if it doesn't fit!)",
+    "rules": "Whenever you summon an Undead, gain +3/+3 permanently. (+9/+9 if it doesn't fit!)",
+    "golden_rules": "Whenever you summon an Undead, gain +6/+6 permanently. (+18/+18 if it doesn't fit!)",
     "mechanics": [],
     "golden_id": "BG30_124_G"
   },
@@ -5644,12 +5729,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 7,
-    "health": 7,
-    "golden_attack": 14,
-    "golden_health": 14,
-    "rules": "Battlecry: Give minions in the Tavern from Tier 3 and below +3/+3 this game.",
-    "golden_rules": "Battlecry: Give minions in the Tavern from Tier 3 and below +6/+6 this game.",
+    "attack": 5,
+    "health": 5,
+    "golden_attack": 10,
+    "golden_health": 10,
+    "rules": "Battlecry: Give minions in the Tavern from Tier 3 and below +5/+5 this game.",
+    "golden_rules": "Battlecry: Give minions in the Tavern from Tier 3 and below +10/+10 this game.",
     "mechanics": [
       "Battlecry"
     ],
@@ -5665,12 +5750,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 5,
+    "attack": 6,
     "health": 7,
-    "golden_attack": 10,
+    "golden_attack": 12,
     "golden_health": 14,
-    "rules": "Whenever a friendly minion gains a Bonus Keyword, this plays 2 Blood Gems on all your minions.",
-    "golden_rules": "Whenever a friendly minion gains a Bonus Keyword, this plays 4 Blood Gems on all your minions.",
+    "rules": "Whenever a friendly minion gains a Bonus Keyword, this casts 2 Blood Gems on your other minions.",
+    "golden_rules": "Whenever a friendly minion gains a Bonus Keyword, this casts 4 Blood Gems on your other minions.",
     "mechanics": [],
     "golden_id": "BG37_034_G"
   },
@@ -5685,11 +5770,11 @@
     "is_elite": false,
     "cost": 3,
     "attack": 4,
-    "health": 8,
+    "health": 9,
     "golden_attack": 8,
-    "golden_health": 16,
-    "rules": "At the end of your turn, give your Elementals +3/+3. Repeat for each different Bonus Keyword in your warband.",
-    "golden_rules": "At the end of your turn, give your Elementals +3/+3 twice. Repeat for each different Bonus Keyword in your warband.",
+    "golden_health": 18,
+    "rules": "At the end of your turn, give your Elementals +4/+3. Repeat for each different Bonus Keyword in your warband.",
+    "golden_rules": "At the end of your turn, give your Elementals +8/+6. Repeat for each different Bonus Keyword in your warband.",
     "mechanics": [
       "End Of Turn"
     ],
@@ -6137,8 +6222,8 @@
     "health": 10,
     "golden_attack": 8,
     "golden_health": 20,
-    "rules": "Whenever you would summon an excess minion, give your minions +2/+2 permanently.",
-    "golden_rules": "Whenever you would summon an excess minion, give your minions +4/+4 permanently.",
+    "rules": "Whenever you would summon an excess minion, give your minions +3/+2 permanently.",
+    "golden_rules": "Whenever you would summon an excess minion, give your minions +6/+4 permanently.",
     "mechanics": [],
     "golden_id": "BG30_129_G"
   },
@@ -6235,11 +6320,11 @@
     "is_elite": false,
     "cost": 3,
     "attack": 4,
-    "health": 5,
+    "health": 8,
     "golden_attack": 8,
-    "golden_health": 10,
-    "rules": "Windfury. At the end of your turn, this plays a Blood Gem on your minions. Repeat for each Bonus Keyword this has.",
-    "golden_rules": "Windfury. At the end of your turn, this plays 2 Blood Gems on your minions. Repeat for each Bonus Keyword this has.",
+    "golden_health": 16,
+    "rules": "Windfury. At the end of your turn, this plays a Blood Gem on your other minions. Repeat for each Bonus Keyword this has.",
+    "golden_rules": "Windfury. At the end of your turn, this plays 2 Blood Gems on your other minions. Repeat for each Bonus Keyword this has.",
     "mechanics": [
       "End Of Turn"
     ],
@@ -6255,12 +6340,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 9,
-    "health": 9,
-    "golden_attack": 18,
-    "golden_health": 18,
-    "rules": "Whenever you cast a spell on this, give your Beasts +2/+2 this game (wherever they are).",
-    "golden_rules": "Whenever you cast a spell on this, give your Beasts +4/+4 this game (wherever they are).",
+    "attack": 12,
+    "health": 8,
+    "golden_attack": 24,
+    "golden_health": 16,
+    "rules": "Whenever you cast a spell on this, give your Beasts +3/+3 this game (wherever they are).",
+    "golden_rules": "Whenever you cast a spell on this, give your Beasts +6/+6 this game (wherever they are).",
     "mechanics": [],
     "golden_id": "BG37_328_G"
   },
@@ -6355,12 +6440,12 @@
     "is_spell": false,
     "is_elite": true,
     "cost": 3,
-    "attack": 5,
-    "health": 5,
-    "golden_attack": 10,
-    "golden_health": 10,
-    "rules": "Deathrattle: Your Beasts have +5/+5 this game (wherever they are).",
-    "golden_rules": "Deathrattle: Your Beasts have +10/+10 this game (wherever they are).",
+    "attack": 6,
+    "health": 6,
+    "golden_attack": 12,
+    "golden_health": 12,
+    "rules": "Deathrattle: Your Beasts have +6/+6 this game (wherever they are).",
+    "golden_rules": "Deathrattle: Your Beasts have +12/+12 this game (wherever they are).",
     "mechanics": [
       "Deathrattle"
     ],
@@ -6395,12 +6480,12 @@
     "is_spell": false,
     "is_elite": false,
     "cost": 3,
-    "attack": 8,
+    "attack": 9,
     "health": 3,
-    "golden_attack": 16,
+    "golden_attack": 18,
     "golden_health": 6,
-    "rules": "Deathrattle: Give your Elementals +2/+2. (Improved by each Elemental you played this game!)",
-    "golden_rules": "Deathrattle: Give your Elementals +2/+2 twice. (Improved by each Elemental you played this game!)",
+    "rules": "Deathrattle: Give your Elementals +3/+2. (Improved by each Elemental you played this game!)",
+    "golden_rules": "Deathrattle: Give your Elementals +6/+4. (Improved by each Elemental you played this game!)",
     "mechanics": [
       "Deathrattle"
     ],
@@ -6420,8 +6505,8 @@
     "health": 6,
     "golden_attack": 12,
     "golden_health": 12,
-    "rules": "After a friendly minion loses Divine Shield, your Tavern spells give an extra +1 Attack this game.",
-    "golden_rules": "After a friendly minion loses Divine Shield, your Tavern spells give an extra +2 Attack this game.",
+    "rules": "After a friendly minion loses Divine Shield, your Tavern spells give an extra +2 Attack this game.",
+    "golden_rules": "After a friendly minion loses Divine Shield, your Tavern spells give an extra +4 Attack this game.",
     "mechanics": [],
     "golden_id": "BG37_178_G"
   },
@@ -6546,7 +6631,9 @@
     "golden_health": 14,
     "rules": "Activate (2): Cast Dragonstorm. After you play a Dragon, refresh this.",
     "golden_rules": "Activate (2): Cast Dragonstorm twice. After you play a Dragon, refresh this.",
-    "mechanics": [],
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG37_011_G"
   },
   {
@@ -6559,12 +6646,12 @@
     "is_spell": false,
     "is_elite": true,
     "cost": 3,
-    "attack": 4,
-    "health": 5,
-    "golden_attack": 8,
-    "golden_health": 10,
-    "rules": "After you spend 9 Gold, get a random Bounty. (9 Gold left!)",
-    "golden_rules": "After you spend 9 Gold, get two random Bounties. (9 Gold left!)",
+    "attack": 6,
+    "health": 10,
+    "golden_attack": 12,
+    "golden_health": 20,
+    "rules": "After you spend 10 Gold, get a random Bounty. (10 Gold left!)",
+    "golden_rules": "After you spend 10 Gold, get 2 random Bounties. (10 Gold left!)",
     "mechanics": [],
     "golden_id": "BG33_823_G"
   },
@@ -6582,9 +6669,11 @@
     "health": 8,
     "golden_attack": 8,
     "golden_health": 16,
-    "rules": "After you cast a spell on this, cast Sanctify.",
-    "golden_rules": "After you cast a spell on this, cast Sanctify twice.",
-    "mechanics": [],
+    "rules": "Divine Shield. After you cast a spell on this, cast Sanctify.",
+    "golden_rules": "Divine Shield. After you cast a spell on this, cast Sanctify twice.",
+    "mechanics": [
+      "Divine Shield"
+    ],
     "golden_id": "BG37_173_G"
   },
   {
@@ -6597,12 +6686,12 @@
     "is_spell": false,
     "is_elite": true,
     "cost": 3,
-    "attack": 6,
-    "health": 8,
-    "golden_attack": 12,
-    "golden_health": 16,
-    "rules": "Whenever a card is added to your hand, give your Deity +4/+5.",
-    "golden_rules": "Whenever a card is added to your hand, give your Deity +8/+10.",
+    "attack": 10,
+    "health": 10,
+    "golden_attack": 20,
+    "golden_health": 20,
+    "rules": "Whenever a card is added to your hand, give your Deity +5/+5.",
+    "golden_rules": "Whenever a card is added to your hand, give your Deity +10/+10.",
     "mechanics": [],
     "golden_id": "BG36_109_G"
   },
@@ -6772,7 +6861,7 @@
     ],
     "is_spell": true,
     "is_elite": false,
-    "cost": 4,
+    "cost": 5,
     "attack": 0,
     "health": 0,
     "golden_attack": 0,
@@ -7061,9 +7150,11 @@
     "health": 10,
     "golden_attack": 20,
     "golden_health": 20,
-    "rules": "Activate (0): Give the next minion you buy this turn +20/+20 and double its stats.",
-    "golden_rules": "Activate (0): Give the next minion you buy this turn +20/+20 and triple its stats.",
-    "mechanics": [],
+    "rules": "Activate (0): Give the next minion you buy this turn +30/+30 and double its stats.",
+    "golden_rules": "Activate (0): Give the next minion you buy this turn +60/+60 and double its stats.",
+    "mechanics": [
+      "Activate"
+    ],
     "golden_id": "BG34_950_G"
   },
   {
@@ -7076,12 +7167,12 @@
     "is_spell": false,
     "is_elite": true,
     "cost": 3,
-    "attack": 10,
-    "health": 10,
-    "golden_attack": 20,
-    "golden_health": 20,
-    "rules": "Rally: Give a friendly minion of each type +10/+10 permanently and improve this.",
-    "golden_rules": "Rally: Give a friendly minion of each type +10/+10 permanently and improve this, twice.",
+    "attack": 8,
+    "health": 8,
+    "golden_attack": 16,
+    "golden_health": 16,
+    "rules": "Rally: Give a friendly minion of each type +8/+8 permanently and improve this.",
+    "golden_rules": "Rally: Give a friendly minion of each type +8/+8 permanently and improve this, twice.",
     "mechanics": [
       "Rally"
     ],

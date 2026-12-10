@@ -89,8 +89,8 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             minion.deathrattle = Some(Deathrattle {
                 count: 0,
                 friendly_effect: Some(FriendlyDeathrattle::BuffBeastsThisCombat {
-                    attack: 5 * u16::from(copies.get()),
-                    health: 5 * u16::from(copies.get()),
+                    attack: 6 * u16::from(copies.get()),
+                    health: 6 * u16::from(copies.get()),
                 }),
                 ..Deathrattle::default()
             });
@@ -139,7 +139,7 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             });
         }
         "BG35_602" | "BG35_602_G" => {
-            let step = 2 * u16::from(copies.get());
+            let step = 3 * u16::from(copies.get());
             let bonus = match minion.on_summon {
                 Some(OnSummonEffect::LurkingLeviathan {
                     bonus,
@@ -150,10 +150,9 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             minion.on_summon = Some(OnSummonEffect::LurkingLeviathan { bonus, step });
         }
         "BG30_129" | "BG30_129_G" => {
-            let bonus = 2 * u16::from(copies.get());
             minion.on_excess_summon = Some(OnExcessSummonEffect::BuffWarband {
-                attack: bonus,
-                health: bonus,
+                attack: 3 * u16::from(copies.get()),
+                health: 2 * u16::from(copies.get()),
             });
         }
         "BG30_124" | "BG30_124_G" => {
@@ -214,7 +213,7 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
         "BG37_042" | "BG37_042_G" if minion.combat_mission.is_none() => {
             minion.combat_mission = Some(CombatMission {
                 event: CombatMissionEvent::FriendlyDeath,
-                remaining: 18,
+                remaining: 15,
                 reward: CombatMissionReward::ImproveUndeadAttack {
                     attack: 10 * u16::from(copies.get()),
                 },
@@ -222,15 +221,15 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
         }
         "BG37_863" | "BG37_863_G" if minion.combat_mission.is_none() => {
             minion.combat_mission = Some(CombatMission {
-                event: CombatMissionEvent::DamageTaken,
-                remaining: 20,
+                event: CombatMissionEvent::DamageDealt,
+                remaining: 15,
                 reward: CombatMissionReward::GainHandCards { count: copies },
             });
         }
         "BG37_324" | "BG37_324_G" if minion.combat_mission.is_none() => {
             minion.combat_mission = Some(CombatMission {
                 event: CombatMissionEvent::DamageDealt,
-                remaining: 60,
+                remaining: 40,
                 reward: CombatMissionReward::GainHandCards { count: copies },
             });
         }
@@ -252,7 +251,8 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             minion.deathrattle = Some(Deathrattle {
                 count: 0,
                 friendly_effect: Some(FriendlyDeathrattle::BuffElementalsByPlayed {
-                    base: 2 * u16::from(copies.get()),
+                    base_attack: 3 * u16::from(copies.get()),
+                    base_health: 2 * u16::from(copies.get()),
                     per_elemental: u16::from(copies.get()),
                 }),
                 ..Deathrattle::default()
@@ -279,8 +279,8 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             minion.deathrattle = Some(Deathrattle {
                 count: 0,
                 friendly_effect: Some(FriendlyDeathrattle::BuffDeityByDiscards {
-                    base: 4 * u16::from(copies.get()),
-                    per_discard: 4 * u16::from(copies.get()),
+                    base: 3 * u16::from(copies.get()),
+                    per_discard: 3 * u16::from(copies.get()),
                 }),
                 ..Deathrattle::default()
             });
@@ -294,7 +294,7 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
         "BG37_876" | "BG37_876_G" => {
             minion.on_friendly_death =
                 Some(OnFriendlyDeathEffect::ImproveUndeadAttackOnDeathrattle {
-                    attack: 2 * u16::from(copies.get()),
+                    attack: 3 * u16::from(copies.get()),
                 });
         }
         "BG37_181" | "BG37_181_G" => {
@@ -354,8 +354,8 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             });
         }
         "BG37_Giant_521" | "BG37_Giant_521_G" => {
-            minion.on_ally_stat_gain =
-                Some(OnAllyStatGainEffect::SelfStatsToDeity { multiplier: copies });
+            // Patch 37.2.2: Timewarped Soldier now only triggers outside combat.
+            minion.on_ally_stat_gain = None;
         }
         "BG37_Giant_534" | "BG37_Giant_534_G" => {
             minion.start_of_combat_rule =
@@ -368,11 +368,15 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
             minion.on_attacked = Some(OnAttackedEffect::ShieldOther { count: copies });
         }
         "BG37_Giant_303" | "BG37_Giant_303_G" => {
-            minion.on_friendly_attack =
-                Some(OnFriendlyAttackEffect::CastGoldrinnBlessing { count: copies });
+            // Patch 37.2.2: Avenge (3): Cast Goldrinn's Blessing.
+            minion.on_friendly_attack = None;
+            minion.avenge = Some(Avenge {
+                deaths: NonZeroU8::new(3).unwrap(),
+                effect: AvengeEffect::CastGoldrinnBlessing { count: copies },
+            });
         }
         "BG37_039" | "BG37_039_G" => {
-            let bonus = 10 * u16::from(copies.get());
+            let bonus = 12 * u16::from(copies.get());
             minion.on_excess_summon = Some(OnExcessSummonEffect::BuffHighestHealthAlly {
                 attack: bonus,
                 health: bonus,
@@ -1606,6 +1610,10 @@ pub enum AvengeEffect {
         attack: u16,
         health: u16,
     },
+    /// Timewarped Cage Gnawer (Patch 37.2.2): Avenge (3): Cast Goldrinn's Blessing.
+    CastGoldrinnBlessing {
+        count: NonZeroU8,
+    },
     /// Non-combat Avenge (e.g. Timewarped Recycler max gold).
     NoOp,
 }
@@ -1702,7 +1710,8 @@ pub enum FriendlyDeathrattle {
         health: u16,
     },
     BuffElementalsByPlayed {
-        base: u16,
+        base_attack: u16,
+        base_health: u16,
         per_elemental: u16,
     },
     SummonBeastByTavernSpells {

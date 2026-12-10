@@ -1149,6 +1149,7 @@ pub(crate) struct Board {
     pub(super) beast_aura_attack: i32,
     pub(super) beast_aura_health: i32,
     pub(super) beast_aura_in_hand: (i32, i32),
+    pub(super) minion_aura_attack: i32,
     pub(super) deity_attack: i32,
     pub(super) deity_health: i32,
     pub(super) knight_deaths: u32,
