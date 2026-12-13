@@ -599,6 +599,67 @@ fn apply_logged_cunning_deathrattles(
     }
 }
 
+fn apply_logged_fading_reflection_deathrattles(
+    state: &SideSnapshot,
+    cards: &[Card],
+    side: CombatSide,
+    unsupported: &mut Vec<UnsupportedEffect>,
+) {
+    let mut by_carrier: std::collections::BTreeMap<(String, &'static str), bool> =
+        std::collections::BTreeMap::new();
+    for minion in &state.minions {
+        let carrier_name = minion
+            .card_id
+            .as_deref()
+            .and_then(crate::relevance::lookup)
+            .map_or_else(
+                || {
+                    minion
+                        .card_id
+                        .clone()
+                        .unwrap_or_else(|| "Unknown minion".into())
+                },
+                |entry| entry.name.to_owned(),
+            );
+        for ench in &minion.enchantments {
+            let ench_id = match ench.card_id.as_deref() {
+                Some(effects::FADING_REFLECTION_ENCH) => effects::FADING_REFLECTION_ENCH,
+                Some(effects::FADING_REFLECTION_GOLDEN_ENCH) => {
+                    effects::FADING_REFLECTION_GOLDEN_ENCH
+                }
+                _ => continue,
+            };
+            let resolved =
+                effects::resolve_fading_reflection_deathrattle(Some(minion), ench, cards).is_some();
+            let entry = by_carrier
+                .entry((carrier_name.clone(), ench_id))
+                .or_insert(true);
+            *entry &= resolved;
+        }
+    }
+
+    for ((carrier_name, ench_id), all_resolved) in by_carrier {
+        if all_resolved {
+            unsupported.retain(|effect| {
+                !(effect.side == Some(side)
+                    && effect.source == EffectSource::MinionEnchantment
+                    && effect.card_id.as_deref() == Some(ench_id)
+                    && effect.carrier.as_deref() == Some(carrier_name.as_str()))
+            });
+        } else {
+            for effect in unsupported.iter_mut() {
+                if effect.side == Some(side)
+                    && effect.source == EffectSource::MinionEnchantment
+                    && effect.card_id.as_deref() == Some(ench_id)
+                    && effect.carrier.as_deref() == Some(carrier_name.as_str())
+                {
+                    effect.detail = "Fading Reflection target minion not logged".to_owned();
+                }
+            }
+        }
+    }
+}
+
 fn resolve_fighter(mut fighter: Fighter, has_snapshot: bool) -> Fighter {
     if has_snapshot {
         // In a full snapshot, Hearthstone creates BG26_159pe / BG25_008pe only once
@@ -790,6 +851,7 @@ fn apply_side_snapshot_common(
     apply_logged_broodmother(state, side, unsupported);
     apply_logged_putricide_creations(state, cards, side, start_mode, unsupported);
     apply_logged_cunning_deathrattles(state, cards, side, unsupported);
+    apply_logged_fading_reflection_deathrattles(state, cards, side, unsupported);
     apply_logged_lock_and_load(
         state,
         cards,
@@ -976,10 +1038,9 @@ fn side_persistent_beast_aura(side: Option<&SideSnapshot>) -> (i32, i32) {
     (atk, hp)
 }
 
-fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
-    let (base_atk, base_hp) = side_persistent_beast_aura(side);
+fn side_hummingbird_attack_first_attack(side: Option<&SideSnapshot>) -> i32 {
     let Some(side) = side else {
-        return (base_atk, base_hp);
+        return 0;
     };
     let mut atk: i32 = side
         .player
@@ -1015,7 +1076,16 @@ fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
             .max()
             .unwrap_or(0);
     }
-    (base_atk.saturating_add(atk), base_hp)
+    atk
+}
+
+#[cfg(test)]
+fn side_beast_aura_first_attack(side: Option<&SideSnapshot>) -> (i32, i32) {
+    let (base_atk, base_hp) = side_persistent_beast_aura(side);
+    (
+        base_atk.saturating_add(side_hummingbird_attack_first_attack(side)),
+        base_hp,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1078,6 +1148,20 @@ fn build_warband(
         combat_effects(snapshot, side_snap.unwrap())
     });
     effects.season_15 = bg_state_engine::decisions::is_season_15_build(hs_build);
+    let mut beast_aura = side_persistent_beast_aura(side_snap);
+    if start_mode == StartMode::FirstAttackSnapshot {
+        let hummingbird_atk = side_hummingbird_attack_first_attack(side_snap);
+        if hummingbird_atk > 0 {
+            if effects.season_15 {
+                effects.combat_aura.all_attack = effects
+                    .combat_aura
+                    .all_attack
+                    .saturating_add(hummingbird_atk);
+            } else {
+                beast_aura.0 = beast_aura.0.saturating_add(hummingbird_atk);
+            }
+        }
+    }
 
     Ok(Warband {
         deity,
@@ -1123,11 +1207,7 @@ fn build_warband(
                     i32::try_from(h).unwrap_or(i32::MAX),
                 )
             }),
-        beast_aura: if start_mode == StartMode::FirstAttackSnapshot {
-            side_beast_aura_first_attack(side_snap)
-        } else {
-            side_persistent_beast_aura(side_snap)
-        },
+        beast_aura,
         whelp_bonus: side_snap
             .and_then(|s| s.burgeoning_whelp_bonus())
             .map_or((0, 0), |(a, h)| {

@@ -59,6 +59,7 @@ pub(super) mod hooks {
     pub(crate) const SHIELD_PREVENTED_DAMAGE: u32 = 1 << 28;
     pub(crate) const BONUS_KEYWORD_GAINED: u32 = 1 << 29;
     pub(crate) const COMBAT_MISSION: u32 = 1 << 30;
+    pub(crate) const OTHER_TRIBE_ATTACK_AURA: u32 = 1 << 31;
 }
 
 #[derive(Clone, Copy, Default)]
@@ -98,6 +99,8 @@ pub(super) struct UnitTemplate {
     pub(super) tavern_spell_scaling: Option<(u16, u16)>,
     pub(super) extra_rally: Option<RallyEffect>,
     pub(super) deathrattle_scaling: Option<(u16, u16)>,
+    pub(super) deathrattle_warband_scaling: Option<(u16, u16)>,
+    pub(super) other_tribe_attack_aura: Option<(Tribe, u16)>,
     pub(super) deathrattle_extra_triggers: u8,
     pub(super) excess_damage_cleave: u8,
     pub(super) battlecry_extra_triggers: u8,
@@ -192,8 +195,11 @@ impl UnitTemplate {
         if self.combat_stat_doubler.is_some() {
             h |= hooks::STAT_DOUBLER;
         }
-        if self.deathrattle_scaling.is_some() {
+        if self.deathrattle_scaling.is_some() || self.deathrattle_warband_scaling.is_some() {
             h |= hooks::DEATHRATTLE_SCALING;
+        }
+        if self.other_tribe_attack_aura.is_some() {
+            h |= hooks::OTHER_TRIBE_ATTACK_AURA;
         }
         if self.deathrattle_extra_triggers > 0 {
             h |= hooks::EXTRA_DEATHRATTLE;
@@ -968,6 +974,8 @@ impl Unit {
             tavern_spell_scaling: minion.tavern_spell_scaling,
             extra_rally: minion.extra_rally,
             deathrattle_scaling: minion.deathrattle_scaling,
+            deathrattle_warband_scaling: minion.deathrattle_warband_scaling,
+            other_tribe_attack_aura: minion.other_tribe_attack_aura,
             deathrattle_extra_triggers: minion.deathrattle_extra_triggers,
             excess_damage_cleave: minion.excess_damage_cleave,
             battlecry_extra_triggers: minion.battlecry_extra_triggers,

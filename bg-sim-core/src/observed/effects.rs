@@ -390,6 +390,8 @@ struct HookContext<'a> {
 }
 
 pub(super) const CUNNING_DR_ENCH: &str = "BG37_321e";
+pub(super) const FADING_REFLECTION_ENCH: &str = "BG37_Giant_825e";
+pub(super) const FADING_REFLECTION_GOLDEN_ENCH: &str = "BG37_Giant_825_Ge";
 
 /// Resolves the copied Deathrattle card and modeled effect from a `Cunning` (`BG37_321e`) enchantment.
 pub(super) fn resolve_cunning_deathrattle<'a>(
@@ -410,6 +412,76 @@ pub(super) fn resolve_cunning_deathrattle<'a>(
     };
     crate::apply_season_15_card_rules(&copied.id, &mut probe);
     Some((copied, probe.deathrattle))
+}
+
+/// Resolves the summoned minion Deathrattle from a `Fading Reflection` (`BG37_Giant_825e` / `_Ge`)
+/// enchantment attached to Timewarped Graverobber.
+pub(super) fn resolve_fading_reflection_deathrattle<'a>(
+    carrier: Option<&bg_state_engine::EntityState>,
+    effect: &bg_state_engine::EntityState,
+    cards: &'a [Card],
+) -> Option<(&'a Card, crate::Deathrattle)> {
+    let count = match effect.card_id.as_deref() {
+        Some(FADING_REFLECTION_ENCH) => 1_u8,
+        Some(FADING_REFLECTION_GOLDEN_ENCH) => 2_u8,
+        _ => return None,
+    };
+    let dbf = carrier
+        .and_then(|entity| entity.tag_i64("BACON_EVOLUTION_CARD_ID"))
+        .or_else(|| effect.tag_i64("BACON_EVOLUTION_CARD_ID"))
+        .or_else(|| effect.script_num(2))
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)?;
+    let copied = cards.iter().find(|c| c.dbf_id == dbf)?;
+    let mut probe = crate::Minion {
+        golden: copied.normal_dbf_id.is_some()
+            || copied.id.ends_with("_G")
+            || copied.id.starts_with("TB_BaconUps_"),
+        deathrattle: crate::rules::deathrattle(&copied.id),
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules(&copied.id, &mut probe);
+    let changes = crate::season_15::card_changes(&copied.id, probe.golden);
+    let attack = changes.attack.or(copied.attack).unwrap_or(1).max(0);
+    let health = changes.health.or(copied.health).unwrap_or(1).max(1);
+    let tier = changes
+        .tier
+        .or(copied.tier)
+        .filter(|&t| t <= 7)
+        .unwrap_or(1);
+    let mut keywords = Vec::new();
+    for mechanic in &copied.mechanics {
+        let kw = match mechanic.as_str() {
+            "TAUNT" => Keyword::Taunt,
+            "DIVINE_SHIELD" => Keyword::DivineShield,
+            "REBORN" => Keyword::Reborn,
+            "VENOMOUS" => Keyword::Venomous,
+            "POISONOUS" => Keyword::Poisonous,
+            "WINDFURY" => Keyword::Windfury,
+            "STEALTH" => Keyword::Stealth,
+            "RESILIENT" => Keyword::Resilient,
+            "CLEAVE" => Keyword::Cleave,
+            _ => continue,
+        };
+        if !keywords.contains(&kw) {
+            keywords.push(kw);
+        }
+    }
+    let dr = crate::Deathrattle {
+        attack,
+        health,
+        tier,
+        count,
+        tribes: copied
+            .races
+            .iter()
+            .filter_map(|race| crate::Tribe::from_catalog(race))
+            .collect(),
+        keywords,
+        summoned_deathrattle: probe.deathrattle.map(Box::new),
+        ..crate::Deathrattle::default()
+    };
+    Some((copied, dr))
 }
 
 struct DecodedCardRules {
@@ -442,6 +514,8 @@ struct DecodedCardRules {
     tavern_spell_scaling: Option<(u16, u16)>,
     extra_rally: Option<crate::RallyEffect>,
     deathrattle_scaling: Option<(u16, u16)>,
+    deathrattle_warband_scaling: Option<(u16, u16)>,
+    other_tribe_attack_aura: Option<(crate::Tribe, u16)>,
     excess_damage_cleave: u8,
     shield_at_6_attack: bool,
     untagged_cleave: bool,
@@ -520,6 +594,10 @@ fn decode_card_rules(
                 knight.previous_deaths = knight_deaths_or_zero;
                 knight.undead_attack_bonus = undead_bonus;
             }
+            extra_deathrattles.push(dr);
+        } else if let Some((_, dr)) =
+            resolve_fading_reflection_deathrattle(ctx.entity, effect, ctx.cards)
+        {
             extra_deathrattles.push(dr);
         }
     }
@@ -683,6 +761,12 @@ fn decode_card_rules(
         tavern_spell_scaling,
         extra_rally,
         deathrattle_scaling,
+        deathrattle_warband_scaling: id.and_then(|id| {
+            crate::rules::deathrattle_warband_scaling(id, script_num_1, script_num_2)
+        }),
+        other_tribe_attack_aura: id
+            .filter(|_| ctx.has_aura)
+            .and_then(crate::rules::other_tribe_attack_aura),
         excess_damage_cleave: id.map_or(0, crate::rules::excess_damage_cleave),
         shield_at_6_attack: id.is_some_and(crate::rules::shield_at_6_attack),
         untagged_cleave: id.is_some_and(crate::rules::untagged_cleave),
@@ -811,6 +895,8 @@ fn build_golden_upgrade(golden_card: &Card, fighter: Fighter) -> Minion {
         tavern_spell_scaling: rules.tavern_spell_scaling,
         extra_rally: rules.extra_rally,
         deathrattle_scaling: rules.deathrattle_scaling,
+        deathrattle_warband_scaling: rules.deathrattle_warband_scaling,
+        other_tribe_attack_aura: rules.other_tribe_attack_aura,
         excess_damage_cleave: rules.excess_damage_cleave,
         shield_at_6_attack: rules.shield_at_6_attack,
         is_beetle: rules.is_beetle,
@@ -993,6 +1079,8 @@ pub(super) fn entity_to_minion(
         tavern_spell_scaling: rules.tavern_spell_scaling,
         extra_rally: rules.extra_rally,
         deathrattle_scaling: rules.deathrattle_scaling,
+        deathrattle_warband_scaling: rules.deathrattle_warband_scaling,
+        other_tribe_attack_aura: rules.other_tribe_attack_aura,
         excess_damage_cleave: rules.excess_damage_cleave,
         shield_at_6_attack: rules.shield_at_6_attack,
         is_beetle: rules.is_beetle,
@@ -1171,6 +1259,8 @@ pub(super) fn board_minions_with_mode<'a>(
                                         || rules.on_ally_stat_gain.is_some()
                                         || rules.on_battlecry_triggered.is_some()
                                         || rules.deathrattle_scaling.is_some()
+                                        || rules.deathrattle_warband_scaling.is_some()
+                                        || rules.other_tribe_attack_aura.is_some()
                                         || rules.battlecry_extra_triggers > 0
                                         || rules.spell_extra_casts > 0
                                         || rules.combat_stat_doubler.is_some()
@@ -1223,6 +1313,7 @@ pub(super) fn board_minions_with_mode<'a>(
                                 || rules.on_take_damage.is_some()
                                 || rules.on_friendly_kill.is_some()
                                 || rules.on_ally_stat_gain.is_some()
+                                || rules.deathrattle_warband_scaling.is_some()
                                 || rules.on_friendly_death.is_some()
                                 || rules.on_friendly_taunt_attacked.is_some()
                                 || rules.on_card_added_to_hand.is_some()
@@ -1312,6 +1403,8 @@ pub(super) fn board_minions_with_mode<'a>(
                             || rules.on_ally_stat_gain.is_some()
                             || rules.on_battlecry_triggered.is_some()
                             || rules.deathrattle_scaling.is_some()
+                            || rules.deathrattle_warband_scaling.is_some()
+                            || rules.other_tribe_attack_aura.is_some()
                             || rules.battlecry_extra_triggers > 0
                             || rules.spell_extra_casts > 0
                             || rules.combat_stat_doubler.is_some()
@@ -1489,6 +1582,8 @@ pub(super) fn board_minions_with_mode<'a>(
                     tavern_spell_scaling: rules.tavern_spell_scaling,
                     extra_rally: rules.extra_rally,
                     deathrattle_scaling: rules.deathrattle_scaling,
+                    deathrattle_warband_scaling: rules.deathrattle_warband_scaling,
+                    other_tribe_attack_aura: rules.other_tribe_attack_aura,
                     excess_damage_cleave: rules.excess_damage_cleave,
                     shield_at_6_attack: rules.shield_at_6_attack,
                     is_beetle: rules.is_beetle,

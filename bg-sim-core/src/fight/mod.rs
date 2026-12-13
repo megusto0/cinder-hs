@@ -328,6 +328,20 @@ impl Board {
                 templates,
             );
         }
+        if attack > 0
+            && let Some(OnAllyStatGainEffect::ImproveSelfDrHealth { health: step }) =
+                self.slots[target].tpl(templates).on_ally_stat_gain
+        {
+            let tpl = self.slots[target].tpl(templates);
+            let mult = if self.slots[target].bit(ubits::GOLDEN) && !tpl.was_golden {
+                2
+            } else {
+                1
+            };
+            self.slots[target].mut_a = self.slots[target]
+                .mut_a
+                .saturating_add(i32::from(step).saturating_mul(mult));
+        }
         let target_is_all = self.slots[target].tribes & Tribe::All.bit() != 0;
         let mut attacker_health_bonus = 0_i32;
         let mut gains = [(0_usize, 0_i32, 0_i32); MAX_BOARD_SIZE];
@@ -1553,6 +1567,41 @@ impl Board {
         if self.minion_aura_attack > 0 {
             unit.add_stats(self.minion_aura_attack, 0);
         }
+        if (self.active_hooks & hooks::OTHER_TRIBE_ATTACK_AURA) != 0 {
+            let len = self.len();
+            for slot in self.slots[..len].iter().filter(|slot| !slot.is_dead()) {
+                let tpl = slot.tpl(templates);
+                if let Some((tribe, atk)) = tpl.other_tribe_attack_aura
+                    && unit.is_tribe(tribe)
+                {
+                    let mult = if slot.bit(ubits::GOLDEN) && !tpl.was_golden {
+                        2
+                    } else {
+                        1
+                    };
+                    unit.attack = unit
+                        .attack
+                        .saturating_add(i32::from(atk).saturating_mul(mult));
+                }
+            }
+        }
+        {
+            let inserted_tpl = unit.tpl(templates);
+            if let Some((tribe, atk)) = inserted_tpl.other_tribe_attack_aura {
+                let mult = if unit.bit(ubits::GOLDEN) && !inserted_tpl.was_golden {
+                    2
+                } else {
+                    1
+                };
+                let delta = i32::from(atk).saturating_mul(mult);
+                let len = self.len();
+                for slot in self.slots[..len].iter_mut().filter(|slot| !slot.is_dead()) {
+                    if slot.is_tribe(tribe) {
+                        slot.attack = slot.attack.saturating_add(delta);
+                    }
+                }
+            }
+        }
         let is_beast = unit.is_tribe(Tribe::Beast);
         if is_beast {
             if self.beast_aura_attack > 0 || self.beast_aura_health > 0 {
@@ -1930,6 +1979,20 @@ impl Board {
                             i32::from(health).saturating_mul(mult),
                             templates,
                         );
+                    }
+                    if let Some((attack, health)) = tpl.deathrattle_warband_scaling {
+                        let mult = if self.slots[idx].bit(ubits::GOLDEN) && !tpl.was_golden {
+                            2
+                        } else {
+                            1
+                        };
+                        let da = i32::from(attack).saturating_mul(mult);
+                        let dh = i32::from(health).saturating_mul(mult);
+                        for target in 0..self.len() {
+                            if !self.slots[target].is_dead() {
+                                self.grant_stats(target, da, dh, templates);
+                            }
+                        }
                     }
                 }
             }
@@ -3091,6 +3154,21 @@ impl Board {
         }
         for &(position, unit) in &wave.units[..wave.len] {
             self.friendly_deaths_this_combat = self.friendly_deaths_this_combat.saturating_add(1);
+            if let Some((tribe, atk)) = unit.tpl(templates).other_tribe_attack_aura {
+                let tpl = unit.tpl(templates);
+                let mult = if unit.bit(ubits::GOLDEN) && !tpl.was_golden {
+                    2
+                } else {
+                    1
+                };
+                let delta = i32::from(atk).saturating_mul(mult);
+                for idx in 0..self.len() {
+                    if !self.slots[idx].is_dead() && self.slots[idx].is_tribe(tribe) {
+                        self.slots[idx].attack =
+                            self.slots[idx].attack.saturating_sub(delta).max(0);
+                    }
+                }
+            }
             let ritual_dagger_bonus = if static_effects.ritual_dagger && unit.has_any_deathrattle()
             {
                 5
@@ -4568,10 +4646,18 @@ impl Board {
                 }
             }
             FriendlyDeathrattle::BuffOtherMinions { attack, health } => {
+                let extra_hp = if matches!(
+                    source.tpl(templates).on_ally_stat_gain,
+                    Some(OnAllyStatGainEffect::ImproveSelfDrHealth { .. })
+                ) {
+                    source.mut_a
+                } else {
+                    0
+                };
                 self.buff_other_minions(
                     source.serial,
                     i32::from(attack),
-                    i32::from(health),
+                    i32::from(health).saturating_add(extra_hp),
                     templates,
                 );
             }
@@ -9727,6 +9813,36 @@ fn trigger_rally(
                         .position(|u| !u.is_dead() && u.tpl(templates).has_battlecry)
                 {
                     attackers.trigger_unit_battlecry(bc_pos, pools, random);
+                }
+            }
+        }
+        RallyEffect::TriggerRightmostBattlecryAndDeathrattle { repeats } => {
+            let base_repeats = attackers.deathrattle_repeats(attacker_static, templates);
+            let empty_wave = DeathWave::default();
+            for _ in 0..repeats.get() {
+                if let Some(bc_pos) = attackers.slots[..attackers.len()]
+                    .iter()
+                    .rposition(|u| !u.is_dead() && u.tpl(templates).has_battlecry)
+                {
+                    attackers.trigger_unit_battlecry(bc_pos, pools, random);
+                }
+                if let Some((pos, carrier)) = attackers.slots[..attackers.len()]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|&(pos, u)| pos != attacker && !u.is_dead() && u.has_any_deathrattle())
+                    .map(|(pos, &u)| (pos, u))
+                {
+                    attackers.trigger_unit_deathrattles(
+                        carrier,
+                        pos + 1,
+                        defenders,
+                        &empty_wave,
+                        pools,
+                        base_repeats,
+                        random,
+                        issued,
+                    );
                 }
             }
         }

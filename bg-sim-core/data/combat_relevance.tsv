@@ -4642,8 +4642,8 @@ BG37_Giant_822	MINION	combat	Timewarped Nightmare	deathrattle: give a different 
 BG37_Giant_822_G	MINION	combat	Timewarped Nightmare	deathrattle: give a different friendly undead "deathrattle: summon a golden timewarped nightmare."
 BG37_Giant_823	MINION	no_combat_effect	Timewarped Sabercat	recruit-only text
 BG37_Giant_823_G	MINION	no_combat_effect	Timewarped Sabercat	recruit-only text
-BG37_Giant_825	MINION	combat	Timewarped Graverobber	n): destroy another friendly minion to gain "deathrattle: summon that minion" until next turn.
-BG37_Giant_825_G	MINION	combat	Timewarped Graverobber	n): destroy another friendly minion to gain "deathrattle: summon 2 copies of that minion" until next
+BG37_Giant_825	MINION	no_combat_effect	Timewarped Graverobber	recruit-only text (Activate)
+BG37_Giant_825_G	MINION	no_combat_effect	Timewarped Graverobber	recruit-only text (Activate)
 BG37_Giant_825_Ge	ENCHANTMENT	combat	Fading Reflection	deathrattle: summon 2 copies of n.
 BG37_Giant_825e	ENCHANTMENT	combat	Fading Reflection	deathrattle: summon a copy of n.
 BG37_Giant_826	MINION	no_combat_effect	Timewarped Mirror Mage	recruit-only text (Activate)

@@ -196,6 +196,9 @@ pub(crate) fn rally(card_id: &str) -> Option<RallyEffect> {
         "BGS_078" | "TB_BaconUps_135" => RallyEffect::TriggerLeftmostDeathrattle {
             repeats: NonZeroU8::new(if card_id == "TB_BaconUps_135" { 2 } else { 1 }).unwrap(),
         },
+        "BG34_Giant_041" => {
+            RallyEffect::TriggerRightmostBattlecryAndDeathrattle { repeats: copies }
+        }
         "BG36_360t5" | "BG36_360_Gt5" => RallyEffect::GainMostCommonTribe {
             count: NonZeroU8::new(if card_id == "BG36_360_Gt5" { 2 } else { 1 }).unwrap(),
         },
@@ -539,10 +542,26 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         | "BG36_731_G" => Some(GainHandCards {
             count: NonZeroU8::new(2).unwrap(),
         }),
-        "BG34_Giant_001"
+        "BG34_856"
+        | "BG34_856_G"
+        | "BG34_Giant_001"
         | "BG34_Giant_001_G"
         | "BG34_PreMadeChamp_067"
         | "BG34_PreMadeChamp_067_G" => Some(NoOp),
+        "BG35_881" => Some(GainHandCards {
+            count: NonZeroU8::new(1).unwrap(),
+        }),
+        "BG35_881_G" => Some(GainHandCards {
+            count: NonZeroU8::new(2).unwrap(),
+        }),
+        "BG34_Giant_074t" => Some(SummonRandomTribeAndGet {
+            tribe: Tribe::Pirate,
+            count: NonZeroU8::new(1).unwrap(),
+        }),
+        "BG34_Giant_074t_G" => Some(SummonRandomTribeAndGet {
+            tribe: Tribe::Pirate,
+            count: NonZeroU8::new(2).unwrap(),
+        }),
         "BG34_Giant_010" => Some(GiveMaxStatsToRandomAlly {
             repeats: NonZeroU8::new(1).unwrap(),
         }),
@@ -1020,7 +1039,11 @@ pub(crate) fn trigger_after_combat_only(card_id: &str) -> bool {
             | "BG29_813_G"
             | "BG34_175"
             | "BG34_175_G"
+            | "BG34_Giant_074t"
+            | "BG34_Giant_074t_G"
             | "BG34_Giant_314"
+            | "BG37_Giant_521"
+            | "BG37_Giant_521_G"
             | "BG37_Giant_823"
             | "BG37_Giant_823_G"
             | "BGFYM_000"
@@ -1088,6 +1111,11 @@ pub(crate) fn on_summon_with_tags(
         },
         "BG34_Giant_595" => OnSummonEffect::Tamuzo {
             multiplier: NonZeroU8::new(if golden { 3 } else { 2 }).unwrap(),
+        },
+        "BG26_RLK_824" => OnSummonEffect::BuffSummonedTribe {
+            tribe: Tribe::Undead,
+            attack: scale,
+            health: 0,
         },
         "BG34_Giant_654" => OnSummonEffect::BuffWarband {
             attack: 4 * scale,
@@ -1185,6 +1213,35 @@ pub(crate) fn deathrattle_scaling(card_id: &str) -> Option<(u16, u16)> {
         "BG34_Giant_202_G" => (10, 8),
         _ => return None,
     })
+}
+
+pub(crate) fn deathrattle_warband_scaling(
+    card_id: &str,
+    script_num_1: Option<i64>,
+    script_num_2: Option<i64>,
+) -> Option<(u16, u16)> {
+    let (default_atk, default_hp) = match card_id {
+        "BG34_Giant_609" => (4_u16, 3_u16),
+        "BG34_Giant_609_G" => (8_u16, 6_u16),
+        _ => return None,
+    };
+    let atk = script_num_1
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(default_atk);
+    let hp = script_num_2
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(default_hp);
+    Some((atk, hp))
+}
+
+pub(crate) fn other_tribe_attack_aura(card_id: &str) -> Option<(Tribe, u16)> {
+    match card_id {
+        "BG33_115" => Some((Tribe::Undead, 1)),
+        "BG33_115_G" => Some((Tribe::Undead, 2)),
+        _ => None,
+    }
 }
 
 pub(crate) fn untagged_cleave(card_id: &str) -> bool {
@@ -1337,12 +1394,17 @@ pub(crate) fn tavern_spell_scaling(card_id: &str) -> Option<(u16, u16)> {
 }
 
 pub(crate) fn on_ally_stat_gain(card_id: &str) -> Option<OnAllyStatGainEffect> {
-    let health = match card_id {
-        "BG34_Giant_064" => 3,
-        "BG34_Giant_064_G" => 6,
-        _ => return None,
-    };
-    Some(OnAllyStatGainEffect::BuffAttackerHealthOnAttackGain { health })
+    match card_id {
+        "BG34_Giant_064" => {
+            Some(OnAllyStatGainEffect::BuffAttackerHealthOnAttackGain { health: 3 })
+        }
+        "BG34_Giant_064_G" => {
+            Some(OnAllyStatGainEffect::BuffAttackerHealthOnAttackGain { health: 6 })
+        }
+        "BG37_Giant_820" => Some(OnAllyStatGainEffect::ImproveSelfDrHealth { health: 3 }),
+        "BG37_Giant_820_G" => Some(OnAllyStatGainEffect::ImproveSelfDrHealth { health: 6 }),
+        _ => None,
+    }
 }
 
 pub(crate) fn on_friendly_taunt_attacked(_card_id: &str) -> Option<OnFriendlyTauntAttackedEffect> {
@@ -1495,10 +1557,10 @@ pub(crate) fn battlecry_effect(card_id: &str) -> Option<BattlecryEffect> {
             attack: 8,
             health: 8,
         }),
-        "BG32_820" | "BG36_103" => Some(BattlecryEffect::GainHandCards {
+        "BG32_820" | "BG35_881" | "BG36_103" => Some(BattlecryEffect::GainHandCards {
             count: NonZeroU8::new(1).unwrap(),
         }),
-        "BG32_820_G" | "BG36_103_G" => Some(BattlecryEffect::GainHandCards {
+        "BG32_820_G" | "BG35_881_G" | "BG36_103_G" => Some(BattlecryEffect::GainHandCards {
             count: NonZeroU8::new(2).unwrap(),
         }),
         "BG34_319" => Some(BattlecryEffect::GainRandomTier6 {

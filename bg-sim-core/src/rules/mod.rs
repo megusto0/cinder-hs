@@ -253,6 +253,18 @@ pub(crate) fn deathrattle_scaling(card_id: &str) -> Option<(u16, u16)> {
         .or_else(|| spells_enchantments::deathrattle_scaling(card_id))
 }
 
+pub(crate) fn deathrattle_warband_scaling(
+    card_id: &str,
+    script_num_1: Option<i64>,
+    script_num_2: Option<i64>,
+) -> Option<(u16, u16)> {
+    minions::deathrattle_warband_scaling(card_id, script_num_1, script_num_2)
+}
+
+pub(crate) fn other_tribe_attack_aura(card_id: &str) -> Option<(Tribe, u16)> {
+    minions::other_tribe_attack_aura(card_id)
+}
+
 pub(crate) fn untagged_cleave(card_id: &str) -> bool {
     minions::untagged_cleave(card_id)
 }

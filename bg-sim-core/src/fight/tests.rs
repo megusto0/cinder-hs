@@ -8832,3 +8832,269 @@ fn timewarped_chameleon_transforms_into_left_minion_normal_and_golden() {
         (56, 61)
     );
 }
+
+#[test]
+fn observed_partials_ghoulacabra_sergeant_greenskeeper_ride_or_die_arms_dealer() {
+    // 1. Timewarped Ghoul-acabra (+4/+3 to all living friendly minions after a DR triggers).
+    let bonehead = Minion {
+        attack: 1,
+        health: 1,
+        tier: 1,
+        tribes: vec![Tribe::Undead],
+        deathrattle: crate::rules::deathrattle("BG28_300"),
+        ..Default::default()
+    };
+    let ghoul = Minion {
+        attack: 6,
+        health: 14,
+        tier: 5,
+        tribes: vec![Tribe::Undead, Tribe::Beast],
+        deathrattle_warband_scaling: crate::rules::deathrattle_warband_scaling(
+            "BG34_Giant_609",
+            Some(4),
+            Some(3),
+        ),
+        ..Default::default()
+    };
+    let ally = Minion {
+        attack: 10,
+        health: 10,
+        tier: 1,
+        ..Default::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![bonehead.clone(), ghoul, ally],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 50,
+                tier: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut boards = compiled.boards;
+    let mut random = TrialRandom::seeded(1);
+    let mut issued = 0_u16;
+    // Bonehead attacks 1/50 and dies, triggering its DR (summons two 1/1s + Ghoul-acabra buffs warband +4/+3).
+    {
+        let (left, right) = boards.split_at_mut(1);
+        attack(
+            &mut left[0],
+            &mut right[0],
+            0,
+            0,
+            compiled.pools(),
+            &mut random,
+            &mut issued,
+        );
+    }
+    // Ghoul-acabra (was 6/14 -> 10/17), Ally (was 10/10 -> 14/13), summoned skeletons (1/1 -> 5/4).
+    assert!(
+        boards[0].slots[..boards[0].len()]
+            .iter()
+            .any(|u| u.attack == 10 && u.health == 17),
+        "Ghoul-acabra should buff itself +4/+3 on DR trigger"
+    );
+    assert!(
+        boards[0].slots[..boards[0].len()]
+            .iter()
+            .any(|u| u.attack == 14 && u.health == 13),
+        "Ghoul-acabra should buff allies +4/+3 on DR trigger"
+    );
+
+    // 2. Timewarped Sergeant improves DR Health buff by +3 after gaining Attack in combat.
+    let mut sergeant = Minion {
+        attack: 8,
+        health: 5,
+        tier: 5,
+        tribes: vec![Tribe::Undead],
+        deathrattle: crate::rules::deathrattle("BG37_Giant_820"),
+        on_ally_stat_gain: crate::rules::on_ally_stat_gain("BG37_Giant_820"),
+        ..Default::default()
+    };
+    if let Some(crate::FriendlyDeathrattle::BuffOtherMinions { health, .. }) = sergeant
+        .deathrattle
+        .as_mut()
+        .and_then(|dr| dr.friendly_effect.as_mut())
+    {
+        *health = 10;
+    }
+    let scenario_sgt = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                sergeant,
+                Minion {
+                    attack: 5,
+                    health: 5,
+                    tier: 1,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 20,
+                health: 50,
+                tier: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_sgt = Combat::from_scenario(&scenario_sgt).unwrap();
+    let mut boards_sgt = compiled_sgt.boards;
+    // Grant +3/+2 to Sergeant before it attacks -> DR Health improves from 10 to 13.
+    boards_sgt[0].grant_stats(0, 3, 2, compiled_sgt.pools().templates);
+    {
+        let (left, right) = boards_sgt.split_at_mut(1);
+        attack(
+            &mut left[0],
+            &mut right[0],
+            0,
+            0,
+            compiled_sgt.pools(),
+            &mut random,
+            &mut issued,
+        );
+    }
+    // Sergeant (11/7) dies to 20/50, granting +13 Health to the 5/5 ally -> 5/18.
+    assert_eq!(boards_sgt[0].slots[0].health, 18);
+
+    // 3. Timewarped Greenskeeper triggers right-most Battlecry and right-most Deathrattle on Rally.
+    let greenskeeper = Minion {
+        attack: 5,
+        health: 20,
+        tier: 5,
+        rally: crate::rules::rally("BG34_Giant_041"),
+        ..Default::default()
+    };
+    let bc_unit = Minion {
+        attack: 2,
+        health: 2,
+        tier: 3,
+        has_battlecry: true,
+        battlecry_effect: crate::rules::battlecry_effect("BG33_701"), // +2/+2 to other minions
+        ..Default::default()
+    };
+    let dr_unit = Minion {
+        attack: 2,
+        health: 2,
+        tier: 3,
+        deathrattle: crate::rules::deathrattle("BG33_701"), // +2/+2 to other minions
+        ..Default::default()
+    };
+    let scenario_gk = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![greenskeeper, bc_unit, dr_unit],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 1,
+                health: 50,
+                tier: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_gk = Combat::from_scenario(&scenario_gk).unwrap();
+    let mut boards_gk = compiled_gk.boards;
+    {
+        let (left, right) = boards_gk.split_at_mut(1);
+        attack(
+            &mut left[0],
+            &mut right[0],
+            0,
+            0,
+            compiled_gk.pools(),
+            &mut random,
+            &mut issued,
+        );
+    }
+    // Greenskeeper got +2/+2 from BC and +2/+2 from DR -> 9/24, minus 1 dmg from 1/50 -> 9/23.
+    assert_eq!(boards_gk[0].slots[0].attack, 9);
+    assert_eq!(boards_gk[0].slots[0].health, 23);
+
+    // 4. Ride-or-Die (+1 Attack to other Undead while alive; drops on death, reapplies on Reborn)
+    //    + Arms Dealer (+1 Attack to summoned Undead).
+    let ride_or_die = Minion {
+        attack: 2,
+        health: 1,
+        tier: 2,
+        tribes: vec![Tribe::Undead],
+        keywords: vec![Keyword::Reborn],
+        reborn_attack: Some(2),
+        other_tribe_attack_aura: crate::rules::other_tribe_attack_aura("BG33_115"),
+        ..Default::default()
+    };
+    let arms_dealer = Minion {
+        attack: 2,
+        health: 20,
+        tier: 1,
+        tribes: vec![Tribe::Undead],
+        on_summon: crate::rules::on_summon("BG26_RLK_824", None),
+        ..Default::default()
+    };
+    let scenario_undead = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 3,
+            hero_health: 30,
+            minions: vec![ride_or_die, arms_dealer],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            minions: vec![Minion {
+                attack: 5,
+                health: 50,
+                tier: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_u = Combat::from_scenario(&scenario_undead).unwrap();
+    let mut boards_u = compiled_u.boards;
+    {
+        let (left, right) = boards_u.split_at_mut(1);
+        attack(
+            &mut left[0],
+            &mut right[0],
+            0,
+            0,
+            compiled_u.pools(),
+            &mut random,
+            &mut issued,
+        );
+    }
+    // Ride-or-Die (2/1) dies -> Arms Dealer loses 1 aura atk (2->1) -> Ride-or-Die Reborns (2/1)
+    // -> Arms Dealer gives Reborn Undead +1 atk (3/1) AND Ride-or-Die reapplies +1 aura to Arms Dealer (1->2).
+    assert_eq!(boards_u[0].slots[0].attack, 3);
+    assert_eq!(boards_u[0].slots[0].health, 1);
+    assert_eq!(boards_u[0].slots[1].attack, 2);
+}

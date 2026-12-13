@@ -3654,3 +3654,424 @@ fn rapid_reanimation_stored_minion_in_other_is_queued_and_not_flagged_as_active_
         est.unsupported_effects
     );
 }
+
+#[test]
+fn observed_season_15_partials_all_clear_with_zero_unsupported_effects() {
+    let mk_card = |id: &str,
+                   dbf_id: u32,
+                   name: &str,
+                   tier: u8,
+                   atk: i32,
+                   hp: i32,
+                   races: Vec<&str>,
+                   mechanics: Vec<&str>| Card {
+        id: id.into(),
+        dbf_id,
+        name: name.into(),
+        kind: "MINION".into(),
+        tier: Some(tier),
+        attack: Some(atk),
+        health: Some(hp),
+        cost: None,
+        pool_minion: false,
+        pool_spell: false,
+        duos_exclusive: false,
+        buddy: false,
+        hero_dbf_id: None,
+        normal_dbf_id: None,
+        golden_dbf_id: None,
+        races: races.into_iter().map(str::to_owned).collect(),
+        mechanics: mechanics.into_iter().map(str::to_owned).collect(),
+    };
+    let mut cards = vec![
+        mk_card(
+            "BG34_Giant_609",
+            128001,
+            "Timewarped Ghoul-acabra",
+            5,
+            6,
+            14,
+            vec!["UNDEAD", "BEAST"],
+            vec!["BACON_TIMEWARPED", "TRIGGER_VISUAL"],
+        ),
+        mk_card(
+            "BG37_Giant_820",
+            136011,
+            "Timewarped Sergeant",
+            5,
+            8,
+            5,
+            vec!["UNDEAD"],
+            vec!["BACON_TIMEWARPED", "DEATHRATTLE", "TRIGGER_VISUAL"],
+        ),
+        mk_card(
+            "BG34_Giant_041",
+            127501,
+            "Timewarped Greenskeeper",
+            5,
+            6,
+            6,
+            vec![],
+            vec!["BACON_RALLY", "BACON_TIMEWARPED"],
+        ),
+        mk_card(
+            "BG33_115",
+            122485,
+            "Ride-or-Die",
+            2,
+            2,
+            1,
+            vec!["UNDEAD"],
+            vec!["AURA", "REBORN"],
+        ),
+        mk_card(
+            "BG26_RLK_824",
+            99118,
+            "Arms Dealer",
+            1,
+            2,
+            2,
+            vec!["UNDEAD"],
+            vec!["TRIGGER_VISUAL"],
+        ),
+        mk_card(
+            "BG37_Giant_521",
+            135921,
+            "Timewarped Soldier",
+            5,
+            5,
+            7,
+            vec![],
+            vec!["BACON_TIMEWARPED", "TRIGGER_VISUAL"],
+        ),
+        mk_card(
+            "BG34_Giant_074t_G",
+            128116,
+            "Timewarped Nellie's Ship",
+            3,
+            16,
+            8,
+            vec!["BEAST"],
+            vec!["BACON_TIMEWARPED", "TRIGGER_VISUAL"],
+        ),
+        mk_card(
+            "BG37_321",
+            136106,
+            "Cunning Chameleon",
+            4,
+            5,
+            3,
+            vec!["BEAST"],
+            vec![],
+        ),
+        mk_card(
+            "BG34_856",
+            126500,
+            "Waveling",
+            4,
+            3,
+            1,
+            vec!["ELEMENTAL"],
+            vec!["DEATHRATTLE"],
+        ),
+        mk_card(
+            "BG35_881",
+            130294,
+            "Leyline Surfacer",
+            4,
+            4,
+            6,
+            vec!["ELEMENTAL"],
+            vec!["BATTLECRY", "DEATHRATTLE"],
+        ),
+        mk_card(
+            "BG37_Giant_825",
+            136016,
+            "Timewarped Graverobber",
+            3,
+            4,
+            6,
+            vec![],
+            vec!["BACON_TIMEWARPED"],
+        ),
+        mk_card(
+            "BG28_300",
+            104551,
+            "Harmless Bonehead",
+            1,
+            1,
+            1,
+            vec!["UNDEAD"],
+            vec!["DEATHRATTLE"],
+        ),
+    ];
+    cards.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let cunning_waveling = bg_state_engine::EntityState {
+        entity_id: 901,
+        card_id: Some("BG37_321e".into()),
+        tags: [("TAG_SCRIPT_DATA_NUM_2".into(), "126500".into())].into(),
+        ..Default::default()
+    };
+    let cunning_leyline = bg_state_engine::EntityState {
+        entity_id: 902,
+        card_id: Some("BG37_321e".into()),
+        tags: [("TAG_SCRIPT_DATA_NUM_2".into(), "130294".into())].into(),
+        ..Default::default()
+    };
+    let fading_reflection = bg_state_engine::EntityState {
+        entity_id: 903,
+        card_id: Some("BG37_Giant_825e".into()),
+        tags: [("TAG_SCRIPT_DATA_NUM_1".into(), "3727".into())].into(),
+        ..Default::default()
+    };
+
+    let friendly_board = vec![
+        bg_state_engine::Minion {
+            entity_id: 1,
+            card_id: Some("BG34_Giant_609".into()),
+            position: 1,
+            attack: Some(6),
+            health: Some(14),
+            keywords: vec![],
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: vec![],
+        },
+        bg_state_engine::Minion {
+            entity_id: 2,
+            card_id: Some("BG37_Giant_820".into()),
+            position: 2,
+            attack: Some(20),
+            health: Some(10),
+            keywords: vec!["DEATHRATTLE".into()],
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: vec![],
+        },
+        bg_state_engine::Minion {
+            entity_id: 3,
+            card_id: Some("BG34_Giant_041".into()),
+            position: 3,
+            attack: Some(6),
+            health: Some(6),
+            keywords: vec!["BACON_RALLY".into()],
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: vec![],
+        },
+        bg_state_engine::Minion {
+            entity_id: 4,
+            card_id: Some("BG33_115".into()),
+            position: 4,
+            attack: Some(2),
+            health: Some(1),
+            keywords: vec!["AURA".into(), "REBORN".into()],
+            golden: Some(false),
+            tavern_tier: Some(2),
+            enchantments: vec![],
+        },
+        bg_state_engine::Minion {
+            entity_id: 5,
+            card_id: Some("BG26_RLK_824".into()),
+            position: 5,
+            attack: Some(2),
+            health: Some(2),
+            keywords: vec![],
+            golden: Some(false),
+            tavern_tier: Some(1),
+            enchantments: vec![],
+        },
+        bg_state_engine::Minion {
+            entity_id: 6,
+            card_id: Some("BG37_Giant_521".into()),
+            position: 6,
+            attack: Some(5),
+            health: Some(7),
+            keywords: vec![],
+            golden: Some(false),
+            tavern_tier: Some(5),
+            enchantments: vec![],
+        },
+        bg_state_engine::Minion {
+            entity_id: 7,
+            card_id: Some("BG34_Giant_074t_G".into()),
+            position: 7,
+            attack: Some(16),
+            health: Some(8),
+            keywords: vec!["DEATHRATTLE".into()],
+            golden: Some(true),
+            tavern_tier: Some(3),
+            enchantments: vec![],
+        },
+    ];
+    let opposing_board = vec![
+        bg_state_engine::Minion {
+            entity_id: 11,
+            card_id: Some("BG37_321".into()),
+            position: 1,
+            attack: Some(10),
+            health: Some(5),
+            keywords: vec!["DEATHRATTLE".into()],
+            golden: Some(false),
+            tavern_tier: Some(4),
+            enchantments: vec![cunning_waveling.clone(), cunning_leyline.clone()],
+        },
+        bg_state_engine::Minion {
+            entity_id: 12,
+            card_id: Some("BG37_Giant_825".into()),
+            position: 2,
+            attack: Some(4),
+            health: Some(6),
+            keywords: vec!["DEATHRATTLE".into()],
+            golden: Some(false),
+            tavern_tier: Some(3),
+            enchantments: vec![fading_reflection.clone()],
+        },
+    ];
+    let snap = bg_state_engine::CombatSnapshot {
+        friendly: bg_state_engine::SideSnapshot {
+            seat: 1,
+            minions: vec![
+                bg_state_engine::EntityState {
+                    entity_id: 1,
+                    card_id: Some("BG34_Giant_609".into()),
+                    tags: [
+                        ("TAG_SCRIPT_DATA_NUM_1".into(), "4".into()),
+                        ("TAG_SCRIPT_DATA_NUM_2".into(), "3".into()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 2,
+                    card_id: Some("BG37_Giant_820".into()),
+                    tags: [("TAG_SCRIPT_DATA_NUM_1".into(), "51".into())].into(),
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 3,
+                    card_id: Some("BG34_Giant_041".into()),
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 4,
+                    card_id: Some("BG33_115".into()),
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 5,
+                    card_id: Some("BG26_RLK_824".into()),
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 6,
+                    card_id: Some("BG37_Giant_521".into()),
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 7,
+                    card_id: Some("BG34_Giant_074t_G".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opposing: bg_state_engine::SideSnapshot {
+            seat: 2,
+            minions: vec![
+                bg_state_engine::EntityState {
+                    entity_id: 11,
+                    card_id: Some("BG37_321".into()),
+                    enchantments: vec![cunning_waveling, cunning_leyline],
+                    ..Default::default()
+                },
+                bg_state_engine::EntityState {
+                    entity_id: 12,
+                    card_id: Some("BG37_Giant_825".into()),
+                    tags: [("BACON_EVOLUTION_CARD_ID".into(), "104551".into())].into(),
+                    enchantments: vec![fading_reflection],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let combat = Combat {
+        round: 8,
+        clock: String::new(),
+        expected_opponent_seat: Some(2),
+        observed_opponent_seat: Some(2),
+        observed_opponent_hero: None,
+        observed_ghost: Some(false),
+        friendly: friendly_board,
+        opposing: opposing_board,
+        setup: bg_state_engine::CombatSetup {
+            first_attacker: Some(CombatSide::Friendly),
+            friendly: bg_state_engine::Fighter {
+                tavern_tier: Some(5),
+                effective_health: Some(30),
+                ..Default::default()
+            },
+            opposing: bg_state_engine::Fighter {
+                tavern_tier: Some(5),
+                effective_health: Some(30),
+                ..Default::default()
+            },
+            damage_cap: Some(bg_state_engine::DamageCap::Capped(15)),
+            ..Default::default()
+        },
+        observed_damage: None,
+        combat_resolved: false,
+        lookahead_revision: 0,
+        estimated_combat_secs: None,
+        snapshot: Some(std::sync::Arc::new(snap)),
+        start: None,
+    };
+
+    let scenario = scenario_from_combat(&combat, &cards, StartMode::FirstAttackSnapshot).unwrap();
+    assert_eq!(
+        scenario.friendly.minions[0].deathrattle_warband_scaling,
+        Some((4, 3))
+    );
+    assert_eq!(
+        scenario.friendly.minions[1]
+            .deathrattle
+            .as_ref()
+            .and_then(|d| d.friendly_effect),
+        Some(crate::FriendlyDeathrattle::BuffOtherMinions {
+            attack: 0,
+            health: 51
+        })
+    );
+    assert_eq!(
+        scenario.friendly.minions[3].other_tribe_attack_aura,
+        Some((crate::Tribe::Undead, 1))
+    );
+    assert_eq!(scenario.opponent.minions[0].extra_deathrattles.len(), 2);
+    assert_eq!(scenario.opponent.minions[1].extra_deathrattles.len(), 1);
+    assert_eq!(scenario.opponent.minions[1].extra_deathrattles[0].count, 1);
+    assert!(
+        scenario.opponent.minions[1].extra_deathrattles[0]
+            .summoned_deathrattle
+            .is_some(),
+        "Fading Reflection should carry the destroyed minion's Deathrattle (Harmless Bonehead)"
+    );
+
+    let est = super::estimate(
+        &combat,
+        &cards,
+        Settings {
+            iterations: 32,
+            seed: 42,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        est.unsupported_effects.is_empty(),
+        "expected zero unsupported effects across all fixed observed partials, got: {:?}",
+        est.unsupported_effects
+    );
+}

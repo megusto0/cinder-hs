@@ -619,6 +619,10 @@ pub struct Minion {
     #[serde(default)]
     pub deathrattle_scaling: Option<(u16, u16)>,
     #[serde(default)]
+    pub deathrattle_warband_scaling: Option<(u16, u16)>,
+    #[serde(default)]
+    pub other_tribe_attack_aura: Option<(Tribe, u16)>,
+    #[serde(default)]
     pub excess_damage_cleave: u8,
     #[serde(default)]
     pub shield_at_6_attack: bool,
@@ -1017,6 +1021,10 @@ pub enum OnAllyStatGainEffect {
     },
     /// Sinestra: whenever a friendly minion gains Attack in combat, give it +health.
     BuffAttackerHealthOnAttackGain {
+        health: u16,
+    },
+    /// Timewarped Sergeant: after this gains Attack, permanently improve its Deathrattle Health buff by +health.
+    ImproveSelfDrHealth {
         health: u16,
     },
     /// Tentacle of C'Thun: after a different friendly minion gains stats, gain +attack/+health.
@@ -1501,6 +1509,10 @@ pub enum RallyEffect {
     },
     /// Monstrous Macaw: trigger left-most friendly Deathrattle (and left-most Battlecry with Macaw Portrait).
     TriggerLeftmostDeathrattle {
+        repeats: NonZeroU8,
+    },
+    /// Timewarped Greenskeeper: trigger right-most friendly Battlecry and Deathrattle.
+    TriggerRightmostBattlecryAndDeathrattle {
         repeats: NonZeroU8,
     },
     /// Roadboar / Bigwig Bandit / Consanguinity: add `count` non-minion cards to hand.
