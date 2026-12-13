@@ -2516,6 +2516,75 @@ BLOCK_END";
     }
 
     #[test]
+    fn wax_warband_scales_from_script_data_num_3_and_defaults_to_one() {
+        let cards = demo_cards();
+
+        let mut scaled_fight = known_demo_fight();
+        if let Some(snap) = scaled_fight.snapshot.as_mut() {
+            let s = Arc::make_mut(snap);
+            s.opposing.hero_powers.push(entity_with_tags(
+                1171,
+                "TB_BaconShop_HP_037a",
+                &[
+                    ("TAG_SCRIPT_DATA_NUM_1", "7"),
+                    ("TAG_SCRIPT_DATA_NUM_2", "0"),
+                    ("TAG_SCRIPT_DATA_NUM_3", "2"),
+                ],
+            ));
+        }
+        let scaled =
+            scenario_from_combat(&scaled_fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(
+            scaled
+                .opponent
+                .effects
+                .start_effects
+                .iter()
+                .flatten()
+                .any(|effect| {
+                    *effect
+                        == crate::SideStartEffect::WaxWarband {
+                            attack: 2,
+                            health: 2,
+                        }
+                }),
+            "expected upgraded Wax Warband to read TAG_SCRIPT_DATA_NUM_3=2, got: {:?}",
+            scaled.opponent.effects.start_effects
+        );
+
+        let mut base_fight = known_demo_fight();
+        if let Some(snap) = base_fight.snapshot.as_mut() {
+            let s = Arc::make_mut(snap);
+            s.opposing.hero_powers.push(entity_with_tags(
+                1171,
+                "TB_BaconShop_HP_037a",
+                &[
+                    ("TAG_SCRIPT_DATA_NUM_1", "10"),
+                    ("TAG_SCRIPT_DATA_NUM_3", "0"),
+                ],
+            ));
+        }
+        let base =
+            scenario_from_combat(&base_fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(
+            base.opponent
+                .effects
+                .start_effects
+                .iter()
+                .flatten()
+                .any(|effect| {
+                    *effect
+                        == crate::SideStartEffect::WaxWarband {
+                            attack: 1,
+                            health: 1,
+                        }
+                }),
+            "expected un-upgraded Wax Warband to default to +1/+1, got: {:?}",
+            base.opponent.effects.start_effects
+        );
+    }
+
+    #[test]
     fn putricide_creation_icc_828e_clears_for_keyword_stitch_and_warns_for_combat_stitch() {
         let mut cards = demo_cards();
         let mk_card =

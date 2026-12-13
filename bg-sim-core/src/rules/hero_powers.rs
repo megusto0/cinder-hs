@@ -191,10 +191,17 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
                 }
             }
             SWATTING_INSECTS => effects.push_start_effect(SideStartEffect::SwattingInsects),
-            WAX_WARBAND => effects.push_start_effect(SideStartEffect::WaxWarband {
-                attack: 1,
-                health: 1,
-            }),
+            WAX_WARBAND => {
+                let stat = power
+                    .script_num(3)
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|&n| n >= 1)
+                    .unwrap_or(1);
+                effects.push_start_effect(SideStartEffect::WaxWarband {
+                    attack: stat,
+                    health: stat,
+                });
+            }
             BROODMOTHER => {
                 let stat = power
                     .script_num(1)
