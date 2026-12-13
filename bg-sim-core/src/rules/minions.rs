@@ -90,6 +90,7 @@ pub(crate) fn start_of_combat_rule(card_id: &str) -> Option<StartOfCombatRule> {
             kind: GrantedDeathrattleKind::SummonScallywag { golden },
         },
         "BG34_Giant_029" => StartOfCombatRule::BuffSelfAndNeighborsByTier { multiplier: mult },
+        "BG34_Giant_042" => StartOfCombatRule::TransformIntoLeftMinion { golden },
         "BG34_Giant_370" => StartOfCombatRule::TriggerAllFriendlyDeathrattles { repeats: mult },
         "BG34_Giant_580" => {
             StartOfCombatRule::DamageHighestHealthEnemyByAttack { multiplier: mult }

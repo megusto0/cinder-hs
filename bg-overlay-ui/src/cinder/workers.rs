@@ -1304,12 +1304,12 @@ pub fn spawn_post_match_worker(
                 .into_iter()
                 .map(|row| (row.round, row))
                 .collect();
-            let existing_audit_rounds: HashSet<u32> = store
+            let existing_audits: HashMap<u32, RoundOrderAuditRow> = store
                 .as_ref()
                 .and_then(|db| db.load_round_order_audits(job.db_match_id).ok())
                 .unwrap_or_default()
                 .into_iter()
-                .map(|row| row.round)
+                .map(|row| (row.round, row))
                 .collect();
             let combats = store
                 .as_ref()
@@ -1373,7 +1373,12 @@ pub fn spawn_post_match_worker(
                 }
 
                 // Step B: Order LUL compact positioning audit.
-                if existing_audit_rounds.contains(&combat.round)
+                let audit_stale = existing_audits.get(&combat.round).is_some_and(|a| {
+                    odds_by_round
+                        .get(&combat.round)
+                        .is_some_and(|r| (a.played_win_pct - r.win_pct).abs() > 10.0)
+                });
+                if (existing_audits.contains_key(&combat.round) && !audit_stale)
                     || combat.friendly.len() <= 1
                     || odds_by_round
                         .get(&combat.round)
@@ -1382,7 +1387,15 @@ pub fn spawn_post_match_worker(
                     continue;
                 }
 
-                let (scenario, used_mode) = if combat.start.is_some() {
+                // Match the exact StartMode used by Step A / Match Overview: when PreCombat has
+                // unmodeled Start-of-Combat effects (e.g., partial opening-only), audit the
+                // FirstAttackSnapshot board so `Best order +X%` stays 1:1 with the displayed odds.
+                let prefer_pre_combat = combat.start.is_some()
+                    && odds_by_round
+                        .get(&combat.round)
+                        .is_none_or(|r| r.pre_combat)
+                    && !observed::is_partial_opening_only(&combat, &cards);
+                let (scenario, used_mode) = if prefer_pre_combat {
                     if let Ok(scen) =
                         observed::scenario_from_combat(&combat, &cards, StartMode::PreCombat)
                     {
@@ -1400,6 +1413,11 @@ pub fn spawn_post_match_worker(
                     observed::scenario_from_combat(&combat, &cards, StartMode::FirstAttackSnapshot)
                 {
                     (scen, StartMode::FirstAttackSnapshot)
+                } else if combat.start.is_some()
+                    && let Ok(scen) =
+                        observed::scenario_from_combat(&combat, &cards, StartMode::PreCombat)
+                {
+                    (scen, StartMode::PreCombat)
                 } else {
                     continue;
                 };

@@ -7929,6 +7929,20 @@ fn execute_unit_soc_rule(
         StartOfCombatRule::TransformIntoTeammateHighestHealth { golden } => {
             transform_into_teammate_best(friendly, index, golden, false, pools, random);
         }
+        StartOfCombatRule::TransformIntoLeftMinion { golden } => {
+            if index > 0 && !friendly.slots[index - 1].is_dead() {
+                let mut copy = friendly.slots[index - 1];
+                copy.serial = friendly.slots[index].serial;
+                copy.killed_by = 0;
+                copy.deaths_since_avenge = 0;
+                copy.pending_attacks = 0;
+                friendly.slots[index] = copy;
+                friendly.recompute_hooks(pools.templates);
+                if golden {
+                    friendly.make_golden(index, pools);
+                }
+            }
+        }
         StartOfCombatRule::GrantDeathrattle {
             tribe,
             other_only,

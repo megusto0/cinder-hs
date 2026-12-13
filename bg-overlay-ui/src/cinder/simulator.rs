@@ -1459,6 +1459,10 @@ impl SimulatorView {
             && let Some(audit) = self.loaded_audit.clone()
             && audit.best_order != audit.played_order
             && audit.best_order.len() == self.friendly.len()
+            && self
+                .summary
+                .as_ref()
+                .is_none_or(|s| (audit.played_win_pct - s.win_pct).abs() <= 10.0)
         {
             let best_order: Vec<usize> = audit.best_order.iter().map(|&i| i as usize).collect();
             let current_ids: Vec<u64> = self.friendly.iter().map(|m| m.id).collect();
@@ -11341,6 +11345,7 @@ mod tests {
         let (sim_tx, _sim_rx) = channel();
         let mut sim = SimulatorView::default();
         let mut req = make_beetle_round_request();
+        req.round.predicted_win_pct = Some(40.0);
         req.order_audit = Some(RoundOrderAuditRow {
             round: 15,
             played_order: vec![0, 1],
@@ -11427,6 +11432,7 @@ mod tests {
         let sim_gen = AtomicU64::new(1);
         let mut sim = SimulatorView::default();
         let mut req = make_beetle_round_request();
+        req.round.predicted_win_pct = Some(40.0);
         req.order_audit = Some(RoundOrderAuditRow {
             round: 15,
             played_order: vec![0, 1],

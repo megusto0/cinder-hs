@@ -8711,3 +8711,124 @@ fn patch_37_2_2_combat_balance_rules() {
     );
     assert_eq!((fab.slots[0].attack, fab.slots[0].health), (29, 33));
 }
+
+#[test]
+fn timewarped_chameleon_transforms_into_left_minion_normal_and_golden() {
+    let mut random = test_random();
+    let mut issued = 0;
+
+    // 1. Normal Timewarped Chameleon at slot 1 copies buffed Cleave+Taunt Blade Collector at slot 0.
+    let cleave = Minion {
+        attack: 293,
+        health: 320,
+        tier: 4,
+        tribes: vec![Tribe::Pirate],
+        keywords: vec![Keyword::Taunt, Keyword::Cleave],
+        base_attack: Some(3),
+        base_health: Some(2),
+        golden_upgrade: Some(Box::new(Minion {
+            attack: 6,
+            health: 4,
+            tier: 4,
+            golden: true,
+            tribes: vec![Tribe::Pirate],
+            keywords: vec![Keyword::Cleave],
+            base_attack: Some(6),
+            base_health: Some(4),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let chameleon = Minion {
+        attack: 56,
+        health: 61,
+        tier: 5,
+        start_of_combat_rule: crate::rules::start_of_combat_rule("BG34_Giant_042"),
+        ..Default::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 6,
+            hero_health: 30,
+            minions: vec![cleave.clone(), chameleon.clone()],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 1,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut boards = compiled.boards;
+    start_of_combat(&mut boards, 0, compiled.pools(), &mut random, &mut issued);
+    assert_eq!(
+        (boards[0].slots[1].attack, boards[0].slots[1].health),
+        (293, 320)
+    );
+    assert!(boards[0].slots[1].has(Keyword::Cleave, compiled.pools().templates));
+    assert!(boards[0].slots[1].has(Keyword::Taunt, compiled.pools().templates));
+    assert!(!boards[0].slots[1].bit(ubits::GOLDEN));
+
+    // 2. Golden Timewarped Chameleon transforms into a Golden copy of slot 0 (base +3/+2 extra + Golden flag).
+    let golden_chameleon = Minion {
+        attack: 12,
+        health: 30,
+        tier: 5,
+        golden: true,
+        start_of_combat_rule: crate::rules::start_of_combat_rule("BG34_Giant_042_G"),
+        ..Default::default()
+    };
+    let g_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 6,
+            hero_health: 30,
+            minions: vec![cleave, golden_chameleon],
+            ..Default::default()
+        },
+        opponent: scenario.opponent.clone(),
+        damage_cap: None,
+    };
+    let compiled_g = Combat::from_scenario(&g_scenario).unwrap();
+    let mut boards_g = compiled_g.boards;
+    start_of_combat(
+        &mut boards_g,
+        0,
+        compiled_g.pools(),
+        &mut random,
+        &mut issued,
+    );
+    assert!(boards_g[0].slots[1].bit(ubits::GOLDEN));
+    assert_eq!(
+        (boards_g[0].slots[1].attack, boards_g[0].slots[1].health),
+        (296, 322)
+    );
+    assert!(boards_g[0].slots[1].has(Keyword::Cleave, compiled_g.pools().templates));
+    assert!(boards_g[0].slots[1].has(Keyword::Taunt, compiled_g.pools().templates));
+
+    // 3. Chameleon at slot 0 has no left neighbor and stays unchanged.
+    let slot0_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 6,
+            hero_health: 30,
+            minions: vec![chameleon],
+            ..Default::default()
+        },
+        opponent: scenario.opponent,
+        damage_cap: None,
+    };
+    let compiled_0 = Combat::from_scenario(&slot0_scenario).unwrap();
+    let mut boards_0 = compiled_0.boards;
+    start_of_combat(
+        &mut boards_0,
+        0,
+        compiled_0.pools(),
+        &mut random,
+        &mut issued,
+    );
+    assert_eq!(
+        (boards_0[0].slots[0].attack, boards_0[0].slots[0].health),
+        (56, 61)
+    );
+}

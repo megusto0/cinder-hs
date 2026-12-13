@@ -4363,6 +4363,13 @@ fn classify_round_order_audit(round: &RoundEntry) -> AuditOrderVerdict {
     }
 
     if let Some(a) = round.order_audit.as_ref() {
+        // Reject stale audits computed under a different snapshot mode or sim rule version
+        // (e.g., PreCombat before an unmodeled Start-of-Combat card vs FirstAttack displayed odds).
+        if let Some(pred_win) = round.predicted_win_pct
+            && (a.played_win_pct - pred_win).abs() > 10.0
+        {
+            return AuditOrderVerdict::NeedsManualCheck;
+        }
         let ru = current_lang() == Language::Ru;
         let d_win = a.best_win_pct - a.played_win_pct;
         let d_dmg = a.best_avg_dmg_taken - a.played_avg_dmg_taken;
@@ -5247,6 +5254,7 @@ mod tests {
         ));
 
         let mut audited_win = audited_same.clone();
+        audited_win.predicted_win_pct = Some(40.0);
         audited_win.order_audit = Some(RoundOrderAuditRow {
             round: 8,
             played_order: vec![0, 1],
@@ -5264,6 +5272,29 @@ mod tests {
             super::classify_round_order_audit(&audited_win),
             super::AuditOrderVerdict::BetterAvailable { ref button_label, .. } if button_label == "Best order +12%"
         ));
+
+        // Stale audit whose baseline disagrees with displayed predicted_win_pct by >10pp must
+        // fall back to NeedsManualCheck instead of showing a misleading "+28%" badge.
+        let mut mismatched_audit = mk_round(11, Some(69.6), Some(22.1), Some(8.4), Some(-11));
+        mismatched_audit.friendly_board = audited_same.friendly_board.clone();
+        mismatched_audit.opponent_board = audited_same.opponent_board.clone();
+        mismatched_audit.order_audit = Some(RoundOrderAuditRow {
+            round: 11,
+            played_order: vec![0, 1],
+            best_order: vec![1, 0],
+            played_win_pct: 7.2,
+            best_win_pct: 34.85,
+            played_death_pct: 76.5,
+            best_death_pct: 59.0,
+            played_avg_dmg_taken: 9.8,
+            best_avg_dmg_taken: 9.7,
+            played_rank: 2,
+            unique_perms: 2,
+        });
+        assert_eq!(
+            super::classify_round_order_audit(&mismatched_audit),
+            super::AuditOrderVerdict::NeedsManualCheck
+        );
 
         let mut guaranteed_win = mk_round(4, Some(100.0), Some(0.0), Some(0.0), Some(8));
         guaranteed_win.friendly_board = audited_same.friendly_board.clone();

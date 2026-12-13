@@ -1186,6 +1186,10 @@ pub enum StartOfCombatRule {
     TransformIntoTeammateHighestHealth {
         golden: bool,
     },
+    /// Timewarped Chameleon: transform into a copy (or Golden copy) of the minion to the left.
+    TransformIntoLeftMinion {
+        golden: bool,
+    },
     GrantDeathrattle {
         tribe: Option<Tribe>,
         other_only: bool,
