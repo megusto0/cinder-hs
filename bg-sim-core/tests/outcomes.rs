@@ -117,3 +117,68 @@ fn results_and_histogram_are_reproducible_without_a_time_budget() {
     assert_eq!((first.wins, first.losses), (second.wins, second.losses));
     assert!(first.wins > 0 && first.losses > 0);
 }
+
+fn scout_match() -> Scenario {
+    let mut scene: Scenario = serde_json::from_value(json!({
+        "friendly": { "tavern_tier": 2, "hero_health": 30, "minions": [],
+            "hand": [{"attack": 3, "health": 3, "tier": 1}] },
+        "opponent": { "tavern_tier": 2, "hero_health": 30,
+            "minions": [{"attack": 2, "health": 2, "tier": 1}] }
+    }))
+    .unwrap();
+    scene.friendly.hand[0].in_hand_soc = Some(bg_sim_core::InHandStartOfCombat::SummonCopy {
+        double_stats: false,
+    });
+    scene
+}
+
+#[test]
+fn flighty_scout_must_resolve_before_empty_board_outcomes_on_either_side() {
+    for season in [false, true] {
+        let mut scene = scout_match();
+        scene.friendly.effects.season_15 = season;
+        scene.opponent.effects.season_15 = season;
+        let run = |s: &Scenario| simulate(s, Settings::default()).unwrap().damage.mean;
+        assert_eq!(run(&scene), Some(3.0));
+        std::mem::swap(&mut scene.friendly, &mut scene.opponent);
+        assert_eq!(run(&scene), Some(-3.0));
+        scene.friendly.minions.clear();
+        assert_eq!(run(&scene), Some(-3.0));
+        scene.friendly.hand = scene.opponent.hand.clone();
+        assert_eq!(run(&scene), Some(0.0));
+        scene.friendly.hand[0].in_hand_soc = None;
+        assert_eq!(run(&scene), Some(-3.0));
+    }
+}
+
+#[test]
+fn golden_flighty_scout_doubles_once_and_first_attack_never_replays_hand() {
+    use bg_sim_core::{StartMode, simulate_with_mode};
+    let mut scene = scout_match();
+    let scout = &mut scene.friendly.hand[0];
+    scout.attack = 6;
+    scout.health = 6;
+    scout.in_hand_soc = Some(bg_sim_core::InHandStartOfCombat::SummonCopy { double_stats: true });
+    scene.opponent.minions[0].attack = 11;
+    scene.opponent.minions[0].health = 12;
+    let run = |s: &Scenario, mode| {
+        simulate_with_mode(s, Settings::default(), mode)
+            .unwrap()
+            .damage
+            .mean
+    };
+    assert_eq!(run(&scene, StartMode::PreCombat), Some(3.0));
+    assert_eq!(run(&scene, StartMode::FirstAttackSnapshot), Some(-3.0));
+    let mut summoned = scene.friendly.hand[0].clone();
+    summoned.attack = 12;
+    summoned.health = 12;
+    scene.friendly.minions.push(summoned);
+    assert_eq!(run(&scene, StartMode::FirstAttackSnapshot), Some(3.0));
+    scene.opponent.minions.clear();
+    assert_eq!(run(&scene, StartMode::PreCombat), Some(4.0));
+    scene
+        .friendly
+        .minions
+        .resize(7, scene.friendly.minions[0].clone());
+    assert_eq!(run(&scene, StartMode::PreCombat), Some(9.0));
+}

@@ -838,8 +838,10 @@ fn collect_coverage_warnings(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_side_snapshot_common(
     state: &SideSnapshot,
+    bg_turn: Option<i64>,
     cards: &[Card],
     side: CombatSide,
     side_fighter: Fighter,
@@ -872,7 +874,7 @@ fn apply_side_snapshot_common(
                 continue;
             };
             if matches!(card_id, "BG22_HERO_002p" | "BG22_HERO_003p")
-                && crate::rules::hero_powers::unlock_ready(power)
+                && crate::rules::hero_powers::unlock_ready(power, bg_turn)
                 && state
                     .minions
                     .iter()
@@ -1575,6 +1577,7 @@ fn build_snapshot_scenario_impl(
             };
             apply_side_snapshot_common(
                 state,
+                crate::rules::hero_powers::snapshot_bg_turn(snapshot),
                 cards,
                 side,
                 side_fighter,
@@ -1983,6 +1986,7 @@ fn build_start_scenario_impl(
         ] {
             apply_side_snapshot_common(
                 state,
+                crate::rules::hero_powers::snapshot_bg_turn(snapshot),
                 cards,
                 side,
                 side_fighter,

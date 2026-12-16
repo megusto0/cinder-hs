@@ -812,6 +812,13 @@ pub enum InHandStartOfCombat {
     SummonCopy { double_stats: bool },
 }
 
+impl InHandStartOfCombat {
+    /// Opening rule for a known card still held when combat begins.
+    pub fn for_card(card_id: &str) -> Option<Self> {
+        rules::in_hand_soc(card_id)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OnRebornEffect {

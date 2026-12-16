@@ -7052,20 +7052,21 @@ fn execute_brukan_element(
             }
         }
         BrukanElement::Lightning => {
-            for _ in 0..5 {
-                let mut candidates = [0_usize; MAX_BOARD_SIZE];
-                let mut count = 0;
-                for (idx, enemy) in opposing.slots[..opposing.len()].iter().enumerate() {
-                    if !enemy.is_dead() {
-                        candidates[count] = idx;
-                        count += 1;
-                    }
+            // "Start of Combat: Deal 1 damage to 5 random enemy minions."
+            // Distinct random targets (sampling without replacement, like Earth Invocation).
+            let mut candidates = [0_usize; MAX_BOARD_SIZE];
+            let mut count = 0;
+            for (idx, enemy) in opposing.slots[..opposing.len()].iter().enumerate() {
+                if !enemy.is_dead() {
+                    candidates[count] = idx;
+                    count += 1;
                 }
-                if count == 0 {
-                    break;
-                }
-                let target = candidates[usize::from(random.choose(count as u8))];
-                opposing.receive_effect_damage(target, 1, source_serial, pools);
+            }
+            let picks = count.min(5);
+            for pick in 0..picks {
+                let choice = pick + usize::from(random.choose((count - pick) as u8));
+                candidates.swap(pick, choice);
+                opposing.receive_effect_damage(candidates[pick], 1, source_serial, pools);
             }
         }
     }
@@ -8433,7 +8434,7 @@ fn fight_impl<const TRACE: bool>(
             && board.resummon_len == 0
             && board.space_queue_len == 0
             && (board.start_mode_is_snapshot || se.start_effects_len == 0)
-    }) && let Some(result) = outcome(boards)
+    }) && let Some(result) = opening_outcome(boards, pools.templates)
     {
         if let Some(slot) = friendly_first.as_deref_mut() {
             *slot = boards[0].len >= boards[1].len;
@@ -8598,7 +8599,7 @@ fn fight_impl<const TRACE: bool>(
                                     random,
                                     trace.as_mut().map(FightObserver::reborrow),
                                 )?;
-                                if let Some(result) = outcome(boards) {
+                                if let Some(result) = opening_outcome(boards, pools.templates) {
                                     return Some(result);
                                 }
                             }
@@ -8616,7 +8617,7 @@ fn fight_impl<const TRACE: bool>(
                         trace.as_mut().map(FightObserver::reborrow),
                     )?;
                 }
-                if let Some(result) = outcome(boards) {
+                if let Some(result) = opening_outcome(boards, pools.templates) {
                     return Some(result);
                 }
             }
@@ -8629,7 +8630,7 @@ fn fight_impl<const TRACE: bool>(
                 boards[index].summon_space_effects(pools, random, &mut reactions.issued);
         }
     }
-    if let Some(result) = outcome(boards) {
+    if let Some(result) = opening_outcome(boards, pools.templates) {
         return Some(result);
     }
     for index in [side, side ^ 1] {
@@ -8648,7 +8649,7 @@ fn fight_impl<const TRACE: bool>(
                     random,
                     trace.as_mut().map(FightObserver::reborrow),
                 )?;
-                if let Some(result) = outcome(boards) {
+                if let Some(result) = opening_outcome(boards, pools.templates) {
                     return Some(result);
                 }
             }
@@ -8661,7 +8662,7 @@ fn fight_impl<const TRACE: bool>(
             random,
             trace.as_mut().map(FightObserver::reborrow),
         )?;
-        if let Some(result) = outcome(boards) {
+        if let Some(result) = opening_outcome(boards, pools.templates) {
             return Some(result);
         }
     }
@@ -8791,6 +8792,21 @@ fn fight_impl<const TRACE: bool>(
         side ^= 1;
     }
     None
+}
+
+// An empty board can still receive a summon from hand during the opening
+// (Flighty Scout). Check only otherwise terminal positions, and never replay
+// the opening when starting from a first-attack snapshot.
+#[inline(always)]
+fn opening_outcome(boards: &[Board; 2], templates: &[UnitTemplate]) -> Option<FightResult> {
+    let result = outcome(boards)?;
+    if boards
+        .iter()
+        .any(|b| !b.start_mode_is_snapshot && b.has_in_hand_soc(templates))
+    {
+        return None;
+    }
+    Some(result)
 }
 
 #[inline(always)]

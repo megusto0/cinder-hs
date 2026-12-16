@@ -1910,6 +1910,7 @@ BLOCK_END";
             701,
             "BG22_HERO_002p",
             &[
+                ("2029", "7"),
                 ("BACON_HERO_POWER_ACTIVATED", "1"),
                 ("TAG_SCRIPT_DATA_NUM_1", "1"),
             ],
@@ -1924,6 +1925,44 @@ BLOCK_END";
             scenario.opponent.space_queue,
             vec![crate::SpaceSummon::HighestStatCopy { by_health: false }]
         );
+
+        // Pre-Turn-7 (e.g. Round 2) must stay locked even when ACTIVATED=1 and NUM_1=1.
+        let mut early_snap = fight.snapshot.as_ref().unwrap().as_ref().clone();
+        early_snap.opposing.hero_powers[0]
+            .tags
+            .insert("2029".into(), "2".into());
+        early_snap.opposing.hero_powers[0]
+            .tags
+            .insert("4984".into(), "0".into());
+        fight.snapshot = Some(Arc::new(early_snap.clone()));
+        fight.start = Some(Arc::new(CombatStart {
+            clock: String::new(),
+            friendly: fight.friendly.clone(),
+            opposing: fight.opposing.clone(),
+            setup: fight.setup,
+            snapshot: Some(Arc::new(early_snap)),
+        }));
+        let early = scenario_from_combat(&fight, &cards, StartMode::FirstAttackSnapshot).unwrap();
+        assert!(early.opponent.space_queue.is_empty());
+        let early_pre = scenario_from_combat(&fight, &cards, StartMode::PreCombat).unwrap();
+        assert!(
+            early_pre
+                .opponent
+                .effects
+                .start_effects
+                .iter()
+                .flatten()
+                .next()
+                .is_none()
+        );
+        fight.start = None;
+
+        // Restore Turn 7 for remaining checks.
+        let mut t7_snap = fight.snapshot.as_ref().unwrap().as_ref().clone();
+        t7_snap.opposing.hero_powers[0]
+            .tags
+            .insert("2029".into(), "7".into());
+        fight.snapshot = Some(Arc::new(t7_snap));
 
         // Once TAG_SCRIPT_DATA_NUM_1 hits 0 (or CREATOR matches power.entity_id), do not double-queue.
         let mut spent_snap = fight.snapshot.as_ref().unwrap().as_ref().clone();
@@ -2582,6 +2621,118 @@ BLOCK_END";
             "expected un-upgraded Wax Warband to default to +1/+1, got: {:?}",
             base.opponent.effects.start_effects
         );
+    }
+
+    #[test]
+    fn lightning_invocation_hits_each_enemy_minion_at_most_once() {
+        let mut friendly = crate::Warband {
+            tavern_tier: 2,
+            hero_health: 48,
+            blood_gem: crate::BloodGem {
+                attack: 1,
+                health: 1,
+            },
+            ..Default::default()
+        };
+        friendly.minions.push(crate::Minion {
+            attack: 2,
+            health: 3,
+            tier: 1,
+            rally: Some(crate::RallyEffect::PlayBloodGems {
+                count: std::num::NonZeroU8::new(1).unwrap(),
+                other_minions: false,
+            }),
+            ..crate::Minion::default()
+        });
+
+        let mut opponent = crate::Warband {
+            tavern_tier: 2,
+            hero_health: 42,
+            ..Default::default()
+        };
+        opponent
+            .effects
+            .push_start_effect(crate::SideStartEffect::EmbraceTheElements {
+                element: crate::BrukanElement::Lightning,
+            });
+        for _ in 0..2 {
+            opponent.minions.push(crate::Minion {
+                attack: 1,
+                health: 1,
+                tier: 1,
+                ..crate::Minion::default()
+            });
+        }
+
+        let scenario = crate::Scenario {
+            friendly,
+            opponent,
+            damage_cap: Some(5),
+        };
+        let sim = crate::simulate_with_mode(
+            &scenario,
+            Settings {
+                iterations: 200,
+                seed: 1,
+                time_budget: None,
+                precision: None,
+            },
+            StartMode::PreCombat,
+        )
+        .unwrap();
+        // Lightning hits the lone 2/3 Tusked Camper once (2/3 -> 2/2), Alleycat trades to 2/1,
+        // then Camper's Rally buffs it to 3/2 before hitting Tabbycat -> 100% Win (+3).
+        assert_eq!(sim.wins, sim.completed, "expected 100% win, got: {sim:?}");
+        assert_eq!(sim.damage.minimum, Some(3));
+        assert_eq!(sim.damage.maximum, Some(3));
+    }
+
+    #[test]
+    fn stormpike_strength_stays_locked_before_turn_7_even_with_activated_tag() {
+        let cards = demo_cards();
+        let mut fight = known_demo_fight();
+        fight.friendly[0].attack = Some(2);
+        fight.friendly[0].health = Some(2);
+        fight.friendly[0].keywords = vec!["VENOMOUS".into()];
+        fight.opposing[0].attack = Some(2);
+        fight.opposing[0].health = Some(3);
+        let mut start_snap = fight.snapshot.as_ref().unwrap().as_ref().clone();
+        let mut power = entity_with_tags(
+            811,
+            "BG22_HERO_003p",
+            &[
+                ("1037", "5"),
+                ("2029", "2"),
+                ("4984", "0"),
+                ("BACON_HERO_POWER_ACTIVATED", "1"),
+                ("TAG_SCRIPT_DATA_NUM_1", "1"),
+            ],
+        );
+        power.card_type = Some("HERO_POWER".into());
+        start_snap.opposing.hero_powers.push(power);
+        fight.snapshot = Some(Arc::new(start_snap.clone()));
+        fight.start = Some(Arc::new(CombatStart {
+            clock: String::new(),
+            friendly: fight.friendly.clone(),
+            opposing: fight.opposing.clone(),
+            setup: fight.setup,
+            snapshot: Some(Arc::new(start_snap)),
+        }));
+
+        let scenario = scenario_from_combat(&fight, &cards, StartMode::PreCombat).unwrap();
+        assert!(
+            scenario
+                .opponent
+                .effects
+                .start_effects
+                .iter()
+                .flatten()
+                .all(|e| !matches!(e, crate::SideStartEffect::QueueSpaceSummon { .. })),
+            "Stormpike Strength on Turn 2 must stay locked: {:?}",
+            scenario.opponent.effects.start_effects
+        );
+        let est = super::estimate_from_start(&fight, &cards, Settings::default()).unwrap();
+        assert_eq!(est.simulation.ties, est.simulation.completed);
     }
 
     #[test]
@@ -3253,6 +3404,7 @@ fn goldrinn_blessing_aura_and_patch_37_2_diremuck_extract_cleanly() {
     let mut unsupported = Vec::new();
     super::apply_side_snapshot_common(
         &opp_side,
+        None,
         &[],
         bg_state_engine::CombatSide::Opposing,
         bg_state_engine::Fighter::default(),

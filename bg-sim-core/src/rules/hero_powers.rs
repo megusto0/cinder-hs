@@ -2,7 +2,7 @@ use crate::{
     BrukanElement, CombatEffects, Deathrattle, FriendlyDeathrattle, SideAvenge, SideAvengeEffect,
     SideStartEffect, SpaceSummon,
 };
-use bg_state_engine::{EntityState, SideSnapshot};
+use bg_state_engine::{CombatSnapshot, EntityState, SideSnapshot};
 use std::num::NonZeroU8;
 
 pub(crate) const GLORY_OF_COMBAT: &str = "BG20_HERO_100p";
@@ -117,7 +117,37 @@ fn enchanted_slot(
     NonZeroU8::new(u8::try_from(idx + 1).ok()?)
 }
 
-pub(crate) fn unlock_ready(power: &EntityState) -> bool {
+const UNLOCK_TURN_7: i64 = 7;
+
+pub(crate) fn snapshot_bg_turn(snapshot: &CombatSnapshot) -> Option<i64> {
+    snapshot
+        .friendly
+        .player
+        .as_ref()
+        .and_then(|p| p.tag_i64("TURN"))
+        .filter(|&t| t > 0)
+        .or_else(|| {
+            snapshot
+                .game
+                .as_ref()
+                .and_then(|g| g.tag_i64("TURN"))
+                .filter(|&t| t >= 2)
+                .map(|t| t / 2)
+        })
+}
+
+pub(crate) fn unlock_ready(power: &EntityState, bg_turn: Option<i64>) -> bool {
+    // Frostwolf Fervor & Stormpike Strength unlock on Turn 7.
+    // Hearthstone sets BACON_HERO_POWER_ACTIVATED=1 and TAG_SCRIPT_DATA_NUM_1=1
+    // from Turn 1 onward even while locked, so gate on the BG turn (tag 2029 or
+    // snapshot turn) unless the engine explicitly armed the trigger (tag 4984=1).
+    let turn = power
+        .tag_i64("2029")
+        .filter(|&t| t > 0)
+        .or_else(|| bg_turn.filter(|&t| t > 0));
+    if turn.is_some_and(|t| t < UNLOCK_TURN_7) && power.tag_i64("4984") != Some(1) {
+        return false;
+    }
     if power.tag_i64("BACON_HERO_POWER_ACTIVATED") == Some(1) {
         power.script_num(1).unwrap_or(1) > 0 && power.script_num(2) != Some(0)
     } else {
@@ -125,7 +155,12 @@ pub(crate) fn unlock_ready(power: &EntityState) -> bool {
     }
 }
 
-pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffects) {
+pub(crate) fn apply_combat_effects(
+    snapshot: &CombatSnapshot,
+    side: &SideSnapshot,
+    effects: &mut CombatEffects,
+) {
+    let bg_turn = snapshot_bg_turn(snapshot);
     let has = |id: &str| {
         side.hero_powers
             .iter()
@@ -161,7 +196,7 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
                     element: BrukanElement::Lightning,
                 });
             }
-            FROSTWOLF_FERVOR if unlock_ready(power) => {
+            FROSTWOLF_FERVOR if unlock_ready(power, bg_turn) => {
                 effects.push_start_effect_in_phase(
                     crate::StartPhase::HeroPower,
                     SideStartEffect::QueueSpaceSummon {
@@ -169,7 +204,7 @@ pub(crate) fn apply_combat_effects(side: &SideSnapshot, effects: &mut CombatEffe
                     },
                 );
             }
-            STORMPIKE_STRENGTH if unlock_ready(power) => {
+            STORMPIKE_STRENGTH if unlock_ready(power, bg_turn) => {
                 effects.push_start_effect_in_phase(
                     crate::StartPhase::HeroPower,
                     SideStartEffect::QueueSpaceSummon {
