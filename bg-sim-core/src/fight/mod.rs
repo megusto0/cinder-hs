@@ -4456,10 +4456,13 @@ impl Board {
             FriendlyDeathrattle::BuffElementalsByPlayed {
                 base_attack,
                 base_health,
-                per_elemental,
+                per_elemental_attack,
+                per_elemental_health,
             } => {
-                let gain_atk = scaled_stat(base_attack, per_elemental, self.elementals_played);
-                let gain_hp = scaled_stat(base_health, per_elemental, self.elementals_played);
+                let gain_atk =
+                    scaled_stat(base_attack, per_elemental_attack, self.elementals_played);
+                let gain_hp =
+                    scaled_stat(base_health, per_elemental_health, self.elementals_played);
                 for index in 0..self.len() {
                     if !self.slots[index].is_dead() && self.slots[index].is_tribe(Tribe::Elemental)
                     {

@@ -253,7 +253,8 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
                 friendly_effect: Some(FriendlyDeathrattle::BuffElementalsByPlayed {
                     base_attack: 3 * u16::from(copies.get()),
                     base_health: 2 * u16::from(copies.get()),
-                    per_elemental: u16::from(copies.get()),
+                    per_elemental_attack: 3 * u16::from(copies.get()),
+                    per_elemental_health: 2 * u16::from(copies.get()),
                 }),
                 ..Deathrattle::default()
             });
@@ -1735,7 +1736,8 @@ pub enum FriendlyDeathrattle {
     BuffElementalsByPlayed {
         base_attack: u16,
         base_health: u16,
-        per_elemental: u16,
+        per_elemental_attack: u16,
+        per_elemental_health: u16,
     },
     SummonBeastByTavernSpells {
         base: u16,

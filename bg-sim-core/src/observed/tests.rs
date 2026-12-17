@@ -3617,6 +3617,7 @@ fn hammer_hero_and_timewarped_phalanx_decode_logged_script_data_scaling() {
             &["DIVINE_SHIELD", "TRIGGER_VISUAL"],
         ),
         mk("BG37_Giant_894", "Timewarped Phalanx", &["DEATHRATTLE"]),
+        mk("BG37_014", "Land Upheaver", &["DEATHRATTLE"]),
     ];
     cards.sort_by(|a, b| a.id.cmp(&b.id));
 
@@ -3661,6 +3662,61 @@ fn hammer_hero_and_timewarped_phalanx_decode_logged_script_data_scaling() {
         Some(crate::OnLoseShieldEffect::BuffWarband {
             attack: 13,
             health: 13,
+        })
+    );
+
+    let upheaver_board = [bg_state_engine::Minion {
+        entity_id: 19084,
+        card_id: Some("BG37_014".into()),
+        position: 1,
+        attack: Some(89),
+        health: Some(77),
+        tavern_tier: Some(6),
+        keywords: vec![
+            "TAUNT".into(),
+            "REBORN".into(),
+            "WINDFURY".into(),
+            "DEATHRATTLE".into(),
+        ],
+        golden: Some(false),
+        enchantments: Vec::new(),
+    }];
+    let upheaver_snap = [bg_state_engine::EntityState {
+        entity_id: 19084,
+        card_id: Some("BG37_014".into()),
+        tags: [
+            ("TAG_SCRIPT_DATA_NUM_1".into(), "105".into()),
+            ("TAG_SCRIPT_DATA_NUM_2".into(), "70".into()),
+        ]
+        .into(),
+        ..Default::default()
+    }];
+    let mut decoded_upheaver = super::effects::board_minions_with_mode(
+        &upheaver_board,
+        &cards,
+        bg_state_engine::Fighter::default(),
+        None,
+        Some(&upheaver_snap),
+        StartMode::PreCombat,
+    )
+    .unwrap();
+    decoded_upheaver[0].apply_season_15_card_rules();
+    assert!(
+        decoded_upheaver[0].unmodeled_effects.is_empty(),
+        "Land Upheaver should have no unmodeled effects: {:?}",
+        decoded_upheaver[0].unmodeled_effects
+    );
+    assert_eq!(
+        decoded_upheaver[0]
+            .stats
+            .deathrattle
+            .as_ref()
+            .and_then(|dr| dr.friendly_effect),
+        Some(crate::FriendlyDeathrattle::BuffElementalsByPlayed {
+            base_attack: 105,
+            base_health: 70,
+            per_elemental_attack: 0,
+            per_elemental_health: 0,
         })
     );
 

@@ -6564,7 +6564,8 @@ fn seasonal_deathrattles_use_their_own_game_counters() {
                         friendly_effect: Some(FriendlyDeathrattle::BuffElementalsByPlayed {
                             base_attack: 3,
                             base_health: 2,
-                            per_elemental: 1,
+                            per_elemental_attack: 3,
+                            per_elemental_health: 2,
                         }),
                         ..Default::default()
                     }),
@@ -6616,7 +6617,7 @@ fn seasonal_deathrattles_use_their_own_game_counters() {
     };
     assert!(monkey.is_tribe(Tribe::Beast));
     assert_eq!((monkey.attack, monkey.health), (12, 12));
-    assert_eq!((elemental.attack, elemental.health), (7, 15));
+    assert_eq!((elemental.attack, elemental.health), (13, 18));
     assert_eq!(untyped.attack, 1);
     assert_eq!(other.attack, 1);
 }
