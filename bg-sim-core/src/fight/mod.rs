@@ -1213,7 +1213,7 @@ impl Board {
             base_h.saturating_add(i32::try_from(step_h.saturating_mul(prior)).unwrap_or(i32::MAX));
         let mut unit = Unit {
             attack: atk,
-            reborn_attack: atk,
+            reborn_attack: base_a,
             health: hp,
             tier_and_dr_len: 2,
             tribes: Tribe::Mech.bit(),
@@ -1696,6 +1696,13 @@ impl Board {
         }
         let inserted = self.insert_raw(position, unit, templates)?;
         let summoned_serial = self.slots[inserted].serial;
+        if self.slots[inserted].tpl(templates).start_of_combat_rule
+            == Some(StartOfCombatRule::PrototypeBuilder)
+        {
+            self.push_space_summon(SpaceSummon::PrototypeAutomaton {
+                builder_serial: summoned_serial,
+            });
+        }
         let summoned_tier = self.slots[inserted].tier();
         let summoned_is_whelp = self.slots[inserted].tpl(templates).is_whelp;
         if summoned_is_whelp && (self.active_hooks & hooks::SUMMON) != 0 {
@@ -2257,7 +2264,7 @@ impl Board {
                 let unit = Unit {
                     attack,
                     health,
-                    reborn_attack: attack,
+                    reborn_attack: 3,
                     tier_and_dr_len: 2,
                     tribes: Tribe::Mech.bit(),
                     template: TPL_AUTOMATON,
@@ -2266,15 +2273,15 @@ impl Board {
                 Some(self.insert(self.len(), unit, pools).is_some())
             }
             SpaceSummon::PrototypeAutomaton { builder_serial } => {
-                let Some(builder) = self.slots[..self.len()]
+                let Some(builder_pos) = self.slots[..self.len()]
                     .iter()
-                    .find(|unit| unit.serial == builder_serial && !unit.is_dead())
+                    .position(|unit| unit.serial == builder_serial && !unit.is_dead())
                 else {
                     return Some(false);
                 };
-                let builder = *builder;
-                let unit = self.make_automaton(false);
-                let Some(inserted) = self.insert(self.len(), unit, pools) else {
+                let builder = self.slots[builder_pos];
+                let unit = self.make_automaton(builder.bit(ubits::GOLDEN));
+                let Some(inserted) = self.insert(builder_pos + 1, unit, pools) else {
                     return Some(false);
                 };
                 for keyword in crate::SEASON_15_BONUS_KEYWORDS {
@@ -2308,25 +2315,38 @@ impl Board {
             return false;
         }
         let mut summoned = self.summon_tentacle(pools);
-        let mut write = 0_usize;
-        let len = usize::from(self.space_queue_len);
-        for read in 0..len {
-            let Some(item) = self.space_queue[read] else {
-                continue;
-            };
-            if self.len() < MAX_BOARD_SIZE
-                && let Some(did_summon) = self.resolve_space_summon(item, pools, random, issued)
-            {
-                summoned |= did_summon;
-                continue;
+        loop {
+            let mut write = 0_usize;
+            let len = usize::from(self.space_queue_len);
+            if len == 0 {
+                break;
             }
-            self.space_queue[write] = Some(item);
-            write += 1;
+            for read in 0..len {
+                let Some(item) = self.space_queue[read] else {
+                    continue;
+                };
+                if self.len() < MAX_BOARD_SIZE
+                    && let Some(did_summon) = self.resolve_space_summon(item, pools, random, issued)
+                {
+                    summoned |= did_summon;
+                    continue;
+                }
+                self.space_queue[write] = Some(item);
+                write += 1;
+            }
+            let new_len = usize::from(self.space_queue_len);
+            for read in len..new_len {
+                self.space_queue[write] = self.space_queue[read];
+                write += 1;
+            }
+            for slot in &mut self.space_queue[write..new_len] {
+                *slot = None;
+            }
+            self.space_queue_len = write as u8;
+            if new_len == len || self.len() >= MAX_BOARD_SIZE {
+                break;
+            }
         }
-        for slot in &mut self.space_queue[write..len] {
-            *slot = None;
-        }
-        self.space_queue_len = write as u8;
         while self.boon_of_beetles > 0 && self.len() < MAX_BOARD_SIZE {
             self.boon_of_beetles -= 1;
             let beetle = self.make_beetle(true);

@@ -6162,7 +6162,8 @@ fn prototype_builder_waits_and_copies_current_bonus_keywords_once() {
     board.slots[0].grant_divine_shield();
     board.set_bbit(bbits::DEFER_SPACE_SUMMONS, false);
     assert!(board.summon_space_effects(ctx.pools(), &mut rng, &mut 0));
-    let automaton = board.slots[MAX_BOARD_SIZE - 1];
+    // Prototype Builder summons immediately to its right (slot 1).
+    let automaton = board.slots[1];
     assert!(automaton.has(Keyword::Resilient, &ctx.templates));
     assert!(!automaton.has(Keyword::Cleave, &ctx.templates));
     assert_eq!((automaton.attack, automaton.health), (11, 8));
@@ -9098,4 +9099,314 @@ fn observed_partials_ghoulacabra_sergeant_greenskeeper_ride_or_die_arms_dealer()
     assert_eq!(boards_u[0].slots[0].attack, 3);
     assert_eq!(boards_u[0].slots[0].health, 1);
     assert_eq!(boards_u[0].slots[1].attack, 2);
+}
+
+#[test]
+fn reborn_prototype_builder_summons_second_automaton_and_golden_summons_golden() {
+    let mut random = test_random();
+    let mut issued = 0;
+
+    // 1. Reborn Prototype Builder (magnetized Taunt/DS in temporary_keywords, Reborn in keywords):
+    //    - Start of combat: summons Automaton #1 (3/4, Taunt/DS/Reborn) immediately to its right.
+    //    - Builder dies & Reborns as plain 2/1 (no Taunt/DS): triggers space summon AGAIN,
+    //      summoning Automaton #2 (7/6, no Bonus Keywords) immediately to its right and buffing #1 to 7/6.
+    //    - Automaton #1 dies & Reborns when automaton_count == 2: must NOT double-count prior aura
+    //      in reborn_attack -> base 3/1 + 2*(4/2) = 11/5.
+    let mut builder = Minion {
+        attack: 7,
+        health: 11,
+        base_attack: Some(2),
+        base_health: Some(6),
+        reborn_attack: Some(2),
+        tier: 4,
+        tribes: vec![Tribe::Mech],
+        keywords: vec![Keyword::Reborn],
+        temporary_keywords: vec![Keyword::Taunt, Keyword::DivineShield],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_018", &mut builder);
+    let filler = Minion {
+        attack: 1,
+        health: 20,
+        tier: 1,
+        ..Default::default()
+    };
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            minions: vec![builder, filler.clone()],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            minions: vec![filler],
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled = Combat::from_scenario(&scenario).unwrap();
+    let mut boards = compiled.boards;
+    start_of_combat(&mut boards, 0, compiled.pools(), &mut random, &mut issued);
+    boards[0].summon_space_effects(compiled.pools(), &mut random, &mut issued);
+    assert_eq!(boards[0].len(), 3);
+    assert_eq!(boards[0].automaton_count, 1);
+    // Summoned immediately to the right of Builder (slot 1), before filler (slot 2).
+    assert!(boards[0].slots[1].tpl(&compiled.templates).is_automaton);
+    assert_eq!(
+        (boards[0].slots[1].attack, boards[0].slots[1].health),
+        (3, 4)
+    );
+    assert!(boards[0].slots[1].has(Keyword::Taunt, &compiled.templates));
+    assert!(boards[0].slots[1].has(Keyword::DivineShield, &compiled.templates));
+    assert!(boards[0].slots[1].has(Keyword::Reborn, &compiled.templates));
+
+    // Kill the Prototype Builder (slot 0) -> Reborns as 2/1 and immediately summons Automaton #2 at slot 1.
+    boards[0].slots[0].health = 0;
+    {
+        let (left, right) = boards.split_at_mut(1);
+        settle_deaths(
+            &mut left[0],
+            &mut right[0],
+            compiled.pools(),
+            &mut random,
+            &mut issued,
+        );
+    }
+    assert_eq!(boards[0].len(), 4);
+    assert_eq!(boards[0].automaton_count, 2);
+    // Slot 0: Reborn Builder (2/1, no Taunt/DS).
+    assert_eq!(
+        (boards[0].slots[0].attack, boards[0].slots[0].health),
+        (2, 1)
+    );
+    assert!(!boards[0].slots[0].has(Keyword::Taunt, &compiled.templates));
+    assert!(!boards[0].slots[0].has(Keyword::DivineShield, &compiled.templates));
+    // Slot 1: Newly summoned Automaton #2 (7/6, no Bonus Keywords).
+    assert!(boards[0].slots[1].tpl(&compiled.templates).is_automaton);
+    assert_eq!(
+        (boards[0].slots[1].attack, boards[0].slots[1].health),
+        (7, 6)
+    );
+    assert!(!boards[0].slots[1].has(Keyword::Taunt, &compiled.templates));
+    assert!(!boards[0].slots[1].has(Keyword::DivineShield, &compiled.templates));
+    // Slot 2: Original Automaton #1 buffed by +4/+2 -> 7/6.
+    assert_eq!(
+        (boards[0].slots[2].attack, boards[0].slots[2].health),
+        (7, 6)
+    );
+
+    // Kill Automaton #1 (slot 2, has Reborn) -> Reborns with base 3/1 + 2*(4/2) = 11/5 (no double-count!).
+    boards[0].slots[2].health = 0;
+    {
+        let (left, right) = boards.split_at_mut(1);
+        settle_deaths(
+            &mut left[0],
+            &mut right[0],
+            compiled.pools(),
+            &mut random,
+            &mut issued,
+        );
+    }
+    assert_eq!(boards[0].automaton_count, 3);
+    assert_eq!(
+        (boards[0].slots[2].attack, boards[0].slots[2].health),
+        (11, 5)
+    );
+    // Automaton #2 (slot 1) also gained +4/+2 -> 11/8.
+    assert_eq!(
+        (boards[0].slots[1].attack, boards[0].slots[1].health),
+        (11, 8)
+    );
+
+    // 2. Golden Prototype Builder (BG37_018_G) summons a Golden Ancestral Automaton (6/8 + 8/4 per prior).
+    let mut golden_builder = Minion {
+        attack: 4,
+        health: 12,
+        base_attack: Some(4),
+        base_health: Some(12),
+        tier: 4,
+        golden: true,
+        tribes: vec![Tribe::Mech],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_018_G", &mut golden_builder);
+    let golden_scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            automaton_count: 1,
+            minions: vec![golden_builder],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 30,
+            ..Default::default()
+        },
+        damage_cap: None,
+    };
+    let compiled_g = Combat::from_scenario(&golden_scenario).unwrap();
+    let mut boards_g = compiled_g.boards;
+    start_of_combat(
+        &mut boards_g,
+        0,
+        compiled_g.pools(),
+        &mut random,
+        &mut issued,
+    );
+    boards_g[0].summon_space_effects(compiled_g.pools(), &mut random, &mut issued);
+    assert_eq!(boards_g[0].len(), 2);
+    assert!(boards_g[0].slots[1].bit(ubits::GOLDEN));
+    // Base 6/8 + 1*(8/4) = 14/12.
+    assert_eq!(
+        (boards_g[0].slots[1].attack, boards_g[0].slots[1].health),
+        (14, 12)
+    );
+}
+
+#[test]
+fn round_6_reborn_prototype_builder_regression_allows_observed_tie() {
+    // Regression from cinder_unexpected_r6_1797597255593.json:
+    // Opposing magnetized Prototype Builder (7/11 Taunt/DS/Reborn) Reborns as 2/1 and summons a
+    // second Ancestral Automaton (11/8), scaling its Reborn Automaton to 11/5 and making the
+    // observed tie reachable (previously predicted 100.0% W / 0.0% T / 0.0% L).
+    let mut friendly_deflecto = Minion {
+        attack: 15,
+        health: 14,
+        tier: 3,
+        tribes: vec![Tribe::Mech],
+        keywords: vec![Keyword::DivineShield],
+        on_summon: Some(OnSummonEffect::DeflectOBot { attack: 2 }),
+        ..Default::default()
+    };
+    friendly_deflecto.base_attack = Some(3);
+    friendly_deflecto.base_health = Some(2);
+
+    let mut friendly_builder = Minion {
+        attack: 2,
+        health: 6,
+        base_attack: Some(2),
+        base_health: Some(6),
+        tier: 4,
+        tribes: vec![Tribe::Mech],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_018", &mut friendly_builder);
+
+    let mut opposing_builder = Minion {
+        attack: 7,
+        health: 11,
+        base_attack: Some(2),
+        base_health: Some(6),
+        reborn_attack: Some(2),
+        tier: 4,
+        tribes: vec![Tribe::Mech],
+        keywords: vec![Keyword::Reborn],
+        temporary_keywords: vec![Keyword::Taunt, Keyword::DivineShield],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG37_018", &mut opposing_builder);
+
+    let scenario = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 45,
+            automaton_count: 3,
+            minions: vec![
+                friendly_deflecto,
+                Minion {
+                    attack: 12,
+                    health: 18,
+                    tier: 1,
+                    golden: true,
+                    tribes: vec![Tribe::Dragon],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 7,
+                    health: 7,
+                    tier: 3,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 11,
+                    health: 8,
+                    base_attack: Some(3),
+                    base_health: Some(4),
+                    reborn_attack: Some(3),
+                    tier: 2,
+                    tribes: vec![Tribe::Mech],
+                    is_automaton: true,
+                    ..Default::default()
+                },
+                friendly_builder,
+                Minion {
+                    attack: 2,
+                    health: 2,
+                    tier: 1,
+                    tribes: vec![Tribe::Murloc],
+                    keywords: vec![Keyword::Windfury],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 4,
+            hero_health: 29,
+            automaton_count: 0,
+            minions: vec![
+                Minion {
+                    attack: 4,
+                    health: 6,
+                    tier: 4,
+                    tribes: vec![Tribe::Pirate],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 5,
+                    health: 6,
+                    tier: 4,
+                    tribes: vec![Tribe::Murloc],
+                    ..Default::default()
+                },
+                opposing_builder,
+                Minion {
+                    attack: 6,
+                    health: 8,
+                    tier: 2,
+                    golden: true,
+                    tribes: vec![Tribe::Pirate],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 5,
+                    health: 6,
+                    tier: 3,
+                    tribes: vec![Tribe::All],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        damage_cap: Some(10),
+    };
+    let sim = crate::simulate(
+        &scenario,
+        crate::Settings {
+            iterations: 10_000,
+            seed: 42,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        sim.ties > 0,
+        "observed tie must be possible once Reborn Prototype Builder triggers its space summon (got W={}, T={}, L={})",
+        sim.wins,
+        sim.ties,
+        sim.losses
+    );
 }
