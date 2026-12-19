@@ -3855,6 +3855,7 @@ pub(crate) fn build_open_sim_context(
         opponent_modifiers,
         friendly_hp_history,
         opponent_hp_history,
+        active_tribes: summary.active_tribes.clone(),
         order_audit: round.order_audit,
         show_optimal,
         review_action,
@@ -4765,6 +4766,7 @@ mod tests {
             opponent_board: Vec::new(),
             friendly_modifiers: Vec::new(),
             opponent_modifiers: Vec::new(),
+            active_tribes: Vec::new(),
             opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };
@@ -5453,6 +5455,7 @@ mod tests {
             opponent_board: Vec::new(),
             friendly_modifiers: Vec::new(),
             opponent_modifiers: Vec::new(),
+            active_tribes: Vec::new(),
             opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };

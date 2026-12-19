@@ -216,6 +216,7 @@ pub struct OpenSimContext {
     pub opponent_modifiers: Vec<String>,
     pub friendly_hp_history: Vec<HeroPowerChange>,
     pub opponent_hp_history: Vec<HeroPowerChange>,
+    pub active_tribes: Vec<String>,
     pub order_audit: Option<RoundOrderAuditRow>,
     #[allow(dead_code)]
     pub show_optimal: bool,
@@ -233,6 +234,7 @@ impl OpenSimContext {
             opponent_modifiers: self.opponent_modifiers,
             friendly_hp_history: self.friendly_hp_history,
             opponent_hp_history: self.opponent_hp_history,
+            active_tribes: self.active_tribes,
             order_audit: self.order_audit,
             show_optimal: self.show_optimal,
         }
@@ -250,6 +252,7 @@ pub struct OpenSimRequest {
     pub opponent_modifiers: Vec<String>,
     pub friendly_hp_history: Vec<HeroPowerChange>,
     pub opponent_hp_history: Vec<HeroPowerChange>,
+    pub active_tribes: Vec<String>,
     pub order_audit: Option<RoundOrderAuditRow>,
     #[allow(dead_code)]
     pub show_optimal: bool,
@@ -887,6 +890,7 @@ pub struct LiveSimPayload {
     pub opponent_board: Vec<Minion>,
     pub friendly_modifiers: Vec<String>,
     pub opponent_modifiers: Vec<String>,
+    pub active_tribes: Vec<String>,
     pub opponent_is_first_attack_snapshot: bool,
     pub synthetic_combat: Option<Combat>,
 }
@@ -981,6 +985,7 @@ pub enum SimJob {
         target_idx: usize,
         baseline_win_pct: f32,
         seed: u64,
+        active_tribes: Vec<String>,
         low_priority: bool,
     },
     OptimizeOrder {
@@ -1843,6 +1848,7 @@ pub fn build_live_sim_payload(
         opponent_board,
         friendly_modifiers,
         opponent_modifiers,
+        active_tribes: snapshot.active_tribes.clone(),
         opponent_is_first_attack_snapshot,
         synthetic_combat,
     })

@@ -618,6 +618,7 @@ pub fn spawn_sim_worker(
                     target_idx,
                     baseline_win_pct,
                     seed,
+                    active_tribes,
                     low_priority,
                 } => {
                     if shared.sim_gen.load(Ordering::Acquire) != generation {
@@ -633,6 +634,7 @@ pub fn spawn_sim_worker(
                         baseline_win_pct,
                         seed,
                         &cards,
+                        &active_tribes,
                         low_priority,
                         &shared.sim_gen,
                         generation,
@@ -1026,13 +1028,38 @@ fn run_tech_scan(
     baseline_win_pct: f32,
     seed: u64,
     cards: &[Card],
+    active_tribes: &[String],
     low_priority: bool,
     sim_gen: &AtomicU64,
     expected_gen: u64,
 ) -> Option<Vec<TechSuggestion>> {
+    use bg_sim_core::Tribe as SimTribe;
+
     let n = scenario.friendly.minions.len();
     if target_idx >= n || scenario.opponent.minions.is_empty() {
         return Some(Vec::new());
+    }
+
+    #[derive(Clone, Copy)]
+    enum SlotPolicy {
+        /// Front, target's current slot, and backline.
+        Any,
+        /// Front, mid-board (gives room to summon on 7-minion boards), and backline.
+        SummonSpread,
+        /// Frontline opener (e.g. Sin'dorei, Cleave, Macaw).
+        FrontOnly,
+        /// Front or backline Taunt / Start-of-Combat unit.
+        FrontOrBack,
+        /// Protected backline aura (e.g. Titus Rivendare).
+        Backline,
+    }
+
+    #[derive(Clone, Copy)]
+    enum BoardReq {
+        Any,
+        HasDeathrattle,
+        HasTribe(SimTribe),
+        HasHandMinions { min_attack: i32 },
     }
 
     struct TechSpec {
@@ -1042,10 +1069,15 @@ fn run_tech_scan(
         attack: i32,
         health: i32,
         keywords: &'static [&'static str],
+        /// Required lobby tribe (`None` = Neutral / available in every lobby).
+        lobby_tribe: Option<&'static str>,
+        board_req: BoardReq,
+        slots: SlotPolicy,
         season_15_only: bool,
     }
 
     const TECH_POOL: &[TechSpec] = &[
+        // --- Universal Neutral techs ---
         TechSpec {
             label: "Leeroy the Reckless",
             card_id: "BG23_318",
@@ -1053,6 +1085,9 @@ fn run_tech_scan(
             attack: 6,
             health: 2,
             keywords: &["DEATHRATTLE"],
+            lobby_tribe: None,
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::Any,
             season_15_only: false,
         },
         TechSpec {
@@ -1062,6 +1097,9 @@ fn run_tech_scan(
             attack: 1,
             health: 1,
             keywords: &["VENOMOUS"],
+            lobby_tribe: None,
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::Any,
             season_15_only: false,
         },
         TechSpec {
@@ -1071,6 +1109,9 @@ fn run_tech_scan(
             attack: 3,
             health: 4,
             keywords: &["DIVINE_SHIELD", "WINDFURY", "BACON_RALLY"],
+            lobby_tribe: None,
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::FrontOnly,
             season_15_only: false,
         },
         TechSpec {
@@ -1079,7 +1120,22 @@ fn run_tech_scan(
             tier: 4,
             attack: 5,
             health: 10,
-            keywords: &["TAUNT"],
+            keywords: &["START_OF_COMBAT", "TAUNT", "TRIGGER_VISUAL"],
+            lobby_tribe: None,
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::FrontOrBack,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Heroic Underdog",
+            card_id: "BG34_604",
+            tier: 4,
+            attack: 1,
+            health: 10,
+            keywords: &["STEALTH", "BACON_RALLY"],
+            lobby_tribe: None,
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::Any,
             season_15_only: false,
         },
         TechSpec {
@@ -1088,8 +1144,157 @@ fn run_tech_scan(
             tier: 6,
             attack: 5,
             health: 5,
-            keywords: &["VENOMOUS"],
+            keywords: &["START_OF_COMBAT", "TRIGGER_VISUAL", "VENOMOUS"],
+            lobby_tribe: None,
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::Any,
             season_15_only: true,
+        },
+        TechSpec {
+            label: "Titus Rivendare",
+            card_id: "BG25_354",
+            tier: 5,
+            attack: 1,
+            health: 7,
+            keywords: &["AURA"],
+            lobby_tribe: None,
+            board_req: BoardReq::HasDeathrattle,
+            slots: SlotPolicy::Backline,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Kangor's Apprentice",
+            card_id: "BGS_012",
+            tier: 5,
+            attack: 3,
+            health: 6,
+            keywords: &["DEATHRATTLE"],
+            lobby_tribe: Some("MECHANICAL"),
+            board_req: BoardReq::HasTribe(SimTribe::Mech),
+            slots: SlotPolicy::SummonSpread,
+            season_15_only: false,
+        },
+        // --- High-impact lobby-tribe anti-scam / shield / utility techs ---
+        TechSpec {
+            label: "Ghastcoiler",
+            card_id: "BGS_008",
+            tier: 5,
+            attack: 7,
+            health: 7,
+            keywords: &["DEATHRATTLE"],
+            lobby_tribe: Some("BEAST"),
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::SummonSpread,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Sewer Lord",
+            card_id: "BG35_604",
+            tier: 5,
+            attack: 4,
+            health: 6,
+            keywords: &["DEATHRATTLE"],
+            lobby_tribe: Some("BEAST"),
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::SummonSpread,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Defense Mechanism",
+            card_id: "BG37_182",
+            tier: 5,
+            attack: 3,
+            health: 10,
+            keywords: &["TAUNT", "TRIGGER_VISUAL"],
+            lobby_tribe: Some("MECHANICAL"),
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::FrontOrBack,
+            season_15_only: true,
+        },
+        TechSpec {
+            label: "Handless Forsaken",
+            card_id: "BG25_010",
+            tier: 3,
+            attack: 2,
+            health: 1,
+            keywords: &["DEATHRATTLE"],
+            lobby_tribe: Some("UNDEAD"),
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::Any,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Blade Collector",
+            card_id: "BG26_817",
+            tier: 4,
+            attack: 3,
+            health: 2,
+            keywords: &["CLEAVE"],
+            lobby_tribe: Some("PIRATE"),
+            board_req: BoardReq::Any,
+            slots: SlotPolicy::FrontOnly,
+            season_15_only: false,
+        },
+        // --- Board-synergy lobby-tribe techs ---
+        TechSpec {
+            label: "Monstrous Macaw",
+            card_id: "BGS_078",
+            tier: 4,
+            attack: 4,
+            health: 3,
+            keywords: &["BACON_RALLY"],
+            lobby_tribe: Some("BEAST"),
+            board_req: BoardReq::HasDeathrattle,
+            slots: SlotPolicy::FrontOnly,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Amber Guardian",
+            card_id: "BG24_500",
+            tier: 3,
+            attack: 3,
+            health: 2,
+            keywords: &["START_OF_COMBAT", "TAUNT", "TRIGGER_VISUAL"],
+            lobby_tribe: Some("DRAGON"),
+            board_req: BoardReq::HasTribe(SimTribe::Dragon),
+            slots: SlotPolicy::FrontOrBack,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Mummifier",
+            card_id: "BG28_309",
+            tier: 3,
+            attack: 5,
+            health: 2,
+            keywords: &["DEATHRATTLE"],
+            lobby_tribe: Some("UNDEAD"),
+            board_req: BoardReq::HasTribe(SimTribe::Undead),
+            slots: SlotPolicy::Any,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Costume Enthusiast",
+            card_id: "BG34_142",
+            tier: 5,
+            attack: 4,
+            health: 5,
+            keywords: &["DIVINE_SHIELD", "START_OF_COMBAT", "TRIGGER_VISUAL"],
+            lobby_tribe: Some("MURLOC"),
+            board_req: BoardReq::HasHandMinions { min_attack: 10 },
+            slots: SlotPolicy::Any,
+            season_15_only: false,
+        },
+        TechSpec {
+            label: "Choral Mrrrglr",
+            card_id: "BG26_354",
+            tier: 6,
+            attack: 6,
+            health: 6,
+            keywords: &["START_OF_COMBAT", "TRIGGER_VISUAL"],
+            lobby_tribe: Some("MURLOC"),
+            board_req: BoardReq::HasHandMinions { min_attack: 1 },
+            slots: SlotPolicy::Any,
+            season_15_only: false,
         },
     ];
 
@@ -1097,28 +1302,101 @@ fn run_tech_scan(
         label: &'static str,
         card_id: Option<&'static str>,
         add_keyword: Option<&'static str>,
+        is_tribed: bool,
         slot: usize,
         scenario: bg_sim_core::Scenario,
     }
 
-    let mut slots = vec![0_usize];
-    if !slots.contains(&target_idx) {
-        slots.push(target_idx);
-    }
     let last_slot = n.saturating_sub(1);
-    if !slots.contains(&last_slot) {
-        slots.push(last_slot);
-    }
+    let mid_slot = n / 2;
+    let push_unique = |vec: &mut Vec<usize>, idx: usize| {
+        if !vec.contains(&idx) {
+            vec.push(idx);
+        }
+    };
+    let slots_for = |policy: SlotPolicy| -> Vec<usize> {
+        let mut out = Vec::with_capacity(3);
+        match policy {
+            SlotPolicy::Any => {
+                push_unique(&mut out, 0);
+                push_unique(&mut out, target_idx);
+                push_unique(&mut out, last_slot);
+            }
+            SlotPolicy::SummonSpread => {
+                push_unique(&mut out, 0);
+                push_unique(&mut out, mid_slot);
+                push_unique(&mut out, last_slot);
+            }
+            SlotPolicy::FrontOnly => {
+                push_unique(&mut out, 0);
+                if n >= 3 {
+                    push_unique(&mut out, 1);
+                }
+            }
+            SlotPolicy::FrontOrBack => {
+                push_unique(&mut out, 0);
+                push_unique(&mut out, last_slot);
+            }
+            SlotPolicy::Backline => {
+                push_unique(&mut out, last_slot);
+            }
+        }
+        out
+    };
+
+    let tribe_in_lobby = |required: &str| -> bool {
+        if active_tribes.is_empty() {
+            return true;
+        }
+        active_tribes.iter().any(|t| {
+            t.eq_ignore_ascii_case(required)
+                || (required == "MECHANICAL" && t.eq_ignore_ascii_case("MECH"))
+                || (required == "QUILBOAR" && t.eq_ignore_ascii_case("BOAR"))
+        })
+    };
+
+    // Inspect remaining friendly minions (excluding `target_idx`, which will be replaced).
+    let remaining_has_deathrattle = scenario.friendly.minions.iter().enumerate().any(|(i, m)| {
+        i != target_idx && (m.deathrattle.is_some() || !m.extra_deathrattles.is_empty())
+    });
+    let remaining_has_tribe = |tribe: SimTribe| -> bool {
+        scenario.friendly.minions.iter().enumerate().any(|(i, m)| {
+            i != target_idx && (m.tribes.contains(&tribe) || m.tribes.contains(&SimTribe::All))
+        })
+    };
+    let max_hand_attack = scenario
+        .friendly
+        .hand
+        .iter()
+        .map(|m| m.attack)
+        .max()
+        .unwrap_or(0);
 
     // Only suggest tech obtainable on the current tier or by leveling / tripling next turn.
     let max_tech_tier = scenario.friendly.tavern_tier.saturating_add(1).min(6);
+    let season_15 = scenario.friendly.effects.season_15;
 
     let mut candidates = Vec::new();
     for spec in TECH_POOL {
-        let season_15 = scenario.friendly.effects.season_15;
         if (spec.season_15_only && !season_15)
             || (season_15 && bg_sim_core::season_15::rotates_out(spec.card_id))
         {
+            continue;
+        }
+        if let Some(req_tribe) = spec.lobby_tribe
+            && !tribe_in_lobby(req_tribe)
+        {
+            continue;
+        }
+        let req_met = match spec.board_req {
+            BoardReq::Any => true,
+            BoardReq::HasDeathrattle => remaining_has_deathrattle,
+            BoardReq::HasTribe(tribe) => remaining_has_tribe(tribe),
+            BoardReq::HasHandMinions { min_attack } => {
+                !scenario.friendly.hand.is_empty() && max_hand_attack >= min_attack
+            }
+        };
+        if !req_met {
             continue;
         }
         let live_card = find_card(cards, spec.card_id);
@@ -1126,6 +1404,13 @@ fn run_tech_scan(
             continue;
         }
         let tier = live_card.and_then(|card| card.tier).unwrap_or(spec.tier);
+        let tier = if season_15 {
+            bg_sim_core::season_15::card_changes(spec.card_id, false)
+                .tier
+                .unwrap_or(tier)
+        } else {
+            tier
+        };
         if tier > max_tech_tier {
             continue;
         }
@@ -1143,7 +1428,7 @@ fn run_tech_scan(
             tech_minion.health = changes.health.unwrap_or(tech_minion.health);
             bg_sim_core::apply_season_15_card_rules(spec.card_id, &mut tech_minion);
         }
-        for &slot in &slots {
+        for slot in slots_for(spec.slots) {
             let mut next = scenario.clone();
             next.friendly.minions.remove(target_idx);
             let insert_at = slot.min(next.friendly.minions.len());
@@ -1152,13 +1437,15 @@ fn run_tech_scan(
                 label: spec.label,
                 card_id: Some(spec.card_id),
                 add_keyword: None,
+                is_tribed: spec.lobby_tribe.is_some(),
                 slot: insert_at,
                 scenario: next,
             });
         }
     }
 
-    let target_kws = &scenario.friendly.minions[target_idx].keywords;
+    let target_unit = &scenario.friendly.minions[target_idx];
+    let target_kws = &target_unit.keywords;
     if !target_kws.contains(&Keyword::Taunt) {
         let mut next = scenario.clone();
         next.friendly.minions[target_idx]
@@ -1168,6 +1455,7 @@ fn run_tech_scan(
             label: "+ Taunt",
             card_id: None,
             add_keyword: Some("TAUNT"),
+            is_tribed: false,
             slot: target_idx,
             scenario: next,
         });
@@ -1181,6 +1469,36 @@ fn run_tech_scan(
             label: "+ Divine Shield",
             card_id: None,
             add_keyword: Some("DIVINE_SHIELD"),
+            is_tribed: false,
+            slot: target_idx,
+            scenario: next,
+        });
+    }
+    let reborn_candidate = target_unit.deathrattle.is_some()
+        || !target_unit.extra_deathrattles.is_empty()
+        || target_kws.contains(&Keyword::Venomous)
+        || target_kws.contains(&Keyword::Poisonous)
+        || target_unit.tribes.iter().any(|t| {
+            matches!(
+                t,
+                SimTribe::Beast
+                    | SimTribe::Mech
+                    | SimTribe::Undead
+                    | SimTribe::Quilboar
+                    | SimTribe::Aberration
+                    | SimTribe::All
+            )
+        });
+    if max_tech_tier >= 3 && reborn_candidate && !target_kws.contains(&Keyword::Reborn) {
+        let mut next = scenario.clone();
+        next.friendly.minions[target_idx]
+            .keywords
+            .push(Keyword::Reborn);
+        candidates.push(TechCandidate {
+            label: "+ Reborn",
+            card_id: None,
+            add_keyword: Some("REBORN"),
+            is_tribed: false,
             slot: target_idx,
             scenario: next,
         });
@@ -1216,7 +1534,13 @@ fn run_tech_scan(
         .filter(|e| e.completed > 0)
         .map_or(baseline_win_pct, |e| e.win_pct());
 
-    let mut best_per_key: HashMap<(Option<&'static str>, Option<&'static str>), TechSuggestion> =
+    struct RankedTech {
+        suggestion: TechSuggestion,
+        avg_dmg_taken: f32,
+        is_tribed: bool,
+    }
+
+    let mut best_per_key: HashMap<(Option<&'static str>, Option<&'static str>), RankedTech> =
         HashMap::new();
     for (cand, eval) in candidates.into_iter().zip(evals.into_iter().skip(1)) {
         if eval.completed == 0 {
@@ -1228,6 +1552,7 @@ fn run_tech_scan(
             continue;
         }
         let key = (cand.card_id, cand.add_keyword);
+        let avg_dmg_taken = eval.avg_dmg_taken();
         let suggestion = TechSuggestion {
             label: cand.label.to_owned(),
             card_id: cand.card_id.map(str::to_owned),
@@ -1237,22 +1562,38 @@ fn run_tech_scan(
             delta_win_pct: delta,
             new_win_pct,
         };
-        if best_per_key
-            .get(&key)
-            .is_none_or(|existing| suggestion.delta_win_pct > existing.delta_win_pct)
-        {
-            best_per_key.insert(key, suggestion);
+        let replace = match best_per_key.get(&key) {
+            None => true,
+            Some(existing) => {
+                suggestion.delta_win_pct > existing.suggestion.delta_win_pct + 0.05
+                    || ((suggestion.delta_win_pct - existing.suggestion.delta_win_pct).abs()
+                        <= 0.05
+                        && avg_dmg_taken < existing.avg_dmg_taken)
+            }
+        };
+        if replace {
+            best_per_key.insert(
+                key,
+                RankedTech {
+                    suggestion,
+                    avg_dmg_taken,
+                    is_tribed: cand.is_tribed,
+                },
+            );
         }
     }
 
-    let mut out: Vec<TechSuggestion> = best_per_key.into_values().collect();
-    out.sort_by(|a, b| {
-        b.delta_win_pct
-            .total_cmp(&a.delta_win_pct)
-            .then_with(|| a.label.cmp(&b.label))
+    let mut ranked: Vec<RankedTech> = best_per_key.into_values().collect();
+    ranked.sort_by(|a, b| {
+        b.suggestion
+            .delta_win_pct
+            .total_cmp(&a.suggestion.delta_win_pct)
+            .then_with(|| a.avg_dmg_taken.total_cmp(&b.avg_dmg_taken))
+            .then_with(|| a.is_tribed.cmp(&b.is_tribed))
+            .then_with(|| a.suggestion.label.cmp(&b.suggestion.label))
     });
-    out.truncate(3);
-    Some(out)
+    ranked.truncate(4);
+    Some(ranked.into_iter().map(|r| r.suggestion).collect())
 }
 
 pub fn spawn_post_match_worker(
@@ -5715,6 +6056,7 @@ mod tests {
             0.0,
             7,
             &cards,
+            &[],
             false,
             &sim_gen,
             1,
@@ -5734,6 +6076,7 @@ mod tests {
             0.0,
             7,
             &cards,
+            &[],
             false,
             &sim_gen,
             1,
@@ -5759,6 +6102,7 @@ mod tests {
             0.0,
             7,
             &cards,
+            &[],
             false,
             &sim_gen,
             1,
@@ -5958,6 +6302,7 @@ mod tests {
             0.0,
             1,
             &[],
+            &[],
             false,
             &sim_gen,
             0,
@@ -5975,6 +6320,7 @@ mod tests {
             0.0,
             1,
             &[],
+            &[],
             false,
             &sim_gen,
             0,
@@ -5983,6 +6329,321 @@ mod tests {
         assert!(
             s15.iter().any(|s| s.card_id.as_deref() == Some("BG22_402")),
             "Mantid Queen should be suggested in Season 15: {s15:?}"
+        );
+    }
+
+    #[test]
+    fn tech_scan_finds_ghastcoiler_and_sewer_lord_vs_scam_and_respects_lobby_tribes() {
+        use bg_sim_core::{CombatEffects, Minion as SimCoreMinion, Scenario, Warband};
+
+        // Two 3000/3000 stat sticks lose 100% to 3 Poisonous 1/4 scam minions (every trade kills
+        // a 3000/3000 and leaves the 3rd scam unit alive). Swapping one 3000/3000 for Ghastcoiler
+        // or Sewer Lord spawns multiple tokens that absorb & clear the Poisonous board and win!
+        let scenario = Scenario {
+            friendly: Warband {
+                tavern_tier: 5,
+                hero_health: 30,
+                minions: vec![
+                    SimCoreMinion {
+                        attack: 3000,
+                        health: 3000,
+                        tier: 6,
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 3000,
+                        health: 3000,
+                        tier: 6,
+                        ..Default::default()
+                    },
+                ],
+                effects: CombatEffects {
+                    season_15: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            opponent: Warband {
+                tavern_tier: 5,
+                hero_health: 30,
+                minions: vec![
+                    SimCoreMinion {
+                        attack: 1,
+                        health: 4,
+                        tier: 3,
+                        keywords: vec![Keyword::Poisonous],
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 1,
+                        health: 4,
+                        tier: 3,
+                        keywords: vec![Keyword::Poisonous],
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 1,
+                        health: 4,
+                        tier: 3,
+                        keywords: vec![Keyword::Poisonous],
+                        ..Default::default()
+                    },
+                ],
+                effects: CombatEffects {
+                    season_15: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+
+        let sim_gen = AtomicU64::new(1);
+        let with_beasts = run_tech_scan(
+            &scenario,
+            StartMode::PreCombat,
+            0,
+            0.0,
+            11,
+            &[],
+            &["BEAST".to_owned(), "PIRATE".to_owned()],
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            with_beasts
+                .iter()
+                .any(|s| s.card_id.as_deref() == Some("BGS_008")),
+            "Ghastcoiler should be suggested vs Poisonous scam when Beasts are in lobby: {with_beasts:?}"
+        );
+        assert!(
+            with_beasts
+                .iter()
+                .any(|s| s.card_id.as_deref() == Some("BG35_604")),
+            "Sewer Lord should be suggested vs Poisonous scam when Beasts are in lobby: {with_beasts:?}"
+        );
+
+        let without_beasts = run_tech_scan(
+            &scenario,
+            StartMode::PreCombat,
+            0,
+            0.0,
+            11,
+            &[],
+            &["DRAGON".to_owned(), "PIRATE".to_owned()],
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            without_beasts
+                .iter()
+                .all(|s| !matches!(s.card_id.as_deref(), Some("BGS_008" | "BG35_604"))),
+            "Beast techs must be filtered out when Beasts are not in lobby: {without_beasts:?}"
+        );
+    }
+
+    #[test]
+    fn tech_scan_finds_defense_mechanism_and_respects_mech_lobby() {
+        use bg_sim_core::{CombatEffects, Minion as SimCoreMinion, Scenario, Warband};
+
+        // Friendly has 1/1 flex slot + two 50/51 carries vs five enemies (two 2/50 + three 50/50).
+        // Baseline and single-target scam lose because 2 carries cannot clear 3× 50/50 + 2× 2/50.
+        // Defense Mechanism (3/10 Taunt) survives the 2/50 attacks and hands out multiple Divine
+        // Shields to the 50/51 carries so they sweep the board!
+        let enemy = |attack, health| SimCoreMinion {
+            attack,
+            health,
+            tier: 5,
+            ..Default::default()
+        };
+        let scenario = Scenario {
+            friendly: Warband {
+                tavern_tier: 5,
+                hero_health: 30,
+                minions: vec![
+                    SimCoreMinion {
+                        attack: 1,
+                        health: 1,
+                        tier: 1,
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 50,
+                        health: 51,
+                        tier: 6,
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 50,
+                        health: 51,
+                        tier: 6,
+                        ..Default::default()
+                    },
+                ],
+                effects: CombatEffects {
+                    season_15: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            opponent: Warband {
+                tavern_tier: 5,
+                hero_health: 30,
+                minions: vec![
+                    enemy(2, 50),
+                    enemy(2, 50),
+                    enemy(50, 50),
+                    enemy(50, 50),
+                    enemy(50, 50),
+                ],
+                effects: CombatEffects {
+                    season_15: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+
+        let sim_gen = AtomicU64::new(1);
+        let with_mechs = run_tech_scan(
+            &scenario,
+            StartMode::PreCombat,
+            0,
+            0.0,
+            17,
+            &[],
+            &["MECHANICAL".to_owned()],
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            with_mechs
+                .iter()
+                .any(|s| s.card_id.as_deref() == Some("BG37_182")),
+            "Defense Mechanism should be suggested when Mechs are in lobby: {with_mechs:?}"
+        );
+
+        let without_mechs = run_tech_scan(
+            &scenario,
+            StartMode::PreCombat,
+            0,
+            0.0,
+            17,
+            &[],
+            &["DRAGON".to_owned()],
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            without_mechs
+                .iter()
+                .all(|s| s.card_id.as_deref() != Some("BG37_182")),
+            "Defense Mechanism must not be suggested when Mechs are not in lobby: {without_mechs:?}"
+        );
+    }
+
+    #[test]
+    fn tech_scan_finds_titus_and_macaw_on_deathrattle_board() {
+        use bg_sim_core::{
+            CombatEffects, Deathrattle, FriendlyDeathrattle, Minion as SimCoreMinion, Scenario,
+            Tribe, Warband,
+        };
+
+        // Friendly has Goldrinn (6/6 DR: Beasts +6/+6) + 1/1 flex slot + three 10/10 Beasts
+        // vs four 17/17 enemy minions. Single-target scam (Spore/Leeroy/Mantid) cannot beat 4× 17/17,
+        // while Titus Rivendare / Monstrous Macaw double Goldrinn (+12/+12 -> 22/22 Beasts) and win!
+        let beast = |atk, hp| SimCoreMinion {
+            attack: atk,
+            health: hp,
+            tier: 5,
+            tribes: vec![Tribe::Beast],
+            ..Default::default()
+        };
+        let enemy = || SimCoreMinion {
+            attack: 17,
+            health: 17,
+            tier: 5,
+            ..Default::default()
+        };
+        let scenario = Scenario {
+            friendly: Warband {
+                tavern_tier: 5,
+                hero_health: 30,
+                minions: vec![
+                    SimCoreMinion {
+                        attack: 6,
+                        health: 6,
+                        tier: 6,
+                        tribes: vec![Tribe::Beast],
+                        deathrattle: Some(Deathrattle {
+                            count: 0,
+                            friendly_effect: Some(FriendlyDeathrattle::BuffBeastsThisCombat {
+                                attack: 6,
+                                health: 6,
+                            }),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    SimCoreMinion {
+                        attack: 1,
+                        health: 1,
+                        tier: 1,
+                        ..Default::default()
+                    },
+                    beast(10, 10),
+                    beast(10, 10),
+                    beast(10, 10),
+                ],
+                effects: CombatEffects {
+                    season_15: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            opponent: Warband {
+                tavern_tier: 5,
+                hero_health: 30,
+                minions: vec![enemy(), enemy(), enemy(), enemy()],
+                effects: CombatEffects {
+                    season_15: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            damage_cap: None,
+        };
+
+        let sim_gen = AtomicU64::new(1);
+        let res = run_tech_scan(
+            &scenario,
+            StartMode::PreCombat,
+            1,
+            0.0,
+            23,
+            &[],
+            &["BEAST".to_owned()],
+            false,
+            &sim_gen,
+            1,
+        )
+        .unwrap();
+        assert!(
+            res.iter().any(|s| s.card_id.as_deref() == Some("BG25_354")),
+            "Titus Rivendare should be suggested on a Deathrattle board: {res:?}"
+        );
+        assert!(
+            res.iter().any(|s| s.card_id.as_deref() == Some("BGS_078")),
+            "Monstrous Macaw should be suggested on a Deathrattle board when Beasts are in lobby: {res:?}"
         );
     }
 }

@@ -384,6 +384,10 @@ const PRINTED_KEYWORDS: &[&str] = &[
     "RESILIENT",
     "DEATHRATTLE",
     "BACON_RALLY",
+    "AURA",
+    "AVENGE",
+    "START_OF_COMBAT",
+    "TRIGGER_VISUAL",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -966,6 +970,7 @@ pub struct SimulatorView {
     pub friendly: Vec<SimMinion>,
     pub opponent_modifiers: Vec<String>,
     pub friendly_modifiers: Vec<String>,
+    active_tribes: Vec<String>,
     base_ctx: Option<SimBaseContext>,
     sandbox_season_15: bool,
     sandbox_preview_pool: Arc<Vec<PoolCard>>,
@@ -1061,6 +1066,7 @@ impl Default for SimulatorView {
             friendly: Vec::new(),
             opponent_modifiers: Vec::new(),
             friendly_modifiers: Vec::new(),
+            active_tribes: Vec::new(),
             base_ctx: None,
             sandbox_season_15: true,
             sandbox_preview_pool: Arc::default(),
@@ -1891,6 +1897,7 @@ impl SimulatorView {
         self.friendly_hero_power = req.round.friendly_hero_power;
         self.opponent_hp_history = req.opponent_hp_history;
         self.friendly_hp_history = req.friendly_hp_history;
+        self.active_tribes = req.active_tribes;
         self.opponent_is_ghost = req.round.opponent_ghost
             || req.round.opponent_hp >= 900
             || self.opponent_hero.contains("Kel'Thuzad")
@@ -2318,6 +2325,7 @@ impl SimulatorView {
         self.friendly_hero_power = req.round.friendly_hero_power.clone();
         self.opponent_hp_history = req.opponent_hp_history;
         self.friendly_hp_history = req.friendly_hp_history;
+        self.active_tribes = req.active_tribes;
         self.opponent_is_ghost = req
             .combat
             .as_ref()
@@ -2630,6 +2638,7 @@ impl SimulatorView {
             self.friendly_hp_history.clear();
             self.opponent_hp_history.clear();
         }
+        self.active_tribes = payload.active_tribes.clone();
         let opp_changed =
             !same_match || self.opponent_hero_card_id != payload.opponent_hero_card_id;
         if opp_changed {
@@ -4261,6 +4270,7 @@ impl SimulatorView {
                             let badge_txt = match sug.add_keyword.as_deref() {
                                 Some("TAUNT") => t("+TAUNT", "+ПРОВОК."),
                                 Some("DIVINE_SHIELD") => t("+SHIELD", "+ЩИТ"),
+                                Some("REBORN") => t("+REBORN", "+ПЕРЕР."),
                                 Some(other) => other,
                                 None => sug.label.as_str(),
                             };
@@ -5792,6 +5802,7 @@ impl SimulatorView {
             target_idx,
             baseline_win_pct,
             seed,
+            active_tribes: self.active_tribes.clone(),
             low_priority,
         });
     }
@@ -8885,7 +8896,26 @@ fn tech_suggestion_preview_minion(
                     "BG23_318" => (5, 6, 2, &["DEATHRATTLE"]),
                     "BGS_131" => (3, 1, 1, &["VENOMOUS"]),
                     "BG25_016" => (4, 3, 4, &["DIVINE_SHIELD", "WINDFURY", "BACON_RALLY"]),
-                    "BG36_620" => (4, 5, 10, &["TAUNT"]),
+                    "BG36_620" => (4, 5, 10, &["START_OF_COMBAT", "TAUNT", "TRIGGER_VISUAL"]),
+                    "BG34_604" => (4, 1, 10, &["STEALTH", "BACON_RALLY"]),
+                    "BG22_402" => (6, 5, 5, &["START_OF_COMBAT", "TRIGGER_VISUAL", "VENOMOUS"]),
+                    "BG25_354" => (5, 1, 7, &["AURA"]),
+                    "BGS_012" => (5, 3, 6, &["DEATHRATTLE"]),
+                    "BGS_008" => (5, 7, 7, &["DEATHRATTLE"]),
+                    "BG35_604" => (5, 4, 6, &["DEATHRATTLE"]),
+                    "BG37_182" => (5, 3, 10, &["TAUNT", "TRIGGER_VISUAL"]),
+                    "BG25_010" => (3, 2, 1, &["DEATHRATTLE"]),
+                    "BG26_817" => (4, 3, 2, &["CLEAVE"]),
+                    "BGS_078" => (4, 4, 3, &["BACON_RALLY"]),
+                    "BG24_500" => (3, 3, 2, &["START_OF_COMBAT", "TAUNT", "TRIGGER_VISUAL"]),
+                    "BG28_309" => (3, 5, 2, &["DEATHRATTLE"]),
+                    "BG34_142" => (
+                        5,
+                        4,
+                        5,
+                        &["DIVINE_SHIELD", "START_OF_COMBAT", "TRIGGER_VISUAL"],
+                    ),
+                    "BG26_354" => (6, 6, 6, &["START_OF_COMBAT", "TRIGGER_VISUAL"]),
                     _ => (4, 1, 1, &[]),
                 };
                 MinionEntry {
@@ -10122,6 +10152,7 @@ mod tests {
             ],
             friendly_hp_history: Vec::new(),
             opponent_hp_history: Vec::new(),
+            active_tribes: Vec::new(),
             order_audit: None,
             show_optimal: false,
         }
@@ -11256,6 +11287,7 @@ mod tests {
             }],
             friendly_modifiers: Vec::new(),
             opponent_modifiers: Vec::new(),
+            active_tribes: Vec::new(),
             opponent_is_first_attack_snapshot: false,
             synthetic_combat: None,
         };
