@@ -2125,6 +2125,41 @@ fn follow_directory_loop(
                     return;
                 }
                 match update {
+                    LatestUpdate::Reset => {
+                        tracker = Tracker::default();
+                        if build_num > 0 {
+                            tracker.set_build_metadata(build_num, "");
+                        }
+                        current_log_path = None;
+                        seen_combats.clear();
+                        seen_combats.shrink_to_fit();
+                        saved_rounds = 0;
+                        saved_game_over = false;
+                        active_db_match_id = None;
+                        dirty = false;
+                        batch_had_live_lines = false;
+                        last_synced_local_seq = 0;
+                        pending_backfill = None;
+                        {
+                            let mut live = shared.live.write().unwrap();
+                            live.log_connected = false;
+                            live.active_log_path = None;
+                            live.active_match_record = None;
+                            live.snapshot = None;
+                            live.live_sim = None;
+                            live.overlay_state = Arc::new(empty_overlay_state());
+                            live.db_match_id = None;
+                            live.log_status =
+                                shared.compute_log_status(false, live.hs_running, false);
+                            live.state_revision += 1;
+                        }
+                        shared.live_match_active.store(false, Ordering::Release);
+                        shared.has_counters.store(false, Ordering::Release);
+                        shared.has_partial_details.store(false, Ordering::Release);
+                        shared.refresh_audit_yield();
+                        request_repaint_root_companion(&ctx);
+                        request_repaint_live_overlays(&ctx);
+                    }
                     LatestUpdate::Opened { path, plan } => {
                         tracker = Tracker::default();
                         if build_num > 0 {
@@ -3276,6 +3311,8 @@ pub fn spawn_window_tracker(ctx: egui::Context, shared: Arc<SharedRuntime>) {
                                 live.active_match_record = None;
                                 live.snapshot = None;
                                 live.live_sim = None;
+                                live.overlay_state = Arc::new(empty_overlay_state());
+                                live.db_match_id = None;
                             }
                             live.state_revision += 1;
                             true
@@ -3287,7 +3324,10 @@ pub fn spawn_window_tracker(ctx: egui::Context, shared: Arc<SharedRuntime>) {
                         shared.hs_running.store(hs_now, Ordering::Release);
                         if !hs_now {
                             shared.live_match_active.store(false, Ordering::Release);
+                            shared.has_counters.store(false, Ordering::Release);
+                            shared.has_partial_details.store(false, Ordering::Release);
                             shared.refresh_audit_yield();
+                            request_repaint_live_overlays(&ctx);
                         }
                         ctx.request_repaint_of(ViewportId::ROOT);
                     }

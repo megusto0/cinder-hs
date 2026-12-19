@@ -18,19 +18,47 @@ const MAX_LINE: usize = 1024 * 1024;
 
 pub fn latest_power_log(directory: &Path) -> io::Result<Option<PathBuf>> {
     let sessions = fs::read_dir(directory)?;
-    let mut latest = candidate(directory);
+    let direct = candidate(directory);
+    let mut newest_session: Option<(String, PathBuf, SystemTime)> = None;
     for entry in sessions {
         let entry = entry?;
-        if entry.file_type()?.is_dir()
-            && entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("Hearthstone_")
-        {
-            latest = latest.max(candidate(&entry.path()));
+        if entry.file_type()?.is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("Hearthstone_") {
+                let mtime = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                let replace = newest_session
+                    .as_ref()
+                    .is_none_or(|(best_name, _, _)| name > *best_name);
+                if replace {
+                    newest_session = Some((name, entry.path(), mtime));
+                }
+            }
         }
     }
-    Ok(latest.map(|(_, path)| path))
+    if let Some((_, session_dir, session_mtime)) = newest_session {
+        // Never fall back to a superseded older session's Power.log once Hearthstone has
+        // created a newer `Hearthstone_*` session directory (which only creates `Power.log`
+        // once the first match of the new session begins).
+        let session_log = candidate(&session_dir);
+        let best = match (direct, session_log) {
+            (Some((d_time, d_path)), Some((s_time, s_path))) => {
+                if d_time > s_time {
+                    Some(d_path)
+                } else {
+                    Some(s_path)
+                }
+            }
+            (Some((d_time, d_path)), None) if d_time > session_mtime => Some(d_path),
+            (_, Some((_, s_path))) => Some(s_path),
+            _ => None,
+        };
+        return Ok(best);
+    }
+    Ok(direct.map(|(_, path)| path))
 }
 
 fn candidate(directory: &Path) -> Option<(SystemTime, PathBuf)> {
@@ -66,9 +94,18 @@ pub struct AttachPlan {
 
 #[derive(Debug)]
 pub enum LatestUpdate<'a> {
-    Opened { path: &'a Path, plan: AttachPlan },
-    Line { bytes: &'a [u8], historical: bool },
+    Opened {
+        path: &'a Path,
+        plan: AttachPlan,
+    },
+    Line {
+        bytes: &'a [u8],
+        historical: bool,
+    },
     CaughtUp,
+    /// Emitted when a newer `Hearthstone_*` session directory supersedes the previously
+    /// attached `Power.log` before the new session has created its own `Power.log`.
+    Reset,
 }
 
 const POWER_PREFIX: &[u8] = b"GameState.DebugPrintPower() - ";
@@ -583,6 +620,8 @@ pub fn follow_latest_with_poll(
                         ));
                     }
                 }
+            } else if active.take().is_some() {
+                consume(LatestUpdate::Reset);
             }
             last_rescan = Instant::now();
             rescan_needed = false;
@@ -895,5 +934,84 @@ D 18:10:00.0000004 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS\n";
         assert_eq!(plan.attach_offset, m1.len() as u64);
         assert_eq!(plan.skipped_completed.len(), 1);
         assert_eq!(plan.skipped_completed[0].end_offset, Some(m1.len() as u64));
+    }
+
+    #[test]
+    fn latest_power_log_ignores_older_session_when_newer_session_has_no_power_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_session = dir.path().join("Hearthstone_2026_12_19_12_19_37");
+        let new_session = dir.path().join("Hearthstone_2026_12_19_22_30_31");
+        std::fs::create_dir_all(&old_session).unwrap();
+        let old_log = old_session.join("Power.log");
+        std::fs::write(&old_log, "old combat\n").unwrap();
+
+        assert_eq!(latest_power_log(dir.path()).unwrap(), Some(old_log));
+
+        // Relogin creates a newer Hearthstone_* directory without Power.log yet.
+        std::fs::create_dir_all(&new_session).unwrap();
+        assert_eq!(latest_power_log(dir.path()).unwrap(), None);
+
+        // Once the first match of the new session creates Power.log, attach immediately.
+        let new_log = new_session.join("Power.log");
+        std::fs::write(&new_log, "new match\n").unwrap();
+        assert_eq!(latest_power_log(dir.path()).unwrap(), Some(new_log));
+    }
+
+    #[test]
+    fn follow_latest_emits_reset_when_newer_session_dir_supersedes_active_log() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let old_session = dir.path().join("Hearthstone_2026_12_19_12_19_37");
+        std::fs::create_dir_all(&old_session).unwrap();
+        std::fs::write(
+            old_session.join("Power.log"),
+            "D 12:00:00.0000001 GameState.DebugPrintPower() - CREATE_GAME\n",
+        )
+        .unwrap();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_w = Arc::clone(&stop);
+        let opened = Arc::new(AtomicBool::new(false));
+        let opened_w = Arc::clone(&opened);
+        let reset = Arc::new(AtomicBool::new(false));
+        let reset_w = Arc::clone(&reset);
+
+        let dir_path = dir.path().to_path_buf();
+        let handle = std::thread::spawn(move || {
+            follow_latest_with_poll(
+                &dir_path,
+                || stop_w.load(Ordering::Acquire),
+                || Duration::from_millis(20),
+                |upd| match upd {
+                    LatestUpdate::Opened { .. } => opened_w.store(true, Ordering::Release),
+                    LatestUpdate::Reset => reset_w.store(true, Ordering::Release),
+                    _ => {}
+                },
+            )
+        });
+
+        let t0 = Instant::now();
+        while !opened.load(Ordering::Acquire) {
+            assert!(
+                t0.elapsed() < Duration::from_secs(2),
+                "never opened old log"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Simulate Hearthstone relogin creating a newer empty session folder.
+        std::fs::create_dir_all(dir.path().join("Hearthstone_2026_12_19_22_30_31")).unwrap();
+
+        let t1 = Instant::now();
+        while !reset.load(Ordering::Acquire) {
+            assert!(t1.elapsed() < Duration::from_secs(2), "never emitted Reset");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        stop.store(true, Ordering::Release);
+        handle.join().unwrap().unwrap();
     }
 }
