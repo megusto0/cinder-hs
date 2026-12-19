@@ -1127,6 +1127,7 @@ pub(super) mod bbits {
     pub(crate) const FIRST_DEATH_SHARED: u16 = 1 << 7;
     pub(crate) const FIRST_SUMMON_CAPTURED: u16 = 1 << 8;
     pub(crate) const FIRST_SOC_CONSUMED: u16 = 1 << 9;
+    pub(crate) const HAS_LOCKBOX: u16 = 1 << 10;
     pub(crate) const HAS_FIRST_DEAD_DEMON: u16 = 1 << 11;
     pub(crate) const DEFER_SPACE_SUMMONS: u16 = 1 << 12;
     pub(crate) const DEITY_EVER_AWAKENED: u16 = 1 << 13;
@@ -1293,6 +1294,7 @@ impl Board {
         self.set_bbit(bbits::BLESSED_OR_BLIGHTED, effects.blessed_or_blighted);
         self.set_bbit(bbits::ANOMALOUS_TWIN, effects.anomalous_twin);
         self.set_bbit(bbits::WINGMEN, effects.wingmen);
+        self.set_bbit(bbits::HAS_LOCKBOX, effects.has_lockbox);
         self.set_bbit(bbits::TENTACULAR_PENDING, effects.tentacular.is_some());
         self.deathly_phylactery_charges = effects.deathly_phylactery_charges;
         self.boon_of_beetles = effects.boon_of_beetles;

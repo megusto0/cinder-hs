@@ -9410,3 +9410,335 @@ fn round_6_reborn_prototype_builder_regression_allows_observed_tie() {
         sim.losses
     );
 }
+
+#[test]
+fn timewarped_breakout_lockbox_does_not_trigger_peggy_when_lockbox_already_in_hand() {
+    use crate::{
+        CombatEffects, Deathrattle, FriendlyDeathrattle, Keyword, Minion, OnHandAddEffect,
+        RallyEffect, Scenario, Tribe, Warband,
+    };
+
+    // 1. Unit check: when `has_lockbox = true`, Timewarped Breakout's Rally + Deathrattle
+    //    must NOT trigger Peggy Sturdybone (`OnHandAddEffect`). When `has_lockbox = false`,
+    //    it must trigger Peggy AT MOST ONCE (Rally adds Lockbox, Deathrattle only ticks timer).
+    let mk_breakout_vs_taunt = |has_lockbox: bool| {
+        let effects = CombatEffects {
+            has_lockbox,
+            ..Default::default()
+        };
+        Scenario {
+            friendly: Warband {
+                tavern_tier: 4,
+                hero_health: 35,
+                minions: vec![
+                    Minion {
+                        attack: 13,
+                        health: 11,
+                        tier: 3,
+                        tribes: vec![Tribe::Pirate],
+                        rally: Some(RallyEffect::GainLockbox),
+                        deathrattle: Some(Deathrattle {
+                            count: 0,
+                            friendly_effect: Some(FriendlyDeathrattle::GainLockbox),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    Minion {
+                        attack: 10,
+                        health: 10,
+                        tier: 3,
+                        tribes: vec![Tribe::Pirate],
+                        on_card_added_to_hand: Some(OnHandAddEffect::BuffRandomOtherTribe {
+                            tribe: Tribe::Pirate,
+                            attack: 2,
+                            health: 2,
+                            repeats: NonZeroU8::new(1).unwrap(),
+                        }),
+                        ..Default::default()
+                    },
+                ],
+                effects,
+                ..Default::default()
+            },
+            opponent: Warband {
+                tavern_tier: 4,
+                hero_health: 44,
+                minions: vec![Minion {
+                    attack: 12,
+                    health: 8,
+                    tier: 1,
+                    keywords: vec![Keyword::Taunt, Keyword::Resilient],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            damage_cap: Some(10),
+        }
+    };
+    // With has_lockbox = true: Breakout stays 13/11 -> ceil(13/2) = 7 dmg -> Bubble Gunner survives
+    // at 12/1 and kills Breakout (11 - 12 <= 0), then Bubble Gunner (12/1) trades with Peggy (10/10) -> TIE.
+    // With has_lockbox = false: Rally adds Lockbox ONCE -> Peggy buffs Breakout 13/11 -> 15/13 ->
+    // ceil(15/2) = 8 one-shots Bubble Gunner AND Breakout survives at 15/1 -> WIN for 10 damage.
+    let sim_with = crate::simulate(
+        &mk_breakout_vs_taunt(true),
+        crate::Settings {
+            iterations: 200,
+            seed: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sim_without = crate::simulate(
+        &mk_breakout_vs_taunt(false),
+        crate::Settings {
+            iterations: 200,
+            seed: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(sim_with.completed > 0);
+    assert_eq!(
+        sim_with.ties, sim_with.completed,
+        "when Lockbox is already held, Breakout must NOT get Peggy buff -> trades into Bubble Gunner and Peggy ties (W={}, T={}, L={})",
+        sim_with.wins, sim_with.ties, sim_with.losses
+    );
+    assert_eq!(sim_with.wins, 0);
+    assert!(sim_without.completed > 0);
+    assert_eq!(sim_without.wins, sim_without.completed);
+    assert_eq!(
+        sim_without.damage.maximum,
+        Some(10),
+        "when no Lockbox is held, Breakout Rally adds Lockbox once and survives with +2/+2"
+    );
+
+    // 1b. Once-only check: when has_lockbox = false and Breakout attacks & dies, Rally adds Lockbox
+    //     ONCE (+2/+2 to Swabbie -> 5/12), and Deathrattle must NOT trigger Peggy a second time
+    //     (a second trigger would make Swabbie 7/14 and win instead of tying).
+    let once_only = Scenario {
+        friendly: Warband {
+            tavern_tier: 4,
+            hero_health: 35,
+            minions: vec![
+                Minion {
+                    attack: 5,
+                    health: 1,
+                    tier: 3,
+                    rally: Some(RallyEffect::GainLockbox),
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::GainLockbox),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 1,
+                    health: 1,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    on_card_added_to_hand: Some(OnHandAddEffect::BuffRandomOtherTribe {
+                        tribe: Tribe::Pirate,
+                        attack: 2,
+                        health: 2,
+                        repeats: NonZeroU8::new(1).unwrap(),
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 10,
+                    tier: 1,
+                    tribes: vec![Tribe::Pirate],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: Warband {
+            tavern_tier: 4,
+            hero_health: 44,
+            minions: vec![Minion {
+                attack: 12,
+                health: 11,
+                tier: 3,
+                keywords: vec![Keyword::Taunt],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        damage_cap: Some(10),
+    };
+    let sim_once = crate::simulate(
+        &once_only,
+        crate::Settings {
+            iterations: 200,
+            seed: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(sim_once.completed > 0);
+    assert_eq!(
+        sim_once.ties, sim_once.completed,
+        "Rally adds Lockbox once (+2/+2 -> 5/12) and Deathrattle must NOT trigger Peggy a second time (got W={}, T={}, L={})",
+        sim_once.wins, sim_once.ties, sim_once.losses
+    );
+
+    // 2. Observed Round 6 regression: with opponent already holding Lockbox, friendly board
+    //    must have non-zero win probability (previously 0.0% W across 10,000 trials).
+    let opp_effects = CombatEffects {
+        has_lockbox: true,
+        ..Default::default()
+    };
+    let r6 = Scenario {
+        friendly: Warband {
+            tavern_tier: 4,
+            hero_health: 35,
+            minions: vec![
+                Minion {
+                    attack: 8,
+                    health: 6,
+                    tier: 3,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 8,
+                    health: 10,
+                    tier: 5,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 8,
+                    health: 4,
+                    tier: 2,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 6,
+                    health: 5,
+                    tier: 1,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 6,
+                    health: 5,
+                    tier: 1,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 7,
+                    health: 6,
+                    tier: 2,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 12,
+                    health: 8,
+                    tier: 1,
+                    golden: true,
+                    reborn_attack: Some(4),
+                    keywords: vec![
+                        Keyword::Taunt,
+                        Keyword::Reborn,
+                        Keyword::Windfury,
+                        Keyword::Resilient,
+                    ],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: Warband {
+            tavern_tier: 4,
+            hero_health: 44,
+            minions: vec![
+                Minion {
+                    attack: 13,
+                    health: 11,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    rally: Some(RallyEffect::GainLockbox),
+                    deathrattle: Some(Deathrattle {
+                        count: 0,
+                        friendly_effect: Some(FriendlyDeathrattle::GainLockbox),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 18,
+                    health: 17,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    on_card_added_to_hand: Some(OnHandAddEffect::BuffRandomOtherTribe {
+                        tribe: Tribe::Pirate,
+                        attack: 2,
+                        health: 2,
+                        repeats: NonZeroU8::new(1).unwrap(),
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 16,
+                    health: 15,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    on_card_added_to_hand: Some(OnHandAddEffect::BuffRandomOtherTribe {
+                        tribe: Tribe::Pirate,
+                        attack: 2,
+                        health: 2,
+                        repeats: NonZeroU8::new(1).unwrap(),
+                    }),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 9,
+                    health: 7,
+                    tier: 2,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 8,
+                    health: 5,
+                    tier: 2,
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 5,
+                    health: 6,
+                    tier: 3,
+                    tribes: vec![Tribe::Pirate],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 4,
+                    health: 3,
+                    tier: 1,
+                    keywords: vec![Keyword::Taunt],
+                    ..Default::default()
+                },
+            ],
+            effects: opp_effects,
+            ..Default::default()
+        },
+        damage_cap: Some(10),
+    };
+    let sim_r6 = crate::simulate(
+        &r6,
+        crate::Settings {
+            iterations: 10_000,
+            seed: 42,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        sim_r6.wins > 0,
+        "Round 6 observed win must now be reachable (got W={}, T={}, L={})",
+        sim_r6.wins,
+        sim_r6.ties,
+        sim_r6.losses
+    );
+}

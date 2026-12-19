@@ -220,12 +220,10 @@ pub(crate) fn rally(card_id: &str) -> Option<RallyEffect> {
             attack: u16::from(copies.get()),
             health: u16::from(copies.get()),
         },
-        "BG34_Giant_585"
-        | "BG34_PreMadeChamp_091"
-        | "BG37_327"
-        | "BG37_521"
-        | "BG37_Giant_230"
-        | "BG37_Giant_400" => RallyEffect::GainHandCards { count: copies },
+        "BG34_Giant_585" | "BG34_PreMadeChamp_091" | "BG37_327" | "BG37_521" | "BG37_Giant_400" => {
+            RallyEffect::GainHandCards { count: copies }
+        }
+        "BG37_Giant_230" => RallyEffect::GainLockbox,
         "BG37_Giant_304" => RallyEffect::NoOp,
         _ => return None,
     })
@@ -498,7 +496,6 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         | "BG37_Giant_302"
         | "BG37_304"
         | "BG37_514"
-        | "BG37_Giant_230"
         | "BG37_Giant_400"
         | "BG37_Giant_535"
         | "BG37_Giant_816"
@@ -523,7 +520,6 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         | "BG37_Giant_302_G"
         | "BG37_304_G"
         | "BG37_514_G"
-        | "BG37_Giant_230_G"
         | "BG37_Giant_400_G"
         | "BG37_Giant_535_G"
         | "BG37_Giant_816_G"
@@ -542,6 +538,7 @@ pub(crate) fn deathrattle(card_id: &str) -> Option<Deathrattle> {
         | "BG36_731_G" => Some(GainHandCards {
             count: NonZeroU8::new(2).unwrap(),
         }),
+        "BG37_Giant_230" | "BG37_Giant_230_G" | "BG36_521" | "BG36_521_G" => Some(GainLockbox),
         "BG34_856"
         | "BG34_856_G"
         | "BG34_Giant_001"

@@ -866,6 +866,20 @@ fn apply_side_snapshot_common(
     let (hand, has_hidden_hand) =
         hand_minions(state, cards, side_fighter, warband.effects.season_15);
     warband.hand = hand;
+    let has_explicit_lockbox = state
+        .hand
+        .iter()
+        .any(|e| e.card_id.as_deref() == Some("BG36_520t"));
+    let has_inferred_hidden_lockbox = has_hidden_hand
+        && state.minions.iter().any(|m| {
+            matches!(
+                m.card_id.as_deref(),
+                Some("BG37_Giant_230" | "BG37_Giant_230_G" | "BG36_520" | "BG36_520_G")
+            )
+        });
+    if has_explicit_lockbox || has_inferred_hidden_lockbox {
+        warband.effects.has_lockbox = true;
+    }
     if start_mode == StartMode::FirstAttackSnapshot
         && warband.minions.len() == crate::MAX_BOARD_SIZE
     {
@@ -2311,9 +2325,11 @@ fn combat_effects_active(effects: &CombatEffects) -> bool {
         bronzebeard_portrait,
         secrets,
         secrets_len,
+        has_lockbox,
         overflowed,
     } = effects;
     *season_15
+        || *has_lockbox
         || *blessed_or_blighted
         || *anomalous_twin
         || *wingmen

@@ -1527,6 +1527,8 @@ pub enum RallyEffect {
     GainHandCards {
         count: NonZeroU8,
     },
+    /// Timewarped Breakout: get a Lockbox only if the owner does not already hold one.
+    GainLockbox,
     /// Bronze Timewalker: add `count` random Chromadrakes to hand.
     GainRandomChromadrake {
         count: NonZeroU8,
@@ -1903,6 +1905,8 @@ pub enum FriendlyDeathrattle {
     GainHandCards {
         count: NonZeroU8,
     },
+    /// Timewarped Breakout / Locked-up Mutineer: get a Lockbox only if the owner does not already hold one.
+    GainLockbox,
     /// Conveyor Construct: add `count` random Magnetic Volumizers to hand.
     GainRandomVolumizer {
         count: NonZeroU8,
@@ -2209,6 +2213,10 @@ pub struct CombatEffects {
     /// Active Combat Secrets.
     pub secrets: [Option<CombatSecret>; 5],
     pub secrets_len: u8,
+    /// Player already holds an unplayable Lockbox (`BG36_520t`) in hand; subsequent Lockbox
+    /// triggers shorten its timer instead of adding a new card to hand.
+    #[serde(default)]
+    pub has_lockbox: bool,
     /// Set when any fixed-capacity side effect array drops an excess item.
     #[serde(default)]
     pub overflowed: bool,

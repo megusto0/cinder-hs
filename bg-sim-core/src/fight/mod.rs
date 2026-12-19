@@ -736,6 +736,13 @@ impl Board {
         self.trigger_hand_add_listeners(templates);
     }
 
+    fn trigger_lockbox_gain(&mut self, templates: &[UnitTemplate]) {
+        if !self.bbit(bbits::HAS_LOCKBOX) {
+            self.set_bbit(bbits::HAS_LOCKBOX, true);
+            self.trigger_non_minion_hand_add(templates);
+        }
+    }
+
     fn buff_random_hand(
         &mut self,
         attack: i32,
@@ -4809,6 +4816,9 @@ impl Board {
                 for _ in 0..count.get() {
                     self.trigger_non_minion_hand_add(templates);
                 }
+            }
+            FriendlyDeathrattle::GainLockbox => {
+                self.trigger_lockbox_gain(templates);
             }
             FriendlyDeathrattle::GainRandomVolumizer { count } => {
                 self.gain_random_volumizer(count.get(), pools, random);
@@ -9889,6 +9899,9 @@ fn trigger_rally(
             for _ in 0..count.get() {
                 attackers.trigger_non_minion_hand_add(templates);
             }
+        }
+        RallyEffect::GainLockbox => {
+            attackers.trigger_lockbox_gain(templates);
         }
         RallyEffect::GainRandomChromadrake { count } => {
             attackers.gain_random_chromadrake(count.get(), pools, random);
