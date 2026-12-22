@@ -592,6 +592,20 @@ impl Unit {
     }
 
     #[inline(always)]
+    pub(super) fn reborn_full_enchant(self) -> bool {
+        self.deaths_since_avenge & 0x40 != 0
+    }
+
+    #[inline(always)]
+    pub(super) fn set_reborn_full_enchant(&mut self, full: bool) {
+        if full {
+            self.deaths_since_avenge |= 0x40;
+        } else {
+            self.deaths_since_avenge &= !0x40;
+        }
+    }
+
+    #[inline(always)]
     pub(super) fn bit(self, mask: u32) -> bool {
         self.bits & mask != 0
     }

@@ -9744,6 +9744,77 @@ fn timewarped_breakout_lockbox_does_not_trigger_peggy_when_lockbox_already_in_ha
 }
 
 #[test]
+fn timewarped_hag_gives_right_undead_full_health_reborn_with_stats() {
+    // Friendly: Timewarped Hag (14/8) left of a 100/100 Undead (base 2/6).
+    // Opponent: a 100/100 Taunt + a 50/50. Without Hag's full-health Reborn, the Undead either
+    // dies permanently or reborns as 2/1 and loses to the 50/50; with Hag, it reborns as 100/100
+    // and cleanly wins 100% of fights!
+    let hag_rule = crate::rules::start_of_combat_rule("BG34_Giant_342")
+        .expect("BG34_Giant_342 must resolve to GrantUndeadFullReborn");
+    let sc = Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 14,
+                    health: 8,
+                    tier: 5,
+                    tribes: vec![Tribe::Undead],
+                    start_of_combat_rule: Some(hag_rule),
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 100,
+                    health: 100,
+                    base_attack: Some(2),
+                    base_health: Some(6),
+                    tier: 5,
+                    tribes: vec![Tribe::Undead],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 5,
+            hero_health: 30,
+            minions: vec![
+                Minion {
+                    attack: 100,
+                    health: 100,
+                    tier: 5,
+                    keywords: vec![Keyword::Taunt],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 50,
+                    health: 50,
+                    tier: 5,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        damage_cap: Some(15),
+    };
+    let sim = crate::simulate(
+        &sc,
+        crate::Settings {
+            iterations: 500,
+            seed: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.wins, 500,
+        "Timewarped Hag must reborn the 100/100 Undead with full 100/100 health (got W={}, T={}, L={})",
+        sim.wins, sim.ties, sim.losses
+    );
+}
+
+#[test]
 fn patron_gatherer_mission_triggers_when_mid_combat_summons_fill_warband() {
     // Reproduces Round 5 unexpected report (`cinder_unexpected_r5_1797901810482.json`):
     // Opponent has Great Direwolf (6/6), Golden Harmless Bonehead (2/2, DR: summon 4x 1/1 Skeleton),

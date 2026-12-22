@@ -1220,6 +1220,11 @@ pub enum StartOfCombatRule {
     TransformIntoLeftMinion {
         golden: bool,
     },
+    /// Timewarped Hag (`BG34_Giant_342`): give right Undead (or adjacent Undead when golden)
+    /// Reborn and "This is Reborn with full Health and enchantments".
+    GrantUndeadFullReborn {
+        both_neighbors: bool,
+    },
     GrantDeathrattle {
         tribe: Option<Tribe>,
         other_only: bool,

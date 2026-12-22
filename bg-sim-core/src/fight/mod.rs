@@ -3718,15 +3718,22 @@ impl Board {
             if self.len() == MAX_BOARD_SIZE || !unit.has(Keyword::Reborn, templates) {
                 continue;
             }
+            let keep_full = unit.reborn_full_enchant();
             unit.gain_undead_attack(self.undead_attack_bonus - wave.undead_bonus_before);
-            let flags = unit.initial_flags() & !Keyword::Reborn.bit();
+            let flags = if keep_full {
+                (unit.flags() | unit.initial_flags()) & !Keyword::Reborn.bit()
+            } else {
+                unit.initial_flags() & !Keyword::Reborn.bit()
+            };
             unit.knight_died(self.knight_deaths - wave.knight_deaths_before, templates);
             unit.sanlayn_scribe_died(
                 self.sanlayn_scribe_deaths - wave.sanlayn_deaths_before,
                 templates,
             );
             let tpl = unit.tpl(templates);
-            let (attack, health) = if let Some(mut knight) = tpl.eternal_knight {
+            let (attack, health) = if keep_full {
+                (unit.attack, unit.health.saturating_add(unit.damage).max(1))
+            } else if let Some(mut knight) = tpl.eternal_knight {
                 knight.previous_deaths = u32::try_from(unit.mut_a.max(0)).unwrap_or(0);
                 knight.undead_attack_bonus = knight
                     .undead_attack_bonus
@@ -3791,21 +3798,23 @@ impl Board {
             copy.killed_by = 0;
             copy.set_bit(ubits::KILLED_BY_ATTACK, false);
             copy.set_bit(ubits::SOC_CONSUMED, true);
-            copy.salvage_slots = [NO_SLOT; 2];
-            copy.set_salvage_len(0);
-            copy.granted_drs = [0; 2];
-            copy.set_granted_dr_len(0);
-            copy.dr_overflow_slot |= 0xF0;
-            copy.leapfrogger_normal = 0;
-            copy.leapfrogger_golden = 0;
-            copy.blood_gem_atk = 0;
-            copy.blood_gem_hp = 0;
-            Unit::init_mut_fields(&mut copy, tpl);
-            if tpl.combat_mission.is_some() {
-                copy.mut_b = unit.mut_b;
-            }
-            if tpl.eternal_knight.is_some() || tpl.sanlayn_scribe.is_some() {
-                copy.mut_a = unit.mut_a;
+            if !keep_full {
+                copy.salvage_slots = [NO_SLOT; 2];
+                copy.set_salvage_len(0);
+                copy.granted_drs = [0; 2];
+                copy.set_granted_dr_len(0);
+                copy.dr_overflow_slot |= 0xF0;
+                copy.leapfrogger_normal = 0;
+                copy.leapfrogger_golden = 0;
+                copy.blood_gem_atk = 0;
+                copy.blood_gem_hp = 0;
+                Unit::init_mut_fields(&mut copy, tpl);
+                if tpl.combat_mission.is_some() {
+                    copy.mut_b = unit.mut_b;
+                }
+                if tpl.eternal_knight.is_some() || tpl.sanlayn_scribe.is_some() {
+                    copy.mut_a = unit.mut_a;
+                }
             }
             let insert_at = (position + wave.tokens_through[dead] + reborn).min(self.len());
             if let Some(reborn_pos) = self.insert(insert_at, copy, pools) {
@@ -5588,12 +5597,12 @@ impl Board {
             };
             {
                 let survivor = &mut self.slots[index];
-                survivor.deaths_since_avenge = (survivor.deaths_since_avenge & 0x80)
-                    | ((survivor.deaths_since_avenge & 0x7F) + 1);
-                if (survivor.deaths_since_avenge & 0x7F) < avenge.deaths.get() {
+                survivor.deaths_since_avenge = (survivor.deaths_since_avenge & 0xC0)
+                    | ((survivor.deaths_since_avenge & 0x3F) + 1);
+                if (survivor.deaths_since_avenge & 0x3F) < avenge.deaths.get() {
                     continue;
                 }
-                survivor.deaths_since_avenge &= 0x80;
+                survivor.deaths_since_avenge &= 0xC0;
             }
             match avenge.effect {
                 AvengeEffect::DivineShield => {
@@ -8086,6 +8095,22 @@ fn execute_unit_soc_rule(
                 if golden {
                     friendly.make_golden(index, pools);
                 }
+            }
+        }
+        StartOfCombatRule::GrantUndeadFullReborn { both_neighbors } => {
+            let mut apply_to = |pos: usize| {
+                if pos < friendly.len()
+                    && !friendly.slots[pos].is_dead()
+                    && friendly.slots[pos].is_tribe(Tribe::Undead)
+                {
+                    let u = &mut friendly.slots[pos];
+                    u.add_flag_bits(Keyword::Reborn.bit());
+                    u.set_reborn_full_enchant(true);
+                }
+            };
+            apply_to(index + 1);
+            if both_neighbors && index > 0 {
+                apply_to(index - 1);
             }
         }
         StartOfCombatRule::GrantDeathrattle {
