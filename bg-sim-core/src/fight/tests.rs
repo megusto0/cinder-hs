@@ -9742,3 +9742,131 @@ fn timewarped_breakout_lockbox_does_not_trigger_peggy_when_lockbox_already_in_ha
         sim_r6.losses
     );
 }
+
+#[test]
+fn patron_gatherer_mission_triggers_when_mid_combat_summons_fill_warband() {
+    // Reproduces Round 5 unexpected report (`cinder_unexpected_r5_1797901810482.json`):
+    // Opponent has Great Direwolf (6/6), Golden Harmless Bonehead (2/2, DR: summon 4x 1/1 Skeleton),
+    // and two uncompleted Patron Gatherers (BG37_400, 2/3, Mission: Fill warband -> +2/+1 to all).
+    // When Golden Bonehead dies with 3 other minions alive, its 4 Skeletons fill the warband to 7,
+    // firing BOTH Patron Gatherers for +4/+2 across all 7 minions — turning a 100% win into a real tie/loss!
+    let mut spawn = Minion {
+        attack: 4,
+        health: 5,
+        tier: 2,
+        tribes: vec![Tribe::Aberration],
+        keywords: vec![Keyword::Taunt],
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG36_116", &mut spawn);
+
+    let mut bonehead = Minion {
+        attack: 2,
+        health: 2,
+        tier: 1,
+        golden: true,
+        tribes: vec![Tribe::Undead],
+        deathrattle: crate::rules::deathrattle("BG28_300_G"),
+        ..Default::default()
+    };
+    crate::apply_season_15_card_rules("BG28_300_G", &mut bonehead);
+
+    let make_gatherer = |remaining: u16| {
+        let mut g = Minion {
+            attack: 2,
+            health: 3,
+            tier: 1,
+            ..Default::default()
+        };
+        crate::apply_season_15_card_rules("BG37_400", &mut g);
+        g.combat_mission.as_mut().unwrap().remaining = remaining;
+        g
+    };
+
+    let build_sc = |remaining: u16| Scenario {
+        friendly: crate::Warband {
+            tavern_tier: 3,
+            hero_health: 48,
+            minions: vec![
+                spawn.clone(),
+                Minion {
+                    attack: 5,
+                    health: 8,
+                    tier: 1,
+                    golden: true,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 5,
+                    health: 8,
+                    tier: 1,
+                    golden: true,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+                Minion {
+                    attack: 3,
+                    health: 4,
+                    tier: 3,
+                    tribes: vec![Tribe::Aberration],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        opponent: crate::Warband {
+            tavern_tier: 3,
+            hero_health: 33,
+            minions: vec![
+                Minion {
+                    attack: 6,
+                    health: 6,
+                    tier: 4,
+                    tribes: vec![Tribe::Beast],
+                    ..Default::default()
+                },
+                bonehead.clone(),
+                make_gatherer(remaining),
+                make_gatherer(remaining),
+            ],
+            ..Default::default()
+        },
+        damage_cap: Some(10),
+    };
+
+    // Uncompleted Patron Gatherers (remaining = 1) must fire on Bonehead's 4-Skeleton board fill
+    // and make Tie/Loss reachable.
+    let sim_active = crate::simulate(
+        &build_sc(1),
+        crate::Settings {
+            iterations: 5_000,
+            seed: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        sim_active.ties > 0 || sim_active.losses > 0,
+        "Active Patron Gatherers must fire on mid-combat board fill (got W={}, T={}, L={})",
+        sim_active.wins,
+        sim_active.ties,
+        sim_active.losses
+    );
+
+    // Already-completed Patron Gatherers (remaining = 0) must NOT re-trigger.
+    let sim_done = crate::simulate(
+        &build_sc(0),
+        crate::Settings {
+            iterations: 5_000,
+            seed: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim_done.wins, 5_000,
+        "Already-completed Patron Gatherers (remaining=0) must not trigger again (got W={}, T={}, L={})",
+        sim_done.wins, sim_done.ties, sim_done.losses
+    );
+}

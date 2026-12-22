@@ -101,6 +101,12 @@ impl ObservedMinion<'_> {
                 *health = h;
             }
         }
+        if matches!(id, "BG37_400" | "BG37_400_G")
+            && let Some(mission) = &mut self.stats.combat_mission
+            && let Some(rem) = self.script_num_1.and_then(|v| u16::try_from(v).ok())
+        {
+            mission.remaining = rem;
+        }
         if crate::has_season_15_combat_rule(id) {
             let has_dr = self.stats.deathrattle.is_some();
             let has_avenge = self.stats.avenge.is_some();

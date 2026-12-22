@@ -1855,6 +1855,18 @@ impl Board {
                 }
             }
         }
+        if self.len() == MAX_BOARD_SIZE && (self.active_hooks & hooks::COMBAT_MISSION) != 0 {
+            let len = self.len();
+            for idx in 0..len {
+                self.advance_mission(
+                    idx,
+                    crate::CombatMissionEvent::WarbandFilled,
+                    1,
+                    pools,
+                    false,
+                );
+            }
+        }
         Some(inserted)
     }
 
@@ -5219,6 +5231,19 @@ impl Board {
                             None,
                             0,
                         );
+                    }
+                }
+                crate::CombatMissionReward::BuffFriendlyWarband { attack, health } => {
+                    let len = self.len();
+                    for pos in 0..len {
+                        if !self.slots[pos].is_dead() {
+                            self.grant_stats(
+                                pos,
+                                i32::from(attack),
+                                i32::from(health),
+                                pools.templates,
+                            );
+                        }
                     }
                 }
             }

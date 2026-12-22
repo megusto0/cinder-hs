@@ -233,6 +233,16 @@ pub fn apply_season_15_card_rules(card_id: &str, minion: &mut Minion) {
                 reward: CombatMissionReward::GainHandCards { count: copies },
             });
         }
+        "BG37_400" | "BG37_400_G" if minion.combat_mission.is_none() => {
+            minion.combat_mission = Some(CombatMission {
+                event: CombatMissionEvent::WarbandFilled,
+                remaining: 1,
+                reward: CombatMissionReward::BuffFriendlyWarband {
+                    attack: 2 * u16::from(copies.get()),
+                    health: u16::from(copies.get()),
+                },
+            });
+        }
         "BG37_018" | "BG37_018_G" => {
             minion.start_of_combat_rule = Some(StartOfCombatRule::PrototypeBuilder);
         }
@@ -465,6 +475,8 @@ pub fn has_season_15_combat_rule(card_id: &str) -> bool {
             | "BG37_863_G"
             | "BG37_324"
             | "BG37_324_G"
+            | "BG37_400"
+            | "BG37_400_G"
             | "BG37_018"
             | "BG37_018_G"
             | "BG37_019"
@@ -918,6 +930,7 @@ pub enum CombatMissionEvent {
     DamageTaken,
     StrikeDamageDealt,
     DamageDealt,
+    WarbandFilled,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -926,6 +939,7 @@ pub enum CombatMissionReward {
     GainHandCards { count: NonZeroU8 },
     ImproveUndeadAttack { attack: u16 },
     GainDivineShield,
+    BuffFriendlyWarband { attack: u16, health: u16 },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
