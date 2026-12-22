@@ -10923,6 +10923,7 @@ mod tests {
             friendly: live_board.clone(),
             lobby_heroes: vec![Hero {
                 entity_id: 1,
+                seat: Some(1),
                 card_id: Some("BG32_HERO_001".to_owned()),
                 tavern_tier: Some(6),
                 leaderboard_place: 1,
@@ -11059,6 +11060,7 @@ mod tests {
                 friendly: live_board.clone(),
                 lobby_heroes: vec![Hero {
                     entity_id: 1,
+                    seat: Some(1),
                     card_id: Some("BG32_HERO_001".to_owned()),
                     tavern_tier: Some(6),
                     leaderboard_place: 1,

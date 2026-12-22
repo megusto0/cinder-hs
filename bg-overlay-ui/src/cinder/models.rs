@@ -2058,15 +2058,19 @@ pub fn snapshot_to_overlay_state(
         if place == 0 { u8::MAX } else { place }
     });
 
+    let mut latest_by_seat: HashMap<u8, &Combat> = HashMap::new();
     let mut latest_by_hero: HashMap<&str, &Combat> = HashMap::new();
     let mut seat_to_hero: HashMap<u8, &str> = HashMap::new();
     for fight in &snapshot.fights {
+        let fight_seat = fight
+            .observed_opponent_seat
+            .or(fight.expected_opponent_seat);
+        if let Some(seat) = fight_seat {
+            latest_by_seat.insert(seat, fight);
+        }
         if let Some(hero_id) = fight.observed_opponent_hero.as_deref() {
             latest_by_hero.insert(hero_id, fight);
-            if let Some(seat) = fight
-                .observed_opponent_seat
-                .or(fight.expected_opponent_seat)
-            {
+            if let Some(seat) = fight_seat {
                 seat_to_hero.insert(seat, hero_id);
             }
         }
@@ -2074,6 +2078,10 @@ pub fn snapshot_to_overlay_state(
     let next_hero_id = snapshot
         .next_opponent_seat
         .and_then(|s| seat_to_hero.get(&s).copied());
+    let last_opp_seat = snapshot
+        .fights
+        .last()
+        .and_then(|f| f.observed_opponent_seat.or(f.expected_opponent_seat));
     let last_hero_id = snapshot
         .fights
         .last()
@@ -2096,13 +2104,19 @@ pub fn snapshot_to_overlay_state(
             } else {
                 resolve_card_name(&hero_id, cards)
             };
-            let is_local =
-                !hero_id.is_empty() && snapshot.local_hero.as_deref() == Some(hero_id.as_str());
-            let last_fight = if !hero_id.is_empty() {
-                latest_by_hero.get(hero_id.as_str()).copied()
-            } else {
-                None
-            };
+            let is_local = (hero.seat.is_some() && hero.seat == snapshot.local_seat)
+                || (!hero_id.is_empty()
+                    && snapshot.local_hero.as_deref() == Some(hero_id.as_str()));
+            let last_fight = hero
+                .seat
+                .and_then(|s| latest_by_seat.get(&s).copied())
+                .or_else(|| {
+                    if !hero_id.is_empty() {
+                        latest_by_hero.get(hero_id.as_str()).copied()
+                    } else {
+                        None
+                    }
+                });
             let board = if is_local {
                 snapshot.friendly.clone()
             } else {
@@ -2116,10 +2130,12 @@ pub fn snapshot_to_overlay_state(
                     .or(hero.last_seen_round)
                     .and_then(|r| u8::try_from(snapshot.round.saturating_sub(r)).ok())
             };
-            let is_next_opponent =
-                !is_local && !hero_id.is_empty() && next_hero_id == Some(hero_id.as_str());
-            let is_last_opponent =
-                !is_local && !hero_id.is_empty() && last_hero_id == Some(hero_id.as_str());
+            let is_next_opponent = !is_local
+                && ((hero.seat.is_some() && snapshot.next_opponent_seat == hero.seat)
+                    || (!hero_id.is_empty() && next_hero_id == Some(hero_id.as_str())));
+            let is_last_opponent = !is_local
+                && ((hero.seat.is_some() && last_opp_seat == hero.seat)
+                    || (!hero_id.is_empty() && last_hero_id == Some(hero_id.as_str())));
 
             let mut tier_history: [Option<TierProgress>; 6] = [None; 6];
             tier_history[0] = Some(TierProgress {
@@ -2127,7 +2143,8 @@ pub fn snapshot_to_overlay_state(
                 triples: 0,
             });
             for up in &snapshot.upgrades {
-                let matches = up.entity_id == hero.entity_id
+                let matches = (hero.seat.is_some() && up.seat == hero.seat)
+                    || up.entity_id == hero.entity_id
                     || (!hero_id.is_empty() && up.hero.as_deref() == Some(hero_id.as_str()));
                 if matches && (1..=6).contains(&up.to_tier) {
                     let slot = &mut tier_history[usize::from(up.to_tier - 1)];
@@ -2144,7 +2161,8 @@ pub fn snapshot_to_overlay_state(
                 }
             }
             for tr in &snapshot.triples {
-                let matches = tr.entity_id == hero.entity_id
+                let matches = (hero.seat.is_some() && tr.seat == hero.seat)
+                    || tr.entity_id == hero.entity_id
                     || (!hero_id.is_empty() && tr.hero.as_deref() == Some(hero_id.as_str()));
                 if matches {
                     let tier = tr.tavern_tier.unwrap_or(1).clamp(1, 6);
@@ -2165,6 +2183,7 @@ pub fn snapshot_to_overlay_state(
 
             LeaderboardOpponent {
                 place,
+                seat: hero.seat,
                 hero_id,
                 hero_name,
                 tier: hero.tavern_tier.unwrap_or(1).clamp(1, 7),

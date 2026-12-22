@@ -684,6 +684,7 @@ pub struct TierProgress {
 #[derive(Clone, Debug)]
 pub struct LeaderboardOpponent {
     pub place: u8,
+    pub seat: Option<u8>,
     pub hero_id: String,
     pub hero_name: String,
     pub tier: u8,
@@ -700,6 +701,7 @@ pub struct LeaderboardOpponent {
 impl PartialEq for LeaderboardOpponent {
     fn eq(&self, other: &Self) -> bool {
         self.place == other.place
+            && self.seat == other.seat
             && self.hero_id == other.hero_id
             && self.hero_name == other.hero_name
             && self.tier == other.tier
@@ -825,6 +827,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
     vec![
         LeaderboardOpponent {
             place: 1,
+            seat: Some(1),
             hero_id: "BG20_HERO_283".into(),
             hero_name: "Galewing".into(),
             tier: 5,
@@ -854,6 +857,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 2,
+            seat: Some(2),
             hero_id: "TB_BaconShop_HERO_18".into(),
             hero_name: "Patches the Pirate".into(),
             tier: 5,
@@ -882,6 +886,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 3,
+            seat: Some(3),
             hero_id: "TB_BaconShop_HERO_49".into(),
             hero_name: "Millhouse Manastorm".into(),
             tier: 4,
@@ -909,6 +914,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 4,
+            seat: Some(4),
             hero_id: "BG22_HERO_007".into(),
             hero_name: "Queen Azshara".into(),
             tier: 4,
@@ -923,6 +929,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 5,
+            seat: Some(5),
             hero_id: "TB_BaconShop_HERO_41".into(),
             hero_name: "Reno Jackson".into(),
             tier: 5,
@@ -944,6 +951,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 6,
+            seat: Some(6),
             hero_id: "TB_BaconShop_HERO_58".into(),
             hero_name: "Malygos".into(),
             tier: 4,
@@ -963,6 +971,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 7,
+            seat: Some(7),
             hero_id: "BG24_HERO_100".into(),
             hero_name: "Sire Denathrius".into(),
             tier: 4,
@@ -977,6 +986,7 @@ fn sample_leaderboard() -> Vec<LeaderboardOpponent> {
         },
         LeaderboardOpponent {
             place: 8,
+            seat: Some(8),
             hero_id: "TB_BaconShop_HERO_74".into(),
             hero_name: "Forest Warden Omu".into(),
             tier: 6,

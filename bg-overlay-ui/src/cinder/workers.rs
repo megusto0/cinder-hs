@@ -5168,6 +5168,7 @@ mod tests {
 
         let mk_hero = |entity_id: u32, card_id: &str, place: u8, hp: i32| bg_state_engine::Hero {
             entity_id,
+            seat: None,
             card_id: Some(card_id.to_owned()),
             tavern_tier: Some(4),
             leaderboard_place: place,
@@ -5364,6 +5365,7 @@ mod tests {
             test_snapshot_with_fights(9, Phase::GameOver, 8, None, vec![f_lethal]);
         s_game_over.lobby_heroes = vec![bg_state_engine::Hero {
             entity_id: 101,
+            seat: Some(1),
             card_id: Some("TB_BaconShop_HERO_01".to_owned()),
             tavern_tier: Some(4),
             leaderboard_place: 1,

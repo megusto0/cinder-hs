@@ -449,6 +449,8 @@ pub struct Triple {
     pub round: u32,
     pub hero: Option<String>,
     pub entity_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
     pub tavern_tier: Option<u8>,
     pub increase: u16,
 }
@@ -456,6 +458,8 @@ pub struct Triple {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hero {
     pub entity_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
     pub card_id: Option<String>,
     pub tavern_tier: Option<u8>,
     pub leaderboard_place: u8,
@@ -470,6 +474,8 @@ pub struct Hero {
 pub struct TavernUpgrade {
     pub round: u32,
     pub entity_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
     pub hero: Option<String>,
     pub from_tier: Option<u8>,
     pub to_tier: u8,
@@ -2147,8 +2153,12 @@ impl Tracker {
                 {
                     return None;
                 }
+                let hero_seat = entity
+                    .player_id
+                    .or_else(|| local.filter(|&ls| entity.seat == Some(ls)));
                 Some(Hero {
                     entity_id: id,
+                    seat: hero_seat,
                     card_id: entity.card.clone(),
                     tavern_tier: entity.tier,
                     leaderboard_place: place,
@@ -2160,7 +2170,12 @@ impl Tracker {
                         .iter()
                         .rev()
                         .find(|fight| {
-                            entity.card.is_some() && entity.card == fight.observed_opponent_hero
+                            let fight_seat = fight
+                                .observed_opponent_seat
+                                .or(fight.expected_opponent_seat);
+                            (hero_seat.is_some() && hero_seat == fight_seat)
+                                || (entity.card.is_some()
+                                    && entity.card == fight.observed_opponent_hero)
                         })
                         .map(|fight| fight.round),
                 })
@@ -2389,10 +2404,14 @@ impl Tracker {
         }
 
         let round = self.round();
+        let local_seat_now = self.local_seat();
         let entity = self.entities.entry(id).or_default();
         match tag {
             "TIMEOUT" => entity.timeout = value.parse::<u16>().ok().filter(|&seconds| seconds > 0),
             "CONTROLLER" => entity.seat = value.parse().ok(),
+            "PLAYER_ID" => {
+                entity.player_id = value.parse::<u8>().ok().filter(|&pid| pid != 0);
+            }
             "ZONE" => {
                 entity.zone = Some(intern_zone(value));
                 entity.in_play = Some(value == "PLAY");
@@ -2485,9 +2504,13 @@ impl Tracker {
                         && tier >= 2
                         && tier > previous.unwrap_or(1).max(1)
                     {
+                        let upgrade_seat = entity
+                            .player_id
+                            .or_else(|| local_seat_now.filter(|&ls| entity.seat == Some(ls)));
                         self.upgrades.push(TavernUpgrade {
                             round,
                             entity_id: id,
+                            seat: upgrade_seat,
                             hero: entity.card.clone(),
                             from_tier: previous,
                             to_tier: tier,
@@ -2529,10 +2552,14 @@ impl Tracker {
                         && let Some(previous) = previous.or(self.fresh_history.then_some(0))
                         && total > previous
                     {
+                        let triple_seat = entity
+                            .player_id
+                            .or_else(|| local_seat_now.filter(|&ls| entity.seat == Some(ls)));
                         self.triples.push(Triple {
                             round,
                             hero: entity.card.clone(),
                             entity_id: id,
+                            seat: triple_seat,
                             tavern_tier: entity.tier,
                             increase: total - previous,
                         });
@@ -4086,6 +4113,7 @@ pub(crate) struct Entity {
     pub(crate) card_type: Option<Cow<'static, str>>,
     pub(crate) zone: Option<Cow<'static, str>>,
     pub(crate) seat: Option<u8>,
+    pub(crate) player_id: Option<u8>,
     pub(crate) in_play: Option<bool>,
     pub(crate) set_aside: bool,
     pub(crate) attached: Option<u32>,
@@ -5441,5 +5469,59 @@ BLOCK_END";
                 .unwrap_or(voone_next.leaderboard_place),
             1
         );
+    }
+
+    #[test]
+    fn lobby_hero_seat_uses_player_id_not_bob_controller() {
+        let mut tracker = Tracker::default();
+        for line in [
+            "D 04:22:00.0000001 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 04:22:00.0000002 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            "D 04:22:00.0000003 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=4",
+            "D 04:22:00.0000004 GameState.DebugPrintPower() - Player EntityID=3 PlayerID=12",
+            "D 04:22:00.0000005 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS",
+            "D 04:22:00.0000006 GameState.DebugPrintGame() - PlayerID=4, PlayerName=Local#1234",
+            "D 04:22:00.0000007 GameState.DebugPrintGame() - PlayerID=12, PlayerName=Bob",
+            "D 04:22:00.0000010 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=3",
+            "D 04:22:00.0000011 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=94 CardID=TB_BaconShop_HERO_94",
+            "D 04:22:00.0000012 GameState.DebugPrintPower() -     tag=CONTROLLER value=4",
+            "D 04:22:00.0000013 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 04:22:00.0000014 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+            "D 04:22:00.0000015 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=2",
+            "D 04:22:00.0000016 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=HERO_ENTITY value=94",
+            "D 04:22:00.0000020 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=111 CardID=BG20_HERO_202",
+            "D 04:22:00.0000021 GameState.DebugPrintPower() -     tag=CONTROLLER value=12",
+            "D 04:22:00.0000022 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 04:22:00.0000023 GameState.DebugPrintPower() -     tag=PLAYER_ID value=3",
+            "D 04:22:00.0000024 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=1",
+            "D 04:22:00.0000025 GameState.DebugPrintPower() -     tag=PLAYER_TECH_LEVEL value=1",
+            "D 04:22:00.0000026 GameState.DebugPrintPower() -     tag=PLAYER_TRIPLES value=0",
+            "D 04:22:00.0000030 GameState.DebugPrintPower() - TAG_CHANGE Entity=111 tag=PLAYER_TECH_LEVEL value=2",
+            "D 04:22:00.0000031 GameState.DebugPrintPower() - TAG_CHANGE Entity=111 tag=PLAYER_TRIPLES value=1",
+        ] {
+            tracker.ingest(line.as_bytes());
+        }
+
+        let snap = tracker.snapshot().expect("snapshot");
+        let rival = snap
+            .lobby_heroes
+            .iter()
+            .find(|h| h.entity_id == 111)
+            .expect("rival hero");
+        assert_eq!(
+            rival.seat,
+            Some(3),
+            "must use PLAYER_ID=3, not Bob CONTROLLER=12"
+        );
+        let local = snap
+            .lobby_heroes
+            .iter()
+            .find(|h| h.entity_id == 94)
+            .expect("local hero");
+        assert_eq!(local.seat, Some(4));
+        assert_eq!(snap.upgrades.len(), 1);
+        assert_eq!(snap.upgrades[0].seat, Some(3));
+        assert_eq!(snap.triples.len(), 1);
+        assert_eq!(snap.triples[0].seat, Some(3));
     }
 }
