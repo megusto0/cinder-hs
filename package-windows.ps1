@@ -1,7 +1,7 @@
 param(
     [switch]$UseExistingBuild,
     [ValidatePattern('\A[0-9][0-9A-Za-z.+-]*\z')]
-    [string]$Version = '0.1.0-beta.8',
+    [string]$Version = '0.1.0-beta.9',
     [string]$OutputDirectory
 )
 
